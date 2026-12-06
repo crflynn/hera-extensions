@@ -5,7 +5,16 @@ import time
 from pathlib import Path
 
 import pytest
-from fixtures import workflows
+from fixtures.workflows import dag_fail_fast_disabled
+from fixtures.workflows import dag_fan_in
+from fixtures.workflows import dag_parallel_tasks
+from fixtures.workflows import dag_task_failure
+from fixtures.workflows import dag_task_results
+from fixtures.workflows import inline_script_return
+from fixtures.workflows import script_entrypoint
+from fixtures.workflows import steps_failure
+from fixtures.workflows import unsupported_with_items
+from fixtures.workflows import workflow_parameters
 
 from hera_local_runner import Phase
 from hera_local_runner import UnsupportedWorkflowError
@@ -48,7 +57,7 @@ class FakeExecutor:
 
 def test_dependencies_start_after_prerequisites():
     fake = FakeExecutor()
-    result = run(workflows.diamond, executor=fake)
+    result = run(dag_fan_in.workflow, executor=fake)
 
     assert result.succeeded
     assert fake.started[0] == "top"
@@ -57,7 +66,7 @@ def test_dependencies_start_after_prerequisites():
 
 def test_results_are_substituted_into_dependent_sources():
     fake = FakeExecutor()
-    run(workflows.linear, executor=fake)
+    run(dag_task_results.workflow, executor=fake)
 
     assert "first-out" in fake.sources["second"]
     assert "{{" not in fake.sources["second"]
@@ -65,7 +74,7 @@ def test_results_are_substituted_into_dependent_sources():
 
 def test_concurrency_stays_within_the_limit():
     fake = FakeExecutor(delay=0.05)
-    result = run(workflows.parallel, {"log_dir": "/unused"}, executor=fake, max_parallel=2)
+    result = run(dag_parallel_tasks.workflow, {"log_dir": "/unused"}, executor=fake, max_parallel=2)
 
     assert result.succeeded
     assert fake.peak == 2
@@ -73,14 +82,14 @@ def test_concurrency_stays_within_the_limit():
 
 def test_executor_limit_overrides_max_parallel():
     fake = FakeExecutor(delay=0.02, max_parallel=1)
-    run(workflows.parallel, {"log_dir": "/unused"}, executor=fake, max_parallel=4)
+    run(dag_parallel_tasks.workflow, {"log_dir": "/unused"}, executor=fake, max_parallel=4)
 
     assert fake.peak == 1
 
 
 def test_dag_failure_stops_scheduling_new_tasks():
     fake = FakeExecutor(exit_codes={"broken": 1})
-    result = run(workflows.failing, executor=fake)
+    result = run(dag_task_failure.workflow, executor=fake)
 
     assert result.phase is Phase.FAILED
     assert result.tasks["broken"].phase is Phase.FAILED
@@ -91,7 +100,7 @@ def test_dag_failure_stops_scheduling_new_tasks():
 
 def test_steps_failure_finishes_the_group_and_omits_later_groups():
     fake = FakeExecutor(exit_codes={"bad": 1})
-    result = run(workflows.steps_failing, executor=fake)
+    result = run(steps_failure.workflow, executor=fake)
 
     assert result.tasks["sibling"].phase is Phase.SUCCEEDED
     assert result.tasks["later"].phase is Phase.OMITTED
@@ -102,7 +111,7 @@ def test_executor_error_is_reported_as_error_phase():
         def run(self, source: str, task_dir: Path) -> ProcessOutcome:
             raise OSError("cannot start")
 
-    result = run(workflows.script_entry, executor=BrokenExecutor())
+    result = run(script_entrypoint.workflow, executor=BrokenExecutor())
 
     assert result.tasks["add"].phase is Phase.ERROR
     assert "cannot start" in (result.tasks["add"].message or "")
@@ -116,41 +125,50 @@ def test_interrupt_cancels_the_executor():
 
     fake = InterruptingExecutor()
     try:
-        run(workflows.script_entry, executor=fake)
+        run(script_entrypoint.workflow, executor=fake)
     except KeyboardInterrupt:
         pass
     assert fake.cancelled
 
 
-def test_unsupported_features_are_reported_by_location():
-    with pytest.raises(UnsupportedWorkflowError) as raised:
-        run(workflows.unsupported)
+def test_unsupported_workflow_raises_before_any_task_runs():
+    fake = FakeExecutor()
 
-    locations = [issue.location for issue in raised.value.issues]
-    assert "spec.templates[main].dag.tasks[looped].withItems" in locations
-    assert "spec.templates[main].dag.tasks[conditional].when" in locations
-    assert "spec.templates[echo].container" in locations
+    with pytest.raises(UnsupportedWorkflowError) as raised:
+        run(unsupported_with_items.workflow, executor=fake)
+
+    assert raised.value.issues
+    assert fake.started == []
+
+
+def test_fail_fast_disabled_keeps_starting_independent_tasks():
+    fake = FakeExecutor(exit_codes={"broken": 1})
+    result = run(dag_fail_fast_disabled.workflow, executor=fake, max_parallel=1)
+
+    assert fake.started == ["broken", "independent"]
+    assert result.tasks["independent"].phase is Phase.SUCCEEDED
+    assert result.phase is Phase.FAILED
 
 
 def test_unknown_and_missing_workflow_parameters_are_rejected():
     with pytest.raises(WorkflowArgumentError, match="unknown"):
-        run(workflows.linear, {"nope": 1})
-    manifest = workflows.linear.to_dict()
+        run(workflow_parameters.workflow, {"nope": 1})
+    manifest = workflow_parameters.workflow.to_dict()
     del manifest["spec"]["arguments"]["parameters"][0]["value"]
     with pytest.raises(WorkflowArgumentError, match="missing"):
         run(manifest)
 
 
 def test_validate_returns_issues_without_running():
-    assert validate(workflows.linear) == []
-    assert validate(workflows.returns)
+    assert validate(dag_task_results.workflow) == []
+    assert validate(inline_script_return.workflow)
 
 
 def test_max_parallel_must_be_positive():
     with pytest.raises(ValueError, match="max_parallel"):
-        run(workflows.linear, max_parallel=0)
+        run(dag_task_results.workflow, max_parallel=0)
 
 
 def test_unknown_executor_name_is_rejected():
     with pytest.raises(ValueError, match="unknown executor"):
-        run(workflows.linear, executor="threads")  # ty: ignore[invalid-argument-type]
+        run(dag_task_results.workflow, executor="threads")  # ty: ignore[invalid-argument-type]

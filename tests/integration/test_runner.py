@@ -3,7 +3,17 @@
 import socket
 
 import pytest
-from fixtures import workflows
+from fixtures.workflows import dag_dependencies_list
+from fixtures.workflows import dag_fail_fast_disabled
+from fixtures.workflows import dag_fan_in
+from fixtures.workflows import dag_parallel_tasks
+from fixtures.workflows import dag_task_failure
+from fixtures.workflows import dag_task_results
+from fixtures.workflows import input_parameter_defaults
+from fixtures.workflows import script_entrypoint
+from fixtures.workflows import steps_failure
+from fixtures.workflows import steps_parallel_groups
+from fixtures.workflows import workflow_parameters
 
 from hera_local_runner import Phase
 from hera_local_runner import run
@@ -11,9 +21,14 @@ from hera_local_runner import run
 EXECUTORS = ["subprocess", "in-process"]
 
 
+def overlap_peak(log_dir) -> int:
+    intervals = [tuple(map(float, path.read_text().split())) for path in log_dir.iterdir()]
+    return max(sum(1 for start, end in intervals if start <= moment < end) for moment, _ in intervals)
+
+
 @pytest.mark.parametrize("executor", EXECUTORS)
-def test_linear_dag_passes_results_between_tasks(executor):
-    result = run(workflows.linear, executor=executor)
+def test_dag_task_results_pass_between_tasks(executor):
+    result = run(dag_task_results.workflow, executor=executor)
 
     assert result.succeeded
     assert [t.result for t in result.tasks.values()] == ["2", "12", "13"]
@@ -21,41 +36,37 @@ def test_linear_dag_passes_results_between_tasks(executor):
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
-def test_workflow_arguments_override_defaults(executor):
-    result = run(workflows.linear, {"start": 5}, executor=executor)
-
-    assert result.parameters == {"start": "5"}
-    assert result.tasks["third"].result == "17"
-
-
-@pytest.mark.parametrize("executor", EXECUTORS)
-def test_diamond_dag_joins_both_branches(executor):
-    result = run(workflows.diamond, executor=executor)
+def test_dag_fan_in_joins_both_branches(executor):
+    result = run(dag_fan_in.workflow, executor=executor)
 
     assert result.succeeded
     assert result.tasks["bottom"].result == "3+4"
 
 
-def test_independent_tasks_run_in_parallel_within_the_limit(tmp_path):
-    result = run(workflows.parallel, {"log_dir": str(tmp_path)}, max_parallel=2)
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_dag_dependencies_list_waits_for_each_dependency(executor):
+    result = run(dag_dependencies_list.workflow, executor=executor)
+
+    assert result.tasks["combined"].result == "2+3"
+
+
+def test_dag_parallel_tasks_run_within_the_limit(tmp_path):
+    result = run(dag_parallel_tasks.workflow, {"log_dir": str(tmp_path)}, max_parallel=2)
 
     assert result.succeeded
-    intervals = [tuple(map(float, path.read_text().split())) for path in tmp_path.iterdir()]
-    peak = max(sum(1 for start, end in intervals if start <= moment < end) for moment, _ in intervals)
-    assert peak == 2
+    assert overlap_peak(tmp_path) == 2
 
 
 def test_in_process_executor_runs_one_task_at_a_time(tmp_path):
-    result = run(workflows.parallel, {"log_dir": str(tmp_path)}, executor="in-process", max_parallel=4)
+    result = run(dag_parallel_tasks.workflow, {"log_dir": str(tmp_path)}, executor="in-process", max_parallel=4)
 
     assert result.succeeded
-    intervals = sorted(tuple(map(float, path.read_text().split())) for path in tmp_path.iterdir())
-    assert all(previous[1] <= current[0] for previous, current in zip(intervals, intervals[1:], strict=False))
+    assert overlap_peak(tmp_path) == 1
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
-def test_failed_task_reports_exit_code_and_stderr(executor):
-    result = run(workflows.failing, executor=executor)
+def test_dag_task_failure_reports_exit_code_and_stderr(executor):
+    result = run(dag_task_failure.workflow, executor=executor)
 
     assert result.phase is Phase.FAILED
     broken = result.tasks["broken"]
@@ -66,28 +77,61 @@ def test_failed_task_reports_exit_code_and_stderr(executor):
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
-def test_steps_run_groups_in_order(executor):
-    result = run(workflows.steps, executor=executor)
+def test_dag_fail_fast_disabled_runs_independent_tasks(executor):
+    result = run(dag_fail_fast_disabled.workflow, executor=executor, max_parallel=1)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["independent"].result == "2"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_steps_parallel_groups_run_in_order(executor):
+    result = run(steps_parallel_groups.workflow, executor=executor)
 
     assert result.succeeded
     assert result.tasks["two"].result == "3"
     assert result.tasks["three"].result == "4"
 
 
+def test_steps_failure_finishes_the_group_then_stops():
+    result = run(steps_failure.workflow)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["sibling"].phase is Phase.SUCCEEDED
+    assert result.tasks["later"].phase is Phase.OMITTED
+
+
 def test_script_entrypoint_takes_inputs_from_workflow_parameters():
-    result = run(workflows.script_entry)
+    result = run(script_entrypoint.workflow)
 
     assert result.tasks["add"].result == "42"
 
 
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_workflow_parameters_use_defaults_and_overrides(executor):
+    assert run(workflow_parameters.workflow, executor=executor).tasks["first"].result == "2"
+
+    result = run(workflow_parameters.workflow, {"start": 5}, executor=executor)
+
+    assert result.parameters == {"start": "5"}
+    assert result.tasks["first"].result == "6"
+
+
+def test_input_parameter_defaults_fill_omitted_arguments():
+    result = run(input_parameter_defaults.workflow)
+
+    assert result.tasks["defaulted"].inputs == {"a": "5", "b": "1"}
+    assert result.tasks["defaulted"].result == "6"
+
+
 def test_result_reports_host_python_instead_of_image():
-    result = run(workflows.script_entry)
+    result = run(script_entrypoint.workflow)
 
     assert any("declares image 'python:3.10'" in w and "host Python" in w for w in result.warnings)
 
 
 def test_workdir_keeps_task_files(tmp_path):
-    result = run(workflows.diamond, workdir=tmp_path)
+    result = run(dag_fan_in.workflow, workdir=tmp_path)
 
     assert result.run_dir is not None
     assert result.run_dir.parent == tmp_path
@@ -96,7 +140,7 @@ def test_workdir_keeps_task_files(tmp_path):
 
 
 def test_temporary_run_directory_is_removed():
-    assert run(workflows.linear).run_dir is None
+    assert run(dag_task_results.workflow).run_dir is None
 
 
 def test_run_does_not_open_network_connections(monkeypatch):
@@ -106,11 +150,11 @@ def test_run_does_not_open_network_connections(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket, "create_connection", refuse)
 
-    assert run(workflows.linear, executor="in-process").succeeded
+    assert run(dag_task_results.workflow, executor="in-process").succeeded
 
 
 def test_manifest_input_is_not_mutated():
-    manifest = workflows.linear.to_dict()
+    manifest = dag_task_results.workflow.to_dict()
     snapshot = repr(manifest)
     run(manifest)
 

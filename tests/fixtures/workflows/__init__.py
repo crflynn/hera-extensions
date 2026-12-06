@@ -1,0 +1,46 @@
+"""Fixture workflows, one module per Hera feature.
+
+Each module defines `workflow` and documents the behavior that tests expect from it.
+`SUPPORTED` lists modules that the runner accepts; `UNSUPPORTED` lists modules it rejects before running.
+"""
+
+from fixtures.workflows import dag_dependencies_list
+from fixtures.workflows import dag_fail_fast_disabled
+from fixtures.workflows import dag_fan_in
+from fixtures.workflows import dag_parallel_tasks
+from fixtures.workflows import dag_task_failure
+from fixtures.workflows import dag_task_results
+from fixtures.workflows import inline_script_return
+from fixtures.workflows import input_parameter_defaults
+from fixtures.workflows import script_entrypoint
+from fixtures.workflows import steps_failure
+from fixtures.workflows import steps_parallel_groups
+from fixtures.workflows import unsupported_container_template
+from fixtures.workflows import unsupported_depends_operators
+from fixtures.workflows import unsupported_runner_constructor
+from fixtures.workflows import unsupported_when
+from fixtures.workflows import unsupported_with_items
+from fixtures.workflows import workflow_parameters
+
+SUPPORTED = [
+    dag_dependencies_list,
+    dag_fail_fast_disabled,
+    dag_fan_in,
+    dag_parallel_tasks,
+    dag_task_failure,
+    dag_task_results,
+    input_parameter_defaults,
+    script_entrypoint,
+    steps_failure,
+    steps_parallel_groups,
+    workflow_parameters,
+]
+
+UNSUPPORTED = [
+    inline_script_return,
+    unsupported_container_template,
+    unsupported_depends_operators,
+    unsupported_runner_constructor,
+    unsupported_when,
+    unsupported_with_items,
+]

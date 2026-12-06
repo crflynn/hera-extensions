@@ -1,5 +1,18 @@
+import pkgutil
+
 import pytest
 from fixtures import workflows
+from fixtures.workflows import dag_dependencies_list
+from fixtures.workflows import dag_fail_fast_disabled
+from fixtures.workflows import dag_fan_in
+from fixtures.workflows import dag_task_results
+from fixtures.workflows import inline_script_return
+from fixtures.workflows import steps_parallel_groups
+from fixtures.workflows import unsupported_container_template
+from fixtures.workflows import unsupported_depends_operators
+from fixtures.workflows import unsupported_runner_constructor
+from fixtures.workflows import unsupported_when
+from fixtures.workflows import unsupported_with_items
 
 from hera_local_runner.exceptions import Issue
 from hera_local_runner.spec import build_plan
@@ -11,13 +24,25 @@ def plan_issues(workflow) -> list[Issue]:
     return found
 
 
-def test_supported_workflows_have_no_issues():
-    for workflow in (workflows.linear, workflows.diamond, workflows.steps, workflows.script_entry):
-        assert plan_issues(workflow) == []
+def test_every_fixture_workflow_is_classified():
+    modules = {module.name for module in pkgutil.iter_modules(workflows.__path__)}
+    classified = {module.__name__.rsplit(".", 1)[-1] for module in workflows.SUPPORTED + workflows.UNSUPPORTED}
+
+    assert modules == classified
+
+
+@pytest.mark.parametrize("fixture", workflows.SUPPORTED, ids=lambda module: module.__name__.rsplit(".", 1)[-1])
+def test_supported_workflows_have_no_issues(fixture):
+    assert plan_issues(fixture.workflow) == []
+
+
+@pytest.mark.parametrize("fixture", workflows.UNSUPPORTED, ids=lambda module: module.__name__.rsplit(".", 1)[-1])
+def test_unsupported_workflows_have_issues(fixture):
+    assert plan_issues(fixture.workflow)
 
 
 def test_dag_plan_records_dependencies():
-    plan, issues = build_plan(load_spec(workflows.diamond))
+    plan, issues = build_plan(load_spec(dag_fan_in.workflow))
 
     assert issues == []
     assert plan is not None
@@ -25,8 +50,29 @@ def test_dag_plan_records_dependencies():
     assert plan.fail_fast is True
 
 
+def test_dependencies_list_is_read_as_dependencies():
+    plan, _ = build_plan(load_spec(dag_dependencies_list.workflow))
+
+    assert plan is not None
+    assert plan.nodes["combined"].dependencies == {"left", "right"}
+
+
+def test_fail_fast_can_be_disabled():
+    plan, _ = build_plan(load_spec(dag_fail_fast_disabled.workflow))
+
+    assert plan is not None
+    assert plan.fail_fast is False
+
+
+def test_conflicting_fail_fast_values_are_rejected():
+    manifest = dag_fail_fast_disabled.workflow.to_dict()
+    manifest["spec"]["templates"][0]["failFast"] = True
+
+    assert [issue.location for issue in plan_issues(manifest)] == ["spec.templates[main].failFast"]
+
+
 def test_steps_plan_makes_each_group_depend_on_the_previous_group():
-    plan, _ = build_plan(load_spec(workflows.steps))
+    plan, _ = build_plan(load_spec(steps_parallel_groups.workflow))
 
     assert plan is not None
     assert plan.reference_prefix == "steps"
@@ -35,36 +81,37 @@ def test_steps_plan_makes_each_group_depend_on_the_previous_group():
     assert plan.nodes["three"].dependencies == {"one"}
 
 
+@pytest.mark.parametrize(
+    ("fixture", "location"),
+    [
+        (unsupported_container_template, "spec.templates[echo].container"),
+        (unsupported_depends_operators, "spec.templates[main].dag.tasks[after].depends"),
+        (unsupported_runner_constructor, "spec.templates[identity].script.args"),
+        (unsupported_when, "spec.templates[main].dag.tasks[conditional].when"),
+        (unsupported_with_items, "spec.templates[main].dag.tasks[looped].withItems"),
+    ],
+    ids=lambda value: value.__name__.rsplit(".", 1)[-1] if hasattr(value, "__name__") else "",
+)
+def test_unsupported_features_are_reported_by_location(fixture, location):
+    assert location in [issue.location for issue in plan_issues(fixture.workflow)]
+
+
 def test_inline_script_return_is_rejected_with_a_hint():
-    issues = plan_issues(workflows.returns)
+    issues = plan_issues(inline_script_return.workflow)
 
     assert len(issues) == 1
     assert "cannot return a value" in issues[0].message
 
 
-def test_runner_constructor_scripts_are_rejected():
-    manifest = workflows.linear.to_dict()
-    manifest["spec"]["templates"][1]["script"]["args"] = ["-m", "hera.workflows.runner"]
-
-    assert any(issue.location.endswith("script.args") for issue in plan_issues(manifest))
-
-
 def test_dependency_cycles_are_rejected():
-    manifest = workflows.diamond.to_dict()
+    manifest = dag_fan_in.workflow.to_dict()
     manifest["spec"]["templates"][0]["dag"]["tasks"][0]["depends"] = "bottom"
 
     assert any("dependency cycle" in issue.message for issue in plan_issues(manifest))
 
 
-def test_unsupported_depends_operators_are_rejected():
-    manifest = workflows.failing.to_dict()
-    manifest["spec"]["templates"][0]["dag"]["tasks"][2]["depends"] = "broken.Failed || ok"
-
-    assert any(issue.location.endswith("tasks[after].depends") for issue in plan_issues(manifest))
-
-
 def test_references_to_tasks_that_have_not_run_are_rejected():
-    manifest = workflows.diamond.to_dict()
+    manifest = dag_fan_in.workflow.to_dict()
     del manifest["spec"]["templates"][0]["dag"]["tasks"][3]["depends"]
 
     messages = [issue.message for issue in plan_issues(manifest)]
@@ -72,21 +119,21 @@ def test_references_to_tasks_that_have_not_run_are_rejected():
 
 
 def test_missing_required_task_argument_is_rejected():
-    manifest = workflows.diamond.to_dict()
+    manifest = dag_fan_in.workflow.to_dict()
     del manifest["spec"]["templates"][0]["dag"]["tasks"][0]["arguments"]
 
     assert any("missing argument for required input 'a'" in issue.message for issue in plan_issues(manifest))
 
 
 def test_other_workflow_kinds_are_rejected():
-    manifest = workflows.linear.to_dict()
+    manifest = dag_task_results.workflow.to_dict()
     manifest["kind"] = "WorkflowTemplate"
 
     assert [issue.location for issue in plan_issues(manifest)] == ["kind"]
 
 
 def test_load_spec_copies_the_manifest():
-    manifest = workflows.linear.to_dict()
+    manifest = dag_task_results.workflow.to_dict()
     loaded = load_spec(manifest)
     loaded["spec"]["entrypoint"] = "changed"
 
