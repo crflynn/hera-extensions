@@ -22,8 +22,14 @@ class InProcessExecutor:
     """
 
     max_parallel: int | None = 1
+    """Always 1: tasks run one at a time."""
 
     def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+        """Write `source` to `script.py` in `task_dir` and run it with `exec` in this interpreter.
+
+        `sys.exit()` in the script sets the exit code.
+        An uncaught exception gives exit code 1, with the traceback in stderr.
+        """
         script = write_script(source, task_dir)
         stdout, stderr = io.StringIO(), io.StringIO()
         exit_code = 0
@@ -48,6 +54,7 @@ class InProcessExecutor:
         return ProcessOutcome(exit_code=exit_code, stdout=stdout.getvalue(), stderr=stderr.getvalue())
 
     def cancel(self) -> None:
+        """Do nothing: a task that runs in this interpreter cannot be stopped."""
         return None
 
 

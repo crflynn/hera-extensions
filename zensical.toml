@@ -14,6 +14,23 @@ nav = [
   { "Design" = [{ "PRD" = "prd.md" }, { "Phase 0 notes" = "phase-0.md" }] },
 ]
 
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+members_order = "source"
+filters = ["!^_", "!^model_config$"]
+show_root_heading = true
+show_root_full_path = false
+show_source = false
+show_signature_annotations = true
+separate_signature = true
+signature_crossrefs = true
+merge_init_into_class = true
+show_bases = false
+heading_level = 2
+
 [project.theme]
 variant = "classic"
 

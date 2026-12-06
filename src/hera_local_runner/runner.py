@@ -35,7 +35,14 @@ DEFAULT_MAX_PARALLEL = 4
 
 
 def validate(workflow: Any) -> list[Issue]:
-    """Return the issues that prevent `workflow` from running locally; an empty list means it can run."""
+    """Return the issues that prevent `workflow` from running locally.
+
+    Args:
+        workflow: A Hera `Workflow`, or an Argo Workflow manifest as a mapping.
+
+    Returns:
+        The issues found. An empty list means that the workflow can run.
+    """
     _, issues = build_plan(load_spec(workflow))
     return issues
 
@@ -48,7 +55,10 @@ def run(
     max_parallel: int = DEFAULT_MAX_PARALLEL,
     workdir: str | Path | None = None,
 ) -> WorkflowResult:
-    """Run `workflow` locally and return its result. No Argo server or Kubernetes API is contacted.
+    """Check `workflow`, run it locally, and return its result.
+
+    No Argo server or Kubernetes API is contacted.
+    A failed task does not raise an exception; check the result's `phase`.
 
     Args:
         workflow: A Hera `Workflow`, or an Argo Workflow manifest as a mapping.
@@ -56,13 +66,19 @@ def run(
             Values that are not strings are JSON-encoded, as Hera does.
         executor: `"subprocess"` (default) runs each task in its own host Python process.
             `"in-process"` runs tasks one at a time in this interpreter for debugging.
-        max_parallel: The most tasks that run at the same time.
+            An object that implements `Executor` runs tasks your own way.
+        max_parallel: The most tasks that run at the same time. Ready tasks start in name order.
         workdir: A directory to keep task files in. Each run gets a new subdirectory.
             When omitted, a temporary directory is used and deleted after the run.
+
+    Returns:
+        The phase of the workflow and the result of every task.
 
     Raises:
         UnsupportedWorkflowError: The workflow uses unsupported features or is invalid. No task has run.
         WorkflowArgumentError: The workflow parameters are unknown or missing. No task has run.
+        ValueError: `max_parallel` is less than 1, or the executor name is unknown.
+        TypeError: `workflow` is neither a Hera `Workflow` nor a mapping.
     """
     if max_parallel < 1:
         raise ValueError("max_parallel must be at least 1")

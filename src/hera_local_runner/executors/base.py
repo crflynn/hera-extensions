@@ -17,18 +17,42 @@ class ProcessOutcome(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     exit_code: int
+    """Exit code of the task's script."""
+
     stdout: str
+    """Captured stdout."""
+
     stderr: str
+    """Captured stderr."""
 
 
 class Executor(Protocol):
-    """Runs one task. `max_parallel` is the most tasks the executor can run at the same time."""
+    """Runs one task for `run()`.
+
+    Pass an object that implements this protocol as `run(executor=...)` to control how tasks run.
+    """
 
     max_parallel: int | None
+    """The most tasks this executor can run at the same time, or `None` for no limit of its own.
 
-    def run(self, source: str, task_dir: Path) -> ProcessOutcome: ...
+    `run()` uses the smaller of this value and its own `max_parallel` argument.
+    """
 
-    def cancel(self) -> None: ...
+    def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+        """Run one task and return its exit code and output.
+
+        The runner calls this from worker threads.
+        If it raises an exception, the task gets the `Error` phase.
+
+        Args:
+            source: The script source with `{{...}}` values substituted.
+            task_dir: The task's directory. The executor creates it if needed.
+        """
+        ...
+
+    def cancel(self) -> None:
+        """Stop running tasks and refuse to start new ones. Called when the run is interrupted."""
+        ...
 
 
 def write_script(source: str, task_dir: Path) -> Path:

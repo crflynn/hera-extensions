@@ -61,6 +61,16 @@ A script body runs as a standalone program and must import what it uses.
 
 The type checker does not understand Hera's decorator and `>>` types, so `ty.toml` turns off two rules for `tests/fixtures/`.
 
+## Documentation
+
+The docs in `docs/` are built with Zensical.
+Run `just docs-serve` to preview them with live reload, and `just docs` to build them in strict mode.
+
+The [API reference](api.md) is generated from docstrings by mkdocstrings, which Zensical supports directly.
+Write Google-style docstrings, and document model fields with a docstring on the line after the field.
+A public function or method without a docstring does not appear in the reference.
+Link to an API object from other pages with its full path, for example `` [`Executor`][hera_local_runner.executors.Executor] ``.
+
 ## Design documents
 
 - The [PRD](prd.md) defines the product scope and feature phases.

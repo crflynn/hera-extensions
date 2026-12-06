@@ -17,11 +17,15 @@ _TERMINATE_GRACE_SECONDS = 5
 class SubprocessExecutor:
     """Run each task in a new host Python process with the task directory as its working directory.
 
-    The child process inherits the parent environment.
-    `cancel()` terminates running processes and then kills those that do not exit.
+    The child process inherits the parent environment, and its stdin is empty.
+    `cancel()` terminates running processes, waits up to 5 seconds, and then kills those that are still running.
+
+    Args:
+        python: The Python interpreter to run tasks with. The default is `sys.executable`.
     """
 
     max_parallel: int | None = None
+    """No limit of its own; `run(max_parallel=...)` sets the limit."""
 
     def __init__(self, python: str | os.PathLike[str] | None = None) -> None:
         self.python = os.fspath(python) if python is not None else sys.executable
@@ -30,6 +34,10 @@ class SubprocessExecutor:
         self._cancelled = False
 
     def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+        """Write `source` to `script.py` in `task_dir` and run it in a new process.
+
+        After `cancel()`, this returns exit code -1 without starting a process.
+        """
         script = write_script(source, task_dir)
         with self._lock:
             if self._cancelled:
@@ -51,6 +59,7 @@ class SubprocessExecutor:
         return ProcessOutcome(exit_code=process.returncode, stdout=stdout, stderr=stderr)
 
     def cancel(self) -> None:
+        """Terminate running processes and refuse to start new ones."""
         with self._lock:
             self._cancelled = True
             processes = list(self._processes)
