@@ -47,4 +47,4 @@ print(result.phase, result.tasks["second"].result)  # Succeeded 7
 - [Running workflows](usage.md) explains arguments, results, executors, and errors.
 - [Supported features](supported-features.md) lists the Argo fields and variables that the runner accepts.
 - [How it works](how-it-works.md) describes how tasks run and how a local run differs from Argo.
-- [API reference](api.md) lists the public classes and functions.
+- [API reference](api/index.md) lists the public classes and functions.

@@ -9,7 +9,13 @@ nav = [
     { "Supported features" = "supported-features.md" },
     { "How it works" = "how-it-works.md" },
   ] },
-  { "API reference" = "api.md" },
+  { "API reference" = [
+    "api/index.md",
+    { "Runner" = "api/runner.md" },
+    { "Results" = "api/results.md" },
+    { "Exceptions" = "api/exceptions.md" },
+    { "Executors" = "api/executors.md" },
+  ] },
   { "Development" = "development.md" },
   { "Design" = [{ "PRD" = "prd.md" }, { "Phase 0 notes" = "phase-0.md" }] },
 ]
@@ -33,6 +39,7 @@ heading_level = 2
 
 [project.theme]
 variant = "classic"
+features = ["navigation.tabs", "navigation.indexes"]
 
 [[project.theme.palette]]
 scheme = "default"

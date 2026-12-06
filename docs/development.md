@@ -67,10 +67,11 @@ The docs in `docs/` are built with Zensical.
 Run `just docs-serve` to preview them with live reload, and `just docs` to build them in strict mode.
 The preview reloads the open page when a file in `docs/`, `zensical.toml`, or a docstring in `src/` changes.
 
-The [API reference](api.md) is generated from docstrings by mkdocstrings, which Zensical supports directly.
+The [API reference](api/index.md) is generated from docstrings by mkdocstrings, which Zensical supports directly.
 Write Google-style docstrings, and document model fields with a docstring on the line after the field.
 A public function or method without a docstring does not appear in the reference.
-Link to an API object from other pages with its full path, for example `` [`Executor`][hera_local_runner.executors.Executor] ``.
+Link to an API object with a relative link to its page and its full path as the anchor, for example `` [`Executor`](api/executors.md#hera_local_runner.executors.Executor) ``.
+Do not use the autorefs `[text][identifier]` form, because mdformat escapes its brackets and the link disappears without a build error.
 
 ## Design documents
 

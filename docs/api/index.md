@@ -1,0 +1,18 @@
+# API reference
+
+These pages are generated from the docstrings in `src/hera_local_runner/`.
+Each page covers one module.
+
+| Page | Module | Contents |
+| --- | --- | --- |
+| [Runner](runner.md) | `hera_local_runner.runner` | `run()` and `validate()` |
+| [Results](results.md) | `hera_local_runner.results` | `WorkflowResult`, `TaskResult`, and `Phase` |
+| [Exceptions](exceptions.md) | `hera_local_runner.exceptions` | `Issue` and the exception classes |
+| [Executors](executors.md) | `hera_local_runner.executors` | The `Executor` protocol and the built-in executors |
+
+Import everything except `Executor` and `ProcessOutcome` from `hera_local_runner`:
+
+```python
+from hera_local_runner import Phase, UnsupportedWorkflowError, run, validate
+from hera_local_runner.executors import Executor, ProcessOutcome
+```
