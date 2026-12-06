@@ -65,6 +65,7 @@ The type checker does not understand Hera's decorator and `>>` types, so `ty.tom
 
 The docs in `docs/` are built with Zensical.
 Run `just docs-serve` to preview them with live reload, and `just docs` to build them in strict mode.
+The preview reloads the open page when a file in `docs/`, `zensical.toml`, or a docstring in `src/` changes.
 
 The [API reference](api.md) is generated from docstrings by mkdocstrings, which Zensical supports directly.
 Write Google-style docstrings, and document model fields with a docstring on the line after the field.
