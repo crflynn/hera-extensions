@@ -1,0 +1,18 @@
+[project]
+site_name = "Hera Local Runner"
+site_description = "Run a documented subset of Hera workflows locally without Argo or Kubernetes."
+repo_url = "https://github.com/crflynn/hera-local-runner"
+nav = [{ "Home" = "index.md" }, { "PRD" = "prd.md" }, { "Phase 0 notes" = "phase-0.md" }]
+
+[project.theme]
+variant = "classic"
+
+[[project.theme.palette]]
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"

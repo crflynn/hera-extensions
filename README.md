@@ -1,0 +1,89 @@
+# Hera Local Runner
+
+Run a documented subset of Hera workflows locally without Argo or Kubernetes.
+
+## Requirements
+
+- [mise](https://mise.jdx.dev/) to install the project tools
+- [just](https://just.systems/) commands are available after `mise install`
+
+## Getting started
+
+```sh
+# Bootstrap mise-managed just, then run the complete project setup.
+mise install
+just setup
+just test
+```
+
+## Documentation
+
+```sh
+just docs-serve
+```
+
+Open the local URL printed by Zensical. The documentation source is in `docs/`.
+
+## Development commands
+
+- `just setup` — install mise-managed tools and initialize the environment
+- `just lint` — check code style and common errors with Ruff
+- `just format` — format Python source with Ruff, Markdown with mdformat, and YAML with yamlfmt
+- `just format-check` — check Python, Markdown, and YAML formatting without modifying files
+- `just typecheck` — check types with ty
+- `just test` — run the test suite
+- `just docs` — build the documentation
+- `just build` — build the Python distribution
+- `just check` — run lint, formatting, type checks, tests, docs, and build
+
+GitHub Actions has separate test and format workflows.
+Both use the project's existing just recipes.
+
+Tool settings live in dedicated files: `ruff.toml`, `ty.toml`, `pytest.ini`, `.mdformat.toml`, and `.yamlfmt`.
+just recipes are grouped into `justfiles/project.just`, `test.just`, `format.just`, and `docs.just`, then imported by the root `justfile`.
+Package metadata and development dependencies are in `pyproject.toml`.
+
+## Configuration
+
+`config.settings.Settings` composes the component settings, and the package-level `settings` instance exposes them as attributes.
+`LoggingSettings` and `OpenTelemetrySettings` are defined in separate modules under `config/`.
+They read `LOG_*` and `OTEL_*` variables from the environment and the project `.env` file.
+
+```python
+from hera_local_runner.config import settings
+
+settings.logging.level
+settings.opentelemetry.enabled
+```
+
+## Logging
+
+The generated package exposes one project logger and an opt-in logging configuration:
+
+```python
+from hera_local_runner.logging import logger
+from hera_local_runner.logging.config import configure_logging
+
+configure_logging()
+logger.info("Application started")
+```
+
+Call `configure_logging()` from an application entry point; importing the library does not configure the root logger.
+It uses `settings.logging.level` and `settings.logging.format` unless you pass an explicit numeric level.
+
+## Releases and repository automation
+
+Pull request commits must use Conventional Commit headers, such as `feat: add a feature` or `fix: correct a bug`.
+Release Please opens a release pull request from the default branch and updates `pyproject.toml` and `CHANGELOG.md`.
+Merging that pull request creates a GitHub Release.
+Set the `RELEASE_PLEASE_TOKEN` Actions secret to a token with `contents: write`, `issues: write`, and `pull requests: write`.
+
+`.github/repository-settings.yml` defines squash-only merges, default-branch protection, labels, and the `release` environment.
+The `apply-settings` workflow previews settings changes on pull requests and applies the trusted default-branch version after a push.
+Set the `REPOSITORY_SETTINGS_TOKEN` Actions secret to a token with `Administration: write` and `Issues: write`.
+The pull request workflow reads the proposed settings file in dry-run mode and does not execute pull request code.
+
+The Renovate configuration checks for updates on weekends and automerges minor and patch updates after required checks pass.
+Install the Renovate GitHub App to enable dependency updates.
+The stale workflow marks inactive pull requests after 60 days, closes them and deletes their source branches after a further 60 inactive days, and deletes eligible branches after 120 days.
+Manual stale-workflow runs use dry-run mode.

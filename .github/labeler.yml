@@ -1,0 +1,9 @@
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ["docs/**", "*.md"]
+automation:
+  - changed-files:
+      - any-glob-to-any-file: [".github/**", "justfiles/**", "justfile", "mise.toml", "renovate.json5"]
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file: ["pyproject.toml", "uv.lock"]

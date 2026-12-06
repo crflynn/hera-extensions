@@ -1,0 +1,12 @@
+line-length = 120
+target-version = "py312"
+src = ["src"]
+
+[lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[lint.isort]
+force-single-line = true
+
+[format]
+quote-style = "double"

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":semanticCommitTypeAll(chore)",
+  ],
+  "semanticCommits": "enabled",
+  "addLabels": ["stale-exempt"],
+  "dependencyDashboard": {
+    "enabled": true,
+  },
+  "timezone": "UTC",
+  "schedule": ["* * * * 0,6"],
+  "packageRules": [
+    {
+      "description": "Automerge minor and patch updates on weekends after required checks pass",
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true,
+      "automergeSchedule": ["* * * * 0,6"],
+      "platformAutomerge": false,
+    },
+    {
+      "matchManagers": ["mise"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "mise tools",
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "GitHub Actions",
+    },
+    {
+      "matchManagers": ["uv"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Python dependencies",
+    },
+  ],
+}
