@@ -17,6 +17,7 @@
    It runs in your process and only waits for tasks, so it does not need parallel Python threads.
 1. **Run.**
    For each task, the runner substitutes `{{...}}` values into the task arguments and into the script source, writes the source to `script.py` in the task directory, and hands it to the executor.
+   For a runner-constructor script, `script.py` is a short launcher for Hera's runner module instead.
 1. **Report.**
    The runner returns a `WorkflowResult` with the phase, inputs, output, and timing of every task.
 
@@ -31,6 +32,20 @@ This keeps the local behavior close to Argo in three ways:
 - The program cannot use imports or variables from the module that defines the function.
 
 Because the runner works from the manifest, a later version can also accept Argo YAML files.
+
+## Runner-constructor scripts
+
+A runner-constructor script has no generated program.
+In Argo, the container runs `python -m hera.workflows.runner -e <module>:<function> <file>`, where the file holds the template's input parameters as JSON.
+
+The runner writes a launcher program to `script.py` that does the same thing:
+
+1. It writes the input parameters to `inputs.json` in the task directory.
+1. If the function's module is loaded in the process that called `run()`, it adds the directory that the module was imported from to `sys.path`.
+1. It runs `hera.workflows.runner` with `runpy`, with the same arguments as in Argo.
+
+Because Hera's own runner module parses the inputs and prints the return value, the result text is the same as in Argo.
+Both executors run the launcher like any other script.
 
 ## Executors
 
@@ -62,9 +77,8 @@ Expect these differences:
   Tasks that run at the same time can write to the same files.
 - **Errors found earlier.**
   The runner rejects some workflows, such as an inline script that returns a value, that Argo accepts and then fails at run time.
-- **Result text.**
-  The runner removes one trailing newline from stdout to make the result.
-  How exactly Argo trims the result is not yet confirmed.
+- **Imports.**
+  A runner-constructor script imports your module from the host environment, which can differ from the files in the image.
 
 ## Security
 
@@ -73,4 +87,5 @@ Neither executor is a sandbox.
 Run only workflows that you trust.
 
 The runner does not log parameter values, but task stdout and stderr are kept in the result and, with `workdir`, the substituted source is kept in each `script.py`.
+For runner-constructor scripts, `inputs.json` also holds the input values.
 Do not pass secrets as parameters if you keep task files.

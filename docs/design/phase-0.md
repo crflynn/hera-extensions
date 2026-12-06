@@ -16,18 +16,26 @@ It also means the runner works from the serialized Argo manifest, so a YAML inpu
 An inline script that returns a value compiles to a top-level `return`, which is a `SyntaxError`.
 Such a task also fails in Argo.
 
+A script that uses Hera's runner constructor (`@script(constructor="runner")`) has no generated program.
+Its manifest sets `script.args` to `["-m", "hera.workflows.runner", "-e", "<module>:<function>"]` and `script.source` to `{{inputs.parameters}}`.
+Argo writes the input parameters as a JSON list to a file and passes the file path to Hera's runner module.
+The runner module imports the function, parses each input with the function's type annotations, calls it, and prints the return value:
+strings as-is, other values as JSON, and nothing for a falsy value.
+An annotated output (`Annotated[..., Parameter(...)]`) adds `outputs.parameters` and a `hera__outputs_directory` environment variable.
+
 DAG tasks keep the referenced template object in `Task.template` and the dependency expression in `Task.depends`, for example `"t1"`.
 Task arguments hold Argo variable strings, for example `{"x": "{{tasks.t1.outputs.result}}"}`.
 Phase 1 therefore needs a small, defined substitution subset, even before Phase 2 expressions.
 
-## Proposed Phase 0 decisions
+## Phase 0 decisions
 
 - Accept a Hera `Workflow` object, or the Argo manifest that Hera builds from it.
   The runner checks and runs the manifest, and runs each script's generated source with host Python.
-- Support only inline Script templates in Phase 1; reject runner-constructor scripts (`script.args`) and other constructors until each one has a contract.
-- Reject an inline script that returns a value before any task runs, with a hint to print the result.
+- Support inline Script templates and Hera runner-constructor scripts in Phase 1.
+  Reject other constructors and any other `script.args` until each one has a contract.
+- Reject an inline script that returns a value before any task runs, with a hint to print the result or use the runner constructor.
 - Parse `depends` as a restricted grammar (task names joined by `&&`) and reject `||`, `!`, and `.Succeeded`-style qualifiers until Phase 2.
-- Pin the initial supported range to Hera `7.x`.
+- Pin the supported range to Hera `>=7.2.0,<8`.
 
 ## Decision: task execution model
 
@@ -43,8 +51,29 @@ Decided 2026-12-06.
   The design does not depend on free-threaded builds (3.13t, 3.14t) or subinterpreters.
 - Task arguments and results cross the process boundary as serialized values, consistent with Argo parameter passing.
 
+## Decision: `outputs.result` text
+
+Decided 2026-12-06.
+
+Argo's `WorkflowExecutor.CaptureScriptResult` (`workflow/executor/executor.go`) removes exactly one trailing `\n` from stdout.
+It does not remove other whitespace or a `\r`.
+It then keeps only the last 256 kB and logs a warning.
+The runner does the same.
+
+## Decision: runner-constructor scripts
+
+Decided 2026-12-06.
+
+- Support runner-constructor scripts for parameter inputs and return values in Phase 1.
+  They are common in current Hera code, and their result semantics are those of Hera's runner module.
+- Run Hera's own runner module rather than calling the function, so parsing and printing stay identical to Argo.
+  For each task, the runner writes a short launcher program that writes `inputs.json` and runs `hera.workflows.runner` with `runpy`.
+  Both executors run the launcher like any other script, so the `Executor` protocol does not change.
+- The task imports the function's module from the host environment.
+  If the module is loaded in the calling process, the runner adds the directory it was imported from to the task's import path.
+- Reject annotated outputs until output parameters exist in Phase 3.
+  The `outputs` and `script.env` fields that Hera writes for them are already outside the accepted fields.
+
 ## Open questions
 
-- Whether Argo trims only the trailing newline from `outputs.result` or all surrounding whitespace.
-  The runner removes one trailing newline; this needs a conformance check against Argo.
-- Whether to support runner-constructor scripts, which return values through Hera's runner module.
+None.

@@ -10,17 +10,17 @@ It never ignores a field without telling you.
 | --- | --- |
 | DAG, Steps, or Script entrypoint | Supported |
 | Inline Python Script templates | Supported |
+| Hera runner-constructor scripts (`@script(constructor="runner")`) with parameter inputs and return values | Supported |
 | `depends` with task names joined by `&&` | Supported |
 | `dependencies` list | Supported |
 | DAG `failFast` | Supported |
 | Workflow arguments, input parameters, and input defaults | Supported |
 | `outputs.result` passed between tasks and steps | Supported |
 | DAG or Steps templates called from a DAG or Steps template | Not yet |
-| Hera runner-constructor scripts (`@script(constructor="runner")`) | Not yet |
 | `depends` with `\|\|`, `!`, or result qualifiers such as `.Failed` | Phase 2 |
 | `when`, expression tags (`{{=...}}`), `withItems`, `withParam` | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
-| Output parameters, artifacts, volumes | Phase 3 |
+| Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | Not supported |
 | WorkflowTemplate, ClusterWorkflowTemplate, CronWorkflow | Not supported |
@@ -37,7 +37,7 @@ The phases refer to the feature phases in the [PRD](../design/prd.md).
 | `spec.arguments.parameters[]` | `name`, `value`, `description` |
 | Template | `name`, `inputs`, and exactly one of `dag`, `steps`, or `script`; a DAG template also accepts `failFast` |
 | `inputs.parameters[]` | `name`, `default`, `description` |
-| `script` | `image`, `command` (`["python"]` or `["python3"]`), `source` |
+| `script` | `image`, `command` (`["python"]` or `["python3"]`), `source`, and `args` for runner-constructor scripts only |
 | `dag` | `tasks`, `failFast` |
 | DAG task | `name`, `template`, `arguments`, `depends`, `dependencies` |
 | Step | `name`, `template`, `arguments` |
@@ -82,6 +82,8 @@ When a step fails, the other steps in its group finish, and the later groups do 
 
 ## Script templates
 
+### Inline scripts
+
 The runner supports Script templates that Hera builds with its default inline constructor.
 A function decorated with `@script()` becomes a program that reads each input with `json.loads` and uses the raw string if that fails.
 Whatever the program prints to stdout becomes the task's result.
@@ -89,4 +91,20 @@ Whatever the program prints to stdout becomes the task's result.
 An inline script cannot return a value.
 Hera turns the function body into a program with a top-level `return`, which is a `SyntaxError`, so the task would also fail in Argo.
 The runner rejects such a workflow before any task runs.
-Print the value instead.
+Print the value instead, or use the runner constructor.
+
+### Runner-constructor scripts
+
+A function decorated with `@script(constructor="runner")` runs through Hera's runner module, as it does in Argo.
+The module parses each input with the function's type annotations, calls the function, and prints the return value.
+A string prints as-is, and other values print as JSON.
+A falsy return value, such as `0`, `""`, or `None`, prints nothing, so the result is empty.
+
+The runner accepts `script.args` only in the form that Hera writes, `["-m", "hera.workflows.runner", "-e", "<module>:<function>"]`, with `script.source` set to `{{inputs.parameters}}`.
+
+The task imports the function's module with the host Python.
+When you pass a Hera `Workflow` that you built in the same process, the module is already loaded, and the runner adds its import directory to the task's import path.
+Otherwise, the module must be importable from the host environment, for example as an installed package or through `PYTHONPATH`.
+
+Annotated outputs, such as a return type of `Annotated[int, Parameter(name="value")]`, are not supported yet.
+Hera writes `outputs` and `script.env` for them, and the runner reports both fields.

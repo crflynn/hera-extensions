@@ -68,6 +68,11 @@ task.result  # "7", the task's stdout without the trailing newline
 task.stdout, task.stderr, task.exit_code, task.duration_seconds
 ```
 
+`task.result` is the task's stdout with one trailing newline removed, as in Argo.
+Other whitespace stays.
+Like Argo, the runner keeps only the last 256 kB of the result and logs a warning when it cuts the output.
+`task.stdout` always holds the complete output.
+
 A task has one of four phases:
 
 | Phase | Meaning |
@@ -121,6 +126,7 @@ print(result.run_dir)  # runs/main-k3j2x9a1
 Each run gets a new directory under `workdir`.
 It holds one directory per task, named after the task.
 Each task directory holds the `script.py` that ran and is the task's working directory, so files that a task writes with relative paths stay there.
+For a runner-constructor script, the directory also holds `inputs.json`, the input parameters that the task received.
 
 ## Logging
 
