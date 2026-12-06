@@ -1,6 +1,13 @@
-# Run the test suite.
-test: sync
-    uv run --group dev pytest
+# Run the unit and integration test suites.
+test: test-unit test-integration
+
+# Run unit tests, which do not execute workflow task code.
+test-unit: sync
+    uv run --group dev pytest tests/unit
+
+# Run integration tests, which execute workflow tasks in real processes.
+test-integration: sync
+    uv run --group dev pytest tests/integration
 
 # Check code style and common errors.
 lint: sync

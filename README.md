@@ -31,7 +31,9 @@ Open the local URL printed by Zensical. The documentation source is in `docs/`.
 - `just format` — format Python source with Ruff, Markdown with mdformat, and YAML with yamlfmt
 - `just format-check` — check Python, Markdown, and YAML formatting without modifying files
 - `just typecheck` — check types with ty
-- `just test` — run the test suite
+- `just test` — run the unit and integration test suites
+- `just test-unit` — run unit tests, which do not execute workflow task code
+- `just test-integration` — run integration tests, which execute workflow tasks in real processes
 - `just docs` — build the documentation
 - `just build` — build the Python distribution
 - `just check` — run lint, formatting, type checks, tests, docs, and build

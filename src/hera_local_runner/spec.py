@@ -1,0 +1,485 @@
+"""Load an Argo workflow spec, check it against the supported subset, and build an execution plan.
+
+The checks use allowlists of Argo field names.
+A field that is not listed is reported as unsupported rather than ignored, so local runs never skip behavior silently.
+Only the entrypoint and the templates it references are checked; unused templates are ignored.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from typing import Any
+from typing import Literal
+from typing import cast
+
+from pydantic import BaseModel
+from pydantic import ConfigDict
+
+from hera_local_runner import templating
+from hera_local_runner.exceptions import Issue
+
+_WORKFLOW_KEYS = {"apiVersion", "kind", "metadata", "spec"}
+_METADATA_KEYS = {"name", "generateName", "namespace", "labels", "annotations"}
+_SPEC_KEYS = {"entrypoint", "arguments", "templates"}
+_TEMPLATE_TYPES = {
+    "container",
+    "containerSet",
+    "dag",
+    "data",
+    "http",
+    "plugin",
+    "resource",
+    "script",
+    "steps",
+    "suspend",
+}
+_SUPPORTED_TYPES = {"dag", "script", "steps"}
+_TEMPLATE_KEYS = {"name", "inputs"}
+_SCRIPT_KEYS = {"image", "command", "source"}
+_PYTHON_COMMANDS = (["python"], ["python3"])
+_INPUTS_KEYS = {"parameters"}
+_INPUT_PARAMETER_KEYS = {"name", "value", "default", "description"}
+_DAG_KEYS = {"tasks", "failFast"}
+_TASK_KEYS = {"name", "template", "arguments", "depends", "dependencies"}
+_STEP_KEYS = {"name", "template", "arguments"}
+_ARGUMENTS_KEYS = {"parameters"}
+_ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
+_TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+class InputParameter(_Frozen):
+    name: str
+    default: str | None
+
+
+class ScriptTemplate(_Frozen):
+    name: str
+    image: str | None
+    source: str
+    inputs: tuple[InputParameter, ...]
+
+
+class Node(_Frozen):
+    """One schedulable unit: a DAG task, a step, or a script entrypoint."""
+
+    name: str
+    template: str
+    arguments: dict[str, str]
+    dependencies: frozenset[str]
+
+
+class Plan(_Frozen):
+    entrypoint: str
+    kind: Literal["dag", "steps", "script"]
+    reference_prefix: Literal["tasks", "steps"]
+    fail_fast: bool
+    entry_inputs: tuple[InputParameter, ...]
+    workflow_parameters: dict[str, str | None]
+    nodes: dict[str, Node]
+    scripts: dict[str, ScriptTemplate]
+
+
+def load_spec(workflow: Any) -> dict[str, Any]:
+    """Return the Argo manifest for a Hera `Workflow` or an already serialized manifest.
+
+    Building a Hera workflow is local and does not contact an Argo server.
+    """
+    if isinstance(workflow, Mapping):
+        return json.loads(json.dumps(workflow))
+    to_dict = getattr(workflow, "to_dict", None)
+    if callable(to_dict):
+        return to_dict()
+    raise TypeError(f"expected a Hera Workflow or a workflow mapping, got {type(workflow).__name__}")
+
+
+def build_plan(manifest: Mapping[str, Any]) -> tuple[Plan | None, list[Issue]]:
+    """Check `manifest` and return an execution plan, or `None` and the issues that block it."""
+    checker = _Checker()
+    plan = checker.check(manifest)
+    return (plan if not checker.issues else None), checker.issues
+
+
+def _as_string(value: Any) -> str:
+    return templating.parameter_value(value)
+
+
+class _Checker:
+    def __init__(self) -> None:
+        self.issues: list[Issue] = []
+
+    def issue(self, location: str, message: str) -> None:
+        self.issues.append(Issue(location=location, message=message))
+
+    def keys(self, value: Any, allowed: set[str], location: str) -> dict[str, Any]:
+        if not isinstance(value, Mapping):
+            self.issue(location, f"expected an object, got {type(value).__name__}")
+            return {}
+        for key in value:
+            if key not in allowed:
+                self.issue(f"{location}.{key}", "field is not supported by the local runner")
+        return dict(value)
+
+    def check(self, manifest: Mapping[str, Any]) -> Plan | None:
+        manifest = self.keys(manifest, _WORKFLOW_KEYS, "workflow")
+        if manifest.get("kind", "Workflow") != "Workflow":
+            self.issue("kind", f"only kind Workflow can run locally, got {manifest['kind']!r}")
+        self.keys(manifest.get("metadata", {}), _METADATA_KEYS, "metadata")
+        spec = self.keys(manifest.get("spec", {}), _SPEC_KEYS, "spec")
+
+        workflow_parameters = self.workflow_parameters(spec.get("arguments", {}))
+        templates: dict[str, dict[str, Any]] = {}
+        for index, template in enumerate(spec.get("templates", [])):
+            name = template.get("name") if isinstance(template, Mapping) else None
+            if not isinstance(name, str):
+                self.issue(f"spec.templates[{index}]", "template has no name")
+            elif name in templates:
+                self.issue(f"spec.templates[{name}]", "duplicate template name")
+            else:
+                templates[name] = dict(template)
+
+        entrypoint = spec.get("entrypoint")
+        if not isinstance(entrypoint, str):
+            self.issue("spec.entrypoint", "workflow has no entrypoint")
+            return None
+        if entrypoint not in templates:
+            self.issue("spec.entrypoint", f"entrypoint template {entrypoint!r} does not exist")
+            return None
+
+        entry = templates[entrypoint]
+        kind = self.template_kind(entry, f"spec.templates[{entrypoint}]")
+        if kind is None:
+            return None
+        entry_inputs = self.inputs(entry, f"spec.templates[{entrypoint}]")
+        globals_ = set(workflow_parameters)
+
+        scripts: dict[str, ScriptTemplate] = {}
+        if kind == "script":
+            script = self.script(entry, globals_)
+            if script is None:
+                return None
+            scripts[entrypoint] = script
+            node = Node(
+                name=entrypoint,
+                template=entrypoint,
+                arguments={p.name: f"{{{{inputs.parameters.{p.name}}}}}" for p in script.inputs},
+                dependencies=frozenset(),
+            )
+            return Plan(
+                entrypoint=entrypoint,
+                kind="script",
+                reference_prefix="tasks",
+                fail_fast=True,
+                entry_inputs=entry_inputs,
+                workflow_parameters=workflow_parameters,
+                nodes={node.name: node},
+                scripts=scripts,
+            )
+
+        location = f"spec.templates[{entrypoint}]"
+        if kind == "dag":
+            dag = self.keys(entry["dag"], _DAG_KEYS, f"{location}.dag")
+            fail_fast = dag.get("failFast", True)
+            if not isinstance(fail_fast, bool):
+                self.issue(f"{location}.dag.failFast", "expected a boolean")
+                fail_fast = True
+            nodes = self.dag_nodes(dag.get("tasks", []), f"{location}.dag")
+            prefix: Literal["tasks", "steps"] = "tasks"
+        else:
+            # A Steps template runs every step in a group, then stops after a group with a failure.
+            # Fail-fast off plus "each step depends on the whole previous group" gives that behavior.
+            fail_fast = False
+            nodes = self.step_nodes(entry["steps"], f"{location}.steps")
+            prefix = "steps"
+
+        has_cycle = self.check_cycles(nodes, location)
+        ancestors = {name: set(nodes) for name in nodes} if has_cycle else _ancestors(nodes)
+        entry_input_names = {p.name for p in entry_inputs}
+        for node in nodes.values():
+            node_location = f"{location}.{'dag.tasks' if kind == 'dag' else 'steps'}[{node.name}]"
+            template = templates.get(node.template)
+            if template is None:
+                self.issue(f"{node_location}.template", f"template {node.template!r} does not exist")
+                continue
+            template_kind = self.template_kind(template, f"spec.templates[{node.template}]")
+            if template_kind in ("dag", "steps"):
+                self.issue(f"{node_location}.template", "nested DAG and Steps templates are not supported yet")
+                continue
+            if template_kind != "script":
+                continue
+            if node.template not in scripts:
+                script = self.script(template, globals_)
+                if script is None:
+                    continue
+                scripts[node.template] = script
+            self.check_binding(scripts[node.template], node, node_location)
+            for name, value in node.arguments.items():
+                self.check_references(
+                    value,
+                    f"{node_location}.arguments.parameters[{name}]",
+                    inputs=entry_input_names,
+                    globals_=globals_,
+                    prefix=prefix,
+                    results=ancestors[node.name],
+                )
+
+        return Plan(
+            entrypoint=entrypoint,
+            kind=kind,
+            reference_prefix=prefix,
+            fail_fast=fail_fast,
+            entry_inputs=entry_inputs,
+            workflow_parameters=workflow_parameters,
+            nodes=nodes,
+            scripts=scripts,
+        )
+
+    def workflow_parameters(self, arguments: Any) -> dict[str, str | None]:
+        arguments = self.keys(arguments, _ARGUMENTS_KEYS, "spec.arguments")
+        parameters: dict[str, str | None] = {}
+        for index, parameter in enumerate(arguments.get("parameters", [])):
+            location = f"spec.arguments.parameters[{index}]"
+            parameter = self.keys(parameter, _ARGUMENT_PARAMETER_KEYS, location)
+            name = parameter.get("name")
+            if not isinstance(name, str):
+                self.issue(location, "parameter has no name")
+                continue
+            value = parameter.get("value")
+            parameters[name] = None if value is None else _as_string(value)
+        return parameters
+
+    def template_kind(self, template: dict[str, Any], location: str) -> Literal["dag", "steps", "script"] | None:
+        types = [key for key in template if key in _TEMPLATE_TYPES]
+        if len(types) != 1:
+            self.issue(location, f"expected exactly one template type, found {types or 'none'}")
+            return None
+        kind = types[0]
+        if kind not in _SUPPORTED_TYPES:
+            self.issue(f"{location}.{kind}", f"{kind} templates are not supported by the local runner")
+            return None
+        self.keys(template, _TEMPLATE_KEYS | {kind}, location)
+        return cast(Literal["dag", "steps", "script"], kind)
+
+    def inputs(self, template: dict[str, Any], location: str) -> tuple[InputParameter, ...]:
+        inputs = self.keys(template.get("inputs", {}), _INPUTS_KEYS, f"{location}.inputs")
+        result: list[InputParameter] = []
+        for index, parameter in enumerate(inputs.get("parameters", [])):
+            parameter_location = f"{location}.inputs.parameters[{index}]"
+            parameter = self.keys(parameter, _INPUT_PARAMETER_KEYS, parameter_location)
+            name = parameter.get("name")
+            if not isinstance(name, str):
+                self.issue(parameter_location, "parameter has no name")
+                continue
+            if "value" in parameter:
+                self.issue(f"{parameter_location}.value", "fixed input values are not supported yet")
+            default = parameter.get("default")
+            result.append(InputParameter(name=name, default=None if default is None else _as_string(default)))
+        return tuple(result)
+
+    def script(self, template: dict[str, Any], globals_: set[str]) -> ScriptTemplate | None:
+        name = template["name"]
+        location = f"spec.templates[{name}]"
+        script = self.keys(template["script"], _SCRIPT_KEYS, f"{location}.script")
+        inputs = self.inputs(template, location)
+        command = script.get("command", ["python"])
+        if command not in _PYTHON_COMMANDS:
+            self.issue(f"{location}.script.command", f"only Python scripts can run locally, got command {command!r}")
+        source = script.get("source")
+        if not isinstance(source, str):
+            self.issue(f"{location}.script.source", "script has no source")
+            return None
+        try:
+            compile(source, f"<template {name}>", "exec")
+        except SyntaxError as error:
+            hint = ""
+            if "'return' outside function" in str(error):
+                hint = (
+                    "; Hera inline scripts cannot return a value, so this also fails in Argo."
+                    " Print the result instead, or use a supported constructor."
+                )
+            self.issue(f"{location}.script.source", f"source does not compile: {error.msg} (line {error.lineno}){hint}")
+        self.check_references(
+            source,
+            f"{location}.script.source",
+            inputs={p.name for p in inputs},
+            globals_=globals_,
+            prefix=None,
+            results=set(),
+        )
+        return ScriptTemplate(name=name, image=script.get("image"), source=source, inputs=inputs)
+
+    def arguments(self, value: Any, location: str) -> dict[str, str]:
+        arguments = self.keys(value, _ARGUMENTS_KEYS, location)
+        result: dict[str, str] = {}
+        for index, parameter in enumerate(arguments.get("parameters", [])):
+            parameter_location = f"{location}.parameters[{index}]"
+            parameter = self.keys(parameter, _ARGUMENT_PARAMETER_KEYS, parameter_location)
+            name = parameter.get("name")
+            if not isinstance(name, str):
+                self.issue(parameter_location, "parameter has no name")
+                continue
+            if "value" not in parameter:
+                self.issue(parameter_location, "argument has no value")
+                continue
+            result[name] = _as_string(parameter["value"])
+        return result
+
+    def dag_nodes(self, tasks: Any, location: str) -> dict[str, Node]:
+        nodes: dict[str, Node] = {}
+        raw: dict[str, dict[str, Any]] = {}
+        for index, task in enumerate(tasks):
+            name = task.get("name") if isinstance(task, Mapping) else None
+            task_location = f"{location}.tasks[{name if isinstance(name, str) else index}]"
+            task = self.keys(task, _TASK_KEYS, task_location)
+            if not isinstance(name, str) or not _TASK_NAME.fullmatch(name):
+                self.issue(task_location, f"invalid task name {name!r}")
+                continue
+            if name in raw:
+                self.issue(f"{location}.tasks[{name}]", "duplicate task name")
+                continue
+            raw[name] = task
+        for name, task in raw.items():
+            task_location = f"{location}.tasks[{name}]"
+            dependencies: set[str] = set()
+            if "depends" in task and "dependencies" in task:
+                self.issue(task_location, "use either depends or dependencies, not both")
+            if "depends" in task:
+                parsed = _parse_depends(task["depends"])
+                if parsed is None:
+                    self.issue(
+                        f"{task_location}.depends",
+                        f"unsupported depends expression {task['depends']!r};"
+                        " only task names joined by && are supported",
+                    )
+                else:
+                    dependencies.update(parsed)
+            if "dependencies" in task:
+                dependencies.update(task["dependencies"])
+            for dependency in sorted(dependencies):
+                if dependency not in raw:
+                    self.issue(task_location, f"depends on unknown task {dependency!r}")
+            nodes[name] = Node(
+                name=name,
+                template=str(task.get("template")),
+                arguments=self.arguments(task.get("arguments", {}), f"{task_location}.arguments"),
+                dependencies=frozenset(dependencies & raw.keys()),
+            )
+        return nodes
+
+    def step_nodes(self, groups: Any, location: str) -> dict[str, Node]:
+        nodes: dict[str, Node] = {}
+        previous: frozenset[str] = frozenset()
+        for group_index, group in enumerate(groups):
+            current: set[str] = set()
+            for step_index, step in enumerate(group):
+                name = step.get("name") if isinstance(step, Mapping) else None
+                step_location = f"{location}[{group_index}][{name if isinstance(name, str) else step_index}]"
+                step = self.keys(step, _STEP_KEYS, step_location)
+                if not isinstance(name, str) or not _TASK_NAME.fullmatch(name):
+                    self.issue(step_location, f"invalid step name {name!r}")
+                    continue
+                if name in nodes:
+                    self.issue(step_location, f"duplicate step name {name!r}")
+                    continue
+                nodes[name] = Node(
+                    name=name,
+                    template=str(step.get("template")),
+                    arguments=self.arguments(step.get("arguments", {}), f"{step_location}.arguments"),
+                    dependencies=previous,
+                )
+                current.add(name)
+            previous = frozenset(current) if current else previous
+        return nodes
+
+    def check_cycles(self, nodes: dict[str, Node], location: str) -> bool:
+        state: dict[str, int] = {}
+        found = False
+
+        def visit(name: str, path: list[str]) -> None:
+            nonlocal found
+            if state.get(name) == 2:
+                return
+            if state.get(name) == 1:
+                found = True
+                cycle = " -> ".join([*path[path.index(name) :], name])
+                self.issue(location, f"dependency cycle: {cycle}")
+                return
+            state[name] = 1
+            for dependency in sorted(nodes[name].dependencies):
+                visit(dependency, [*path, name])
+            state[name] = 2
+
+        for name in nodes:
+            visit(name, [])
+        return found
+
+    def check_binding(self, script: ScriptTemplate, node: Node, location: str) -> None:
+        declared = {p.name for p in script.inputs}
+        for name in node.arguments:
+            if name not in declared:
+                self.issue(
+                    f"{location}.arguments.parameters[{name}]", f"template {script.name!r} has no input {name!r}"
+                )
+        for parameter in script.inputs:
+            if parameter.default is None and parameter.name not in node.arguments:
+                self.issue(location, f"missing argument for required input {parameter.name!r}")
+
+    def check_references(
+        self,
+        text: str,
+        location: str,
+        *,
+        inputs: set[str],
+        globals_: set[str],
+        prefix: str | None,
+        results: set[str],
+    ) -> None:
+        for reference in templating.references(text):
+            if reference.startswith("="):
+                self.issue(location, f"expression tag {{{{{reference}}}}} is not supported yet")
+                continue
+            kind = templating.classify(reference)
+            if kind is None:
+                self.issue(location, f"unsupported variable {{{{{reference}}}}}")
+            elif kind[0] == "input" and kind[1] not in inputs:
+                self.issue(location, f"{{{{{reference}}}}} refers to an undeclared input")
+            elif kind[0] == "workflow" and kind[1] not in globals_:
+                self.issue(location, f"{{{{{reference}}}}} refers to an undeclared workflow parameter")
+            elif kind[0] in ("tasks", "steps"):
+                if kind[0] != prefix:
+                    self.issue(location, f"{{{{{reference}}}}} is not available here")
+                elif kind[1] not in results:
+                    self.issue(
+                        location,
+                        f"{{{{{reference}}}}} refers to a {'task' if prefix == 'tasks' else 'step'}"
+                        " that has not run before this one",
+                    )
+
+
+def _parse_depends(expression: Any) -> list[str] | None:
+    if not isinstance(expression, str):
+        return None
+    names = [token.strip() for token in expression.split("&&")]
+    if not all(_TASK_NAME.fullmatch(name) for name in names):
+        return None
+    return names
+
+
+def _ancestors(nodes: dict[str, Node]) -> dict[str, set[str]]:
+    cache: dict[str, set[str]] = {}
+
+    def collect(name: str) -> set[str]:
+        if name not in cache:
+            found: set[str] = set()
+            for dependency in nodes[name].dependencies:
+                found.add(dependency)
+                found |= collect(dependency)
+            cache[name] = found
+        return cache[name]
+
+    return {name: collect(name) for name in nodes}
