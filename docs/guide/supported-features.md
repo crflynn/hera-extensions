@@ -25,7 +25,7 @@ It never ignores a field without telling you.
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | Not supported |
 | WorkflowTemplate, ClusterWorkflowTemplate, CronWorkflow | Not supported |
 
-The phases refer to the feature phases in the [PRD](prd.md).
+The phases refer to the feature phases in the [PRD](../design/prd.md).
 
 ## Accepted fields
 

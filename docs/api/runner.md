@@ -1,7 +1,7 @@
 # Runner
 
 Check and run workflows.
-See [Running workflows](../usage.md) for examples.
+See [Running workflows](../guide/usage.md) for examples.
 
 ::: hera_local_runner.run
 

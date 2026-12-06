@@ -5,9 +5,9 @@ repo_url = "https://github.com/crflynn/hera-local-runner"
 nav = [
   { "Home" = "index.md" },
   { "Guide" = [
-    { "Running workflows" = "usage.md" },
-    { "Supported features" = "supported-features.md" },
-    { "How it works" = "how-it-works.md" },
+    { "Running workflows" = "guide/usage.md" },
+    { "Supported features" = "guide/supported-features.md" },
+    { "How it works" = "guide/how-it-works.md" },
   ] },
   { "API reference" = [
     "api/index.md",
@@ -16,8 +16,8 @@ nav = [
     { "Exceptions" = "api/exceptions.md" },
     { "Executors" = "api/executors.md" },
   ] },
-  { "Development" = "development.md" },
-  { "Design" = [{ "PRD" = "prd.md" }, { "Phase 0 notes" = "phase-0.md" }] },
+  { "Development" = "development/index.md" },
+  { "Design" = [{ "PRD" = "design/prd.md" }, { "Phase 0 notes" = "design/phase-0.md" }] },
 ]
 
 [project.plugins.mkdocstrings.handlers.python]

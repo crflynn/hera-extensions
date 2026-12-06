@@ -97,7 +97,7 @@ If you press Ctrl-C during a run, the runner stops the running task processes an
 The in-process executor runs tasks one at a time in your Python interpreter.
 It writes each script to a file, so tracebacks and debuggers show the script lines.
 
-You can also pass your own executor object; see [`Executor`](api/executors.md#hera_local_runner.executors.Executor).
+You can also pass your own executor object; see [`Executor`](../api/executors.md#hera_local_runner.executors.Executor).
 
 ## Limit parallel tasks
 

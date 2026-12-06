@@ -4,12 +4,12 @@ Hera Local Runner runs a documented subset of [Hera](https://github.com/argoproj
 Use it to check task logic, task order, and the values that tasks pass to each other before you submit a workflow to Argo.
 
 The runner is not a local Argo installation.
-It accepts only the features listed in [Supported features](supported-features.md), and it rejects every other feature before any task runs.
+It accepts only the features listed in [Supported features](guide/supported-features.md), and it rejects every other feature before any task runs.
 A successful local run does not prove that the workflow behaves the same way in Argo.
 
 ## Status
 
-The project is an alpha that implements the start of Phase 1 in the [PRD](prd.md).
+The project is an alpha that implements the start of Phase 1 in the [PRD](design/prd.md).
 It supports DAG and Steps workflows whose tasks are inline Python Script templates.
 The API can change between releases.
 
@@ -44,7 +44,7 @@ print(result.phase, result.tasks["second"].result)  # Succeeded 7
 
 ## Next steps
 
-- [Running workflows](usage.md) explains arguments, results, executors, and errors.
-- [Supported features](supported-features.md) lists the Argo fields and variables that the runner accepts.
-- [How it works](how-it-works.md) describes how tasks run and how a local run differs from Argo.
+- [Running workflows](guide/usage.md) explains arguments, results, executors, and errors.
+- [Supported features](guide/supported-features.md) lists the Argo fields and variables that the runner accepts.
+- [How it works](guide/how-it-works.md) describes how tasks run and how a local run differs from Argo.
 - [API reference](api/index.md) lists the public classes and functions.
