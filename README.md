@@ -2,6 +2,16 @@
 
 Run a documented subset of Hera workflows locally without Argo or Kubernetes.
 
+```python
+from hera_local_runner import run
+
+result = run(workflow)  # a hera.workflows.Workflow
+print(result.phase)
+```
+
+The project is an alpha.
+See the documentation in `docs/` for usage, the supported feature list, and how a local run differs from Argo.
+
 ## Requirements
 
 - [mise](https://mise.jdx.dev/) to install the project tools

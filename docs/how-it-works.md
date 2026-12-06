@@ -1,0 +1,76 @@
+# How it works
+
+## From workflow to result
+
+1. **Load.**
+   The runner calls `workflow.to_dict()` to get the Argo manifest, or copies the manifest that you pass.
+   Building the manifest is local; Hera does not contact Argo.
+1. **Check.**
+   The runner compares the entrypoint and the templates that it calls with the [accepted fields](supported-features.md#accepted-fields), and checks references, dependencies, and arguments.
+   It continues after the first issue, so one run of `validate()` usually shows all of them.
+   It stops early only when the entrypoint is missing or has an unsupported type.
+1. **Plan.**
+   The runner turns the entrypoint into a set of tasks with dependencies.
+   A step depends on every step in the previous group, so Steps and DAG templates use the same scheduler.
+1. **Schedule.**
+   The scheduler starts each task whose dependencies have succeeded, up to `max_parallel` at a time.
+   It runs in your process and only waits for tasks, so it does not need parallel Python threads.
+1. **Run.**
+   For each task, the runner substitutes `{{...}}` values into the task arguments and into the script source, writes the source to `script.py` in the task directory, and hands it to the executor.
+1. **Report.**
+   The runner returns a `WorkflowResult` with the phase, inputs, output, and timing of every task.
+
+## Why the runner runs Hera's generated source
+
+For an inline Script template, Hera generates a standalone Python program from the function body, and Argo runs that program.
+The runner runs the same program instead of calling your Python function.
+This keeps the local behavior close to Argo in three ways:
+
+- Inputs arrive as strings and are parsed the same way.
+- The task result is the program's stdout, not a return value.
+- The program cannot use imports or variables from the module that defines the function.
+
+Because the runner works from the manifest, a later version can also accept Argo YAML files.
+
+## Executors
+
+The subprocess executor starts the host Python interpreter (`sys.executable`) for each task.
+The task directory is the working directory, stdin is empty, and stdout and stderr are captured.
+The process inherits the environment of the process that calls `run()`.
+To stop tasks, the executor sends a terminate signal, waits up to 5 seconds, and then kills processes that are still running.
+
+The in-process executor runs each task with `exec` in the calling interpreter, one task at a time.
+While a task runs, it changes the working directory, `sys.argv`, `sys.path`, `sys.stdout`, and `sys.stderr`, and it restores them afterward.
+Because these are process-wide, do not run other code in the same process at the same time.
+It cannot stop a task that is running.
+
+## Differences from Argo
+
+A local run is a fast check, not a copy of an Argo run.
+Expect these differences:
+
+- **Interpreter and packages.**
+  Tasks use the host Python and the packages installed with it, not the image that the template declares.
+  `result.warnings` lists each template's declared image.
+- **Environment.**
+  Tasks inherit your environment variables and see your file system.
+  An Argo pod starts with a clean environment.
+- **Kubernetes.**
+  There are no service accounts, secrets, volumes, cluster DNS, resource limits, or node placement.
+  The runner rejects fields that set them.
+- **Isolation.**
+  Tasks that run at the same time can write to the same files.
+- **Errors found earlier.**
+  The runner rejects some workflows, such as an inline script that returns a value, that Argo accepts and then fails at run time.
+- **Result text.**
+  The runner removes one trailing newline from stdout to make the result.
+  How exactly Argo trims the result is not yet confirmed.
+
+## Security
+
+Running a workflow runs its code on your machine with your permissions.
+Neither executor is a sandbox.
+Run only workflows that you trust.
+
+The runner does not log parameter values, but task stdout and stderr are kept in the result and, with `workdir`, the substituted source is kept in each `script.py`.
+Do not pass secrets as parameters if you keep task files.

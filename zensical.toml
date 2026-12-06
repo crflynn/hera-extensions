@@ -2,7 +2,17 @@
 site_name = "Hera Local Runner"
 site_description = "Run a documented subset of Hera workflows locally without Argo or Kubernetes."
 repo_url = "https://github.com/crflynn/hera-local-runner"
-nav = [{ "Home" = "index.md" }, { "PRD" = "prd.md" }, { "Phase 0 notes" = "phase-0.md" }]
+nav = [
+  { "Home" = "index.md" },
+  { "Guide" = [
+    { "Running workflows" = "usage.md" },
+    { "Supported features" = "supported-features.md" },
+    { "How it works" = "how-it-works.md" },
+  ] },
+  { "API reference" = "api.md" },
+  { "Development" = "development.md" },
+  { "Design" = [{ "PRD" = "prd.md" }, { "Phase 0 notes" = "phase-0.md" }] },
+]
 
 [project.theme]
 variant = "classic"
