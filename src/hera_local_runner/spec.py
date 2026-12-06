@@ -184,7 +184,10 @@ class _Checker:
         location = f"spec.templates[{entrypoint}]"
         if kind == "dag":
             dag = self.keys(entry["dag"], _DAG_KEYS, f"{location}.dag")
-            fail_fast = dag.get("failFast", True)
+            # Hera writes failFast both on the DAG and on the template; the two must agree.
+            if "failFast" in dag and "failFast" in entry and dag["failFast"] != entry["failFast"]:
+                self.issue(f"{location}.failFast", "template failFast does not match dag.failFast")
+            fail_fast = dag.get("failFast", entry.get("failFast", True))
             if not isinstance(fail_fast, bool):
                 self.issue(f"{location}.dag.failFast", "expected a boolean")
                 fail_fast = True
@@ -262,7 +265,8 @@ class _Checker:
         if kind not in _SUPPORTED_TYPES:
             self.issue(f"{location}.{kind}", f"{kind} templates are not supported by the local runner")
             return None
-        self.keys(template, _TEMPLATE_KEYS | {kind}, location)
+        allowed = _TEMPLATE_KEYS | {kind} | ({"failFast"} if kind == "dag" else set())
+        self.keys(template, allowed, location)
         return cast(Literal["dag", "steps", "script"], kind)
 
     def inputs(self, template: dict[str, Any], location: str) -> tuple[InputParameter, ...]:
