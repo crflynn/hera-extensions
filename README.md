@@ -44,12 +44,14 @@ Open the local URL printed by Zensical. The documentation source is in `docs/`.
 - `just test` — run the unit and integration test suites
 - `just test-unit` — run unit tests, which do not execute workflow task code
 - `just test-integration` — run integration tests, which execute workflow tasks in real processes
+- `just test-compat [resolution] [python]` — run both test suites with the lowest (`lowest-direct`) or highest (`highest`) dependency versions that `pyproject.toml` allows, ignoring `uv.lock`
 - `just docs` — build the documentation
 - `just build` — build the Python distribution
 - `just check` — run lint, formatting, type checks, tests, docs, and build
 
 GitHub Actions has separate test and format workflows.
 Both use the project's existing just recipes.
+The test workflow also runs `just test-compat` for each supported Python version with the lowest and the highest allowed dependencies.
 
 Tool settings live in dedicated files: `ruff.toml`, `ty.toml`, `pytest.ini`, `.mdformat.toml`, and `.yamlfmt`.
 just recipes are grouped into `justfiles/project.just`, `test.just`, `format.just`, and `docs.just`, then imported by the root `justfile`.

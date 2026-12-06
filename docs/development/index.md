@@ -42,6 +42,21 @@ Unit test modules follow the source layout.
 For example, the tests for `src/hera_local_runner/executors/base.py` are in `tests/unit/executors/test_base.py`.
 Pytest uses `--import-mode=importlib`, so test files in different directories can have the same name.
 
+### Dependency versions
+
+`uv.lock` pins one version of each dependency, and `just test` uses those versions.
+`just test-compat` runs both suites against the ends of the ranges in `pyproject.toml` instead:
+
+```sh
+just test-compat lowest-direct 3.12  # the lowest allowed Hera, pydantic, and other direct dependencies
+just test-compat highest 3.14        # the newest allowed versions, such as a new Hera 7.x release
+```
+
+It ignores `uv.lock`, installs into a temporary environment that it deletes afterward, and installs only wheels.
+Without a wheel for a version on a Python, it uses the lowest version that has one, so the lowest versions can differ by Python.
+CI runs it for Python 3.12, 3.13, and 3.14 with both resolutions.
+When you change a lower bound in `pyproject.toml`, run `just test-compat lowest-direct`.
+
 ## Fixture workflows
 
 `tests/fixtures/workflows/` holds one module per Hera feature.
