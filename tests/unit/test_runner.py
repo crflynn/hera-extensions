@@ -1,13 +1,17 @@
-"""Scheduler behavior with a fake executor, so no task code runs."""
+"""Runner behavior with a fake executor, so no task code runs."""
 
 import threading
 import time
 from pathlib import Path
 
+import pytest
 import workflows
 
 from hera_local_runner import Phase
+from hera_local_runner import UnsupportedWorkflowError
+from hera_local_runner import WorkflowArgumentError
 from hera_local_runner import run
+from hera_local_runner import validate
 from hera_local_runner.executors import ProcessOutcome
 
 
@@ -116,3 +120,37 @@ def test_interrupt_cancels_the_executor():
     except KeyboardInterrupt:
         pass
     assert fake.cancelled
+
+
+def test_unsupported_features_are_reported_by_location():
+    with pytest.raises(UnsupportedWorkflowError) as raised:
+        run(workflows.unsupported)
+
+    locations = [issue.location for issue in raised.value.issues]
+    assert "spec.templates[main].dag.tasks[looped].withItems" in locations
+    assert "spec.templates[main].dag.tasks[conditional].when" in locations
+    assert "spec.templates[echo].container" in locations
+
+
+def test_unknown_and_missing_workflow_parameters_are_rejected():
+    with pytest.raises(WorkflowArgumentError, match="unknown"):
+        run(workflows.linear, {"nope": 1})
+    manifest = workflows.linear.to_dict()
+    del manifest["spec"]["arguments"]["parameters"][0]["value"]
+    with pytest.raises(WorkflowArgumentError, match="missing"):
+        run(manifest)
+
+
+def test_validate_returns_issues_without_running():
+    assert validate(workflows.linear) == []
+    assert validate(workflows.returns)
+
+
+def test_max_parallel_must_be_positive():
+    with pytest.raises(ValueError, match="max_parallel"):
+        run(workflows.linear, max_parallel=0)
+
+
+def test_unknown_executor_name_is_rejected():
+    with pytest.raises(ValueError, match="unknown executor"):
+        run(workflows.linear, executor="threads")  # ty: ignore[invalid-argument-type]
