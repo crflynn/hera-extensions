@@ -12,7 +12,7 @@ from hera_local_runner import UnsupportedWorkflowError
 from hera_local_runner import WorkflowArgumentError
 from hera_local_runner import run
 from hera_local_runner import validate
-from hera_local_runner.executors import ProcessOutcome
+from hera_local_runner.executors.base import ProcessOutcome
 
 
 class FakeExecutor:
