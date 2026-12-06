@@ -7,10 +7,11 @@ from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import inline_script_return
+from fixtures.workflows import runner_script
 from fixtures.workflows import steps_parallel_groups
 from fixtures.workflows import unsupported_container_template
 from fixtures.workflows import unsupported_depends_operators
-from fixtures.workflows import unsupported_runner_constructor
+from fixtures.workflows import unsupported_runner_outputs
 from fixtures.workflows import unsupported_when
 from fixtures.workflows import unsupported_with_items
 
@@ -86,7 +87,8 @@ def test_steps_plan_makes_each_group_depend_on_the_previous_group():
     [
         (unsupported_container_template, "spec.templates[echo].container"),
         (unsupported_depends_operators, "spec.templates[main].dag.tasks[after].depends"),
-        (unsupported_runner_constructor, "spec.templates[identity].script.args"),
+        (unsupported_runner_outputs, "spec.templates[identity].outputs"),
+        (unsupported_runner_outputs, "spec.templates[identity].script.env"),
         (unsupported_when, "spec.templates[main].dag.tasks[conditional].when"),
         (unsupported_with_items, "spec.templates[main].dag.tasks[looped].withItems"),
     ],
@@ -101,6 +103,37 @@ def test_inline_script_return_is_rejected_with_a_hint():
 
     assert len(issues) == 1
     assert "cannot return a value" in issues[0].message
+
+
+def test_runner_script_plan_records_the_entrypoint():
+    plan, _ = build_plan(load_spec(runner_script.workflow))
+
+    assert plan is not None
+    assert plan.scripts["double"].entrypoint == "fixtures.runner_scripts:double"
+    assert plan.scripts["describe"].entrypoint == "fixtures.runner_scripts:describe"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["-m", "hera.workflows.runner", "-e", "not an entrypoint"],
+        ["-m", "other.runner", "-e", "module:function"],
+        ["-m", "hera.workflows.runner", "-e", "module:function", "extra"],
+        ["script.py"],
+    ],
+)
+def test_script_args_other_than_hera_runner_are_rejected(args):
+    manifest = runner_script.workflow.to_dict()
+    manifest["spec"]["templates"][1]["script"]["args"] = args
+
+    assert "spec.templates[double].script.args" in [issue.location for issue in plan_issues(manifest)]
+
+
+def test_runner_script_with_other_source_is_rejected():
+    manifest = runner_script.workflow.to_dict()
+    manifest["spec"]["templates"][1]["script"]["source"] = "print(1)"
+
+    assert "spec.templates[double].script.source" in [issue.location for issue in plan_issues(manifest)]
 
 
 def test_dependency_cycles_are_rejected():

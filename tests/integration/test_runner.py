@@ -1,5 +1,6 @@
 """End-to-end runs that execute task code with the real executors."""
 
+import json
 import socket
 
 import pytest
@@ -10,6 +11,8 @@ from fixtures.workflows import dag_parallel_tasks
 from fixtures.workflows import dag_task_failure
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import input_parameter_defaults
+from fixtures.workflows import runner_script
+from fixtures.workflows import runner_script_failure
 from fixtures.workflows import script_entrypoint
 from fixtures.workflows import steps_failure
 from fixtures.workflows import steps_parallel_groups
@@ -159,3 +162,28 @@ def test_manifest_input_is_not_mutated():
     run(manifest)
 
     assert repr(manifest) == snapshot
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_runner_scripts_print_their_return_values(executor, tmp_path):
+    result = run(runner_script.workflow, executor=executor, workdir=tmp_path)
+
+    assert result.succeeded
+    assert result.tasks["first"].result == "6"
+    assert result.tasks["second"].result == "12"
+    assert result.tasks["second"].inputs == {"a": "6"}
+    assert json.loads(result.tasks["summary"].result or "") == {"label": "sum", "total": 18}
+    assert result.run_dir is not None
+    inputs = json.loads((result.run_dir / "summary" / "inputs.json").read_text())
+    assert inputs == [{"name": "label", "value": "sum"}, {"name": "values", "value": "[6, 12]"}]
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_runner_script_exception_fails_the_task(executor):
+    result = run(runner_script_failure.workflow, executor=executor)
+
+    assert result.phase is Phase.FAILED
+    task = result.tasks["raise"]
+    assert task.phase is Phase.FAILED
+    assert task.exit_code == 1
+    assert "RuntimeError: boom" in task.stderr

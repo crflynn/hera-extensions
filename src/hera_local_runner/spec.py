@@ -17,6 +17,7 @@ from typing import cast
 from pydantic import BaseModel
 from pydantic import ConfigDict
 
+from hera_local_runner import constructors
 from hera_local_runner import templating
 from hera_local_runner.exceptions import Issue
 
@@ -37,7 +38,7 @@ _TEMPLATE_TYPES = {
 }
 _SUPPORTED_TYPES = {"dag", "script", "steps"}
 _TEMPLATE_KEYS = {"name", "inputs"}
-_SCRIPT_KEYS = {"image", "command", "source"}
+_SCRIPT_KEYS = {"image", "command", "source", "args"}
 _PYTHON_COMMANDS = (["python"], ["python3"])
 _INPUTS_KEYS = {"parameters"}
 _INPUT_PARAMETER_KEYS = {"name", "value", "default", "description"}
@@ -63,6 +64,8 @@ class ScriptTemplate(_Frozen):
     image: str | None
     source: str
     inputs: tuple[InputParameter, ...]
+    entrypoint: str | None = None
+    """`<module>:<function>` for a Hera runner-constructor script; `None` for an inline script."""
 
 
 class Node(_Frozen):
@@ -297,6 +300,8 @@ class _Checker:
         if not isinstance(source, str):
             self.issue(f"{location}.script.source", "script has no source")
             return None
+        if "args" in script:
+            return self.runner_script(name, script, source, inputs)
         try:
             compile(source, f"<template {name}>", "exec")
         except SyntaxError as error:
@@ -304,7 +309,7 @@ class _Checker:
             if "'return' outside function" in str(error):
                 hint = (
                     "; Hera inline scripts cannot return a value, so this also fails in Argo."
-                    " Print the result instead, or use a supported constructor."
+                    ' Print the result instead, or use @script(constructor="runner"), which prints the return value.'
                 )
             self.issue(f"{location}.script.source", f"source does not compile: {error.msg} (line {error.lineno}){hint}")
         self.check_references(
@@ -316,6 +321,24 @@ class _Checker:
             results=set(),
         )
         return ScriptTemplate(name=name, image=script.get("image"), source=source, inputs=inputs)
+
+    def runner_script(
+        self, name: str, script: dict[str, Any], source: str, inputs: tuple[InputParameter, ...]
+    ) -> ScriptTemplate | None:
+        """Check a script made by Hera's runner constructor, the only form with `args` that can run locally."""
+        location = f"spec.templates[{name}].script"
+        entrypoint = constructors.runner_entrypoint(script["args"])
+        if entrypoint is None:
+            self.issue(
+                f"{location}.args",
+                "only the args that Hera's runner constructor writes"
+                f" (-m {constructors.RUNNER_MODULE} -e <module>:<function>) are supported",
+            )
+            return None
+        if source.strip() != constructors.RUNNER_SOURCE:
+            self.issue(f"{location}.source", f"a Hera runner script must have source {constructors.RUNNER_SOURCE!r}")
+            return None
+        return ScriptTemplate(name=name, image=script.get("image"), source=source, inputs=inputs, entrypoint=entrypoint)
 
     def arguments(self, value: Any, location: str) -> dict[str, str]:
         arguments = self.keys(value, _ARGUMENTS_KEYS, location)

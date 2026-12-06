@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from typing import Literal
 
+from hera_local_runner import constructors
 from hera_local_runner import templating
 from hera_local_runner.exceptions import Issue
 from hera_local_runner.exceptions import UnsupportedWorkflowError
@@ -248,9 +249,12 @@ class _Run:
             context = self._context()
             arguments = {name: templating.substitute(value, context) for name, value in node.arguments.items()}
             inputs = {p.name: arguments[p.name] if p.name in arguments else str(p.default) for p in script.inputs}
-            source_values = {f"inputs.parameters.{name}": value for name, value in inputs.items()}
-            source_values.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})
-            source = templating.substitute(script.source, source_values)
+            if script.entrypoint is not None:
+                source = constructors.runner_source(script.entrypoint, inputs)
+            else:
+                source_values = {f"inputs.parameters.{name}": value for name, value in inputs.items()}
+                source_values.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})
+                source = templating.substitute(script.source, source_values)
             outcome = self.executor.run(source, self.run_dir / node.name)
         except Exception as error:  # an internal error, not a task failure
             logger.exception("task %r could not run", node.name)
