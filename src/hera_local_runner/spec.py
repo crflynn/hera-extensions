@@ -2,7 +2,8 @@
 
 The checks use allowlists of Argo field names.
 A field that is not listed is reported as unsupported rather than ignored, so local runs never skip behavior silently.
-Only the entrypoint and the templates it references are checked; unused templates are ignored.
+Only the entrypoint and the templates it references, directly or through DAG and Steps templates, are checked;
+unused templates are ignored.
 """
 
 from __future__ import annotations
@@ -77,15 +78,31 @@ class Node(_Frozen):
     dependencies: frozenset[str]
 
 
-class Plan(_Frozen):
-    entrypoint: str
+class GraphTemplate(_Frozen):
+    """A DAG or Steps template, or the one-node graph that runs a script entrypoint.
+
+    Node names are local to the template, as Argo scopes `{{tasks.<name>}}` and `{{steps.<name>}}`.
+    """
+
+    name: str
     kind: Literal["dag", "steps", "script"]
     reference_prefix: Literal["tasks", "steps"]
     fail_fast: bool
-    entry_inputs: tuple[InputParameter, ...]
-    workflow_parameters: dict[str, str | None]
+    inputs: tuple[InputParameter, ...]
     nodes: dict[str, Node]
+
+
+class Plan(_Frozen):
+    entrypoint: str
+    workflow_parameters: dict[str, str | None]
+    root: GraphTemplate
+    graphs: dict[str, GraphTemplate]
+    """Every DAG and Steps template that the entrypoint calls, directly or through other templates."""
     scripts: dict[str, ScriptTemplate]
+
+    def is_graph(self, node: Node) -> bool:
+        """Whether `node` calls a DAG or Steps template rather than a script."""
+        return node.template in self.graphs
 
 
 def load_spec(workflow: Any) -> dict[str, Any]:
@@ -115,6 +132,11 @@ def _as_string(value: Any) -> str:
 class _Checker:
     def __init__(self) -> None:
         self.issues: list[Issue] = []
+        self.templates: dict[str, dict[str, Any]] = {}
+        self.globals: set[str] = set()
+        self.kinds: dict[str, Literal["dag", "steps", "script"] | None] = {}
+        self.scripts: dict[str, ScriptTemplate | None] = {}
+        self.graphs: dict[str, GraphTemplate] = {}
 
     def issue(self, location: str, message: str) -> None:
         self.issues.append(Issue(location=location, message=message))
@@ -136,61 +158,75 @@ class _Checker:
         spec = self.keys(manifest.get("spec", {}), _SPEC_KEYS, "spec")
 
         workflow_parameters = self.workflow_parameters(spec.get("arguments", {}))
-        templates: dict[str, dict[str, Any]] = {}
+        self.globals = set(workflow_parameters)
         for index, template in enumerate(spec.get("templates", [])):
             name = template.get("name") if isinstance(template, Mapping) else None
             if not isinstance(name, str):
                 self.issue(f"spec.templates[{index}]", "template has no name")
-            elif name in templates:
+            elif name in self.templates:
                 self.issue(f"spec.templates[{name}]", "duplicate template name")
             else:
-                templates[name] = dict(template)
+                self.templates[name] = dict(template)
 
         entrypoint = spec.get("entrypoint")
         if not isinstance(entrypoint, str):
             self.issue("spec.entrypoint", "workflow has no entrypoint")
             return None
-        if entrypoint not in templates:
+        if entrypoint not in self.templates:
             self.issue("spec.entrypoint", f"entrypoint template {entrypoint!r} does not exist")
             return None
 
-        entry = templates[entrypoint]
-        kind = self.template_kind(entry, f"spec.templates[{entrypoint}]")
+        kind = self.template_kind(entrypoint)
         if kind is None:
             return None
-        entry_inputs = self.inputs(entry, f"spec.templates[{entrypoint}]")
-        globals_ = set(workflow_parameters)
-
-        scripts: dict[str, ScriptTemplate] = {}
         if kind == "script":
-            script = self.script(entry, globals_)
+            script = self.script(entrypoint)
             if script is None:
                 return None
-            scripts[entrypoint] = script
             node = Node(
                 name=entrypoint,
                 template=entrypoint,
                 arguments={p.name: f"{{{{inputs.parameters.{p.name}}}}}" for p in script.inputs},
                 dependencies=frozenset(),
             )
-            return Plan(
-                entrypoint=entrypoint,
+            root = GraphTemplate(
+                name=entrypoint,
                 kind="script",
                 reference_prefix="tasks",
                 fail_fast=True,
-                entry_inputs=entry_inputs,
-                workflow_parameters=workflow_parameters,
+                inputs=script.inputs,
                 nodes={node.name: node},
-                scripts=scripts,
             )
+        else:
+            root = self.graph(entrypoint, [])
 
-        location = f"spec.templates[{entrypoint}]"
+        return Plan(
+            entrypoint=entrypoint,
+            workflow_parameters=workflow_parameters,
+            root=root,
+            graphs=dict(self.graphs),
+            scripts={name: script for name, script in self.scripts.items() if script is not None},
+        )
+
+    def graph(self, name: str, stack: list[str]) -> GraphTemplate:
+        """Check the DAG or Steps template `name` and every template it calls.
+
+        `stack` holds the DAG and Steps templates that lead to this one, to detect recursion.
+        Each template is checked once, however many tasks call it.
+        """
+        if name in self.graphs:
+            return self.graphs[name]
+        template = self.templates[name]
+        kind = self.kinds[name]
+        location = f"spec.templates[{name}]"
+        inputs = self.inputs(template, location)
+        stack = [*stack, name]
         if kind == "dag":
-            dag = self.keys(entry["dag"], _DAG_KEYS, f"{location}.dag")
+            dag = self.keys(template["dag"], _DAG_KEYS, f"{location}.dag")
             # Hera writes failFast both on the DAG and on the template; the two must agree.
-            if "failFast" in dag and "failFast" in entry and dag["failFast"] != entry["failFast"]:
+            if "failFast" in dag and "failFast" in template and dag["failFast"] != template["failFast"]:
                 self.issue(f"{location}.failFast", "template failFast does not match dag.failFast")
-            fail_fast = dag.get("failFast", entry.get("failFast", True))
+            fail_fast = dag.get("failFast", template.get("failFast", True))
             if not isinstance(fail_fast, bool):
                 self.issue(f"{location}.dag.failFast", "expected a boolean")
                 fail_fast = True
@@ -200,50 +236,55 @@ class _Checker:
             # A Steps template runs every step in a group, then stops after a group with a failure.
             # Fail-fast off plus "each step depends on the whole previous group" gives that behavior.
             fail_fast = False
-            nodes = self.step_nodes(entry["steps"], f"{location}.steps")
+            nodes = self.step_nodes(template["steps"], f"{location}.steps")
             prefix = "steps"
 
         has_cycle = self.check_cycles(nodes, location)
-        ancestors = {name: set(nodes) for name in nodes} if has_cycle else _ancestors(nodes)
-        entry_input_names = {p.name for p in entry_inputs}
+        ancestors = {node: set(nodes) for node in nodes} if has_cycle else _ancestors(nodes)
+        graph_nodes = {node.name for node in nodes.values() if self.template_kind(node.template) in ("dag", "steps")}
+        input_names = {p.name for p in inputs}
         for node in nodes.values():
             node_location = f"{location}.{'dag.tasks' if kind == 'dag' else 'steps'}[{node.name}]"
-            template = templates.get(node.template)
-            if template is None:
+            if node.template not in self.templates:
                 self.issue(f"{node_location}.template", f"template {node.template!r} does not exist")
                 continue
-            template_kind = self.template_kind(template, f"spec.templates[{node.template}]")
-            if template_kind in ("dag", "steps"):
-                self.issue(f"{node_location}.template", "nested DAG and Steps templates are not supported yet")
+            callee_kind = self.template_kind(node.template)
+            callee_inputs: tuple[InputParameter, ...] | None = None
+            if callee_kind == "script":
+                script = self.script(node.template)
+                callee_inputs = None if script is None else script.inputs
+            elif callee_kind is not None and node.template in stack:
+                cycle = " -> ".join([*stack[stack.index(node.template) :], node.template])
+                self.issue(
+                    f"{node_location}.template",
+                    f"template recursion: {cycle}; the local runner cannot stop recursion without `when`",
+                )
                 continue
-            if template_kind != "script":
+            elif callee_kind is not None:
+                callee_inputs = self.graph(node.template, stack).inputs
+            if callee_inputs is None:
                 continue
-            if node.template not in scripts:
-                script = self.script(template, globals_)
-                if script is None:
-                    continue
-                scripts[node.template] = script
-            self.check_binding(scripts[node.template], node, node_location)
-            for name, value in node.arguments.items():
+            self.check_binding(node.template, callee_inputs, node, node_location)
+            for argument, value in node.arguments.items():
                 self.check_references(
                     value,
-                    f"{node_location}.arguments.parameters[{name}]",
-                    inputs=entry_input_names,
-                    globals_=globals_,
+                    f"{node_location}.arguments.parameters[{argument}]",
+                    inputs=input_names,
                     prefix=prefix,
                     results=ancestors[node.name],
+                    graph_nodes=graph_nodes,
                 )
 
-        return Plan(
-            entrypoint=entrypoint,
-            kind=kind,
+        graph = GraphTemplate(
+            name=name,
+            kind=cast(Literal["dag", "steps"], kind),
             reference_prefix=prefix,
             fail_fast=fail_fast,
-            entry_inputs=entry_inputs,
-            workflow_parameters=workflow_parameters,
+            inputs=inputs,
             nodes=nodes,
-            scripts=scripts,
         )
+        self.graphs[name] = graph
+        return graph
 
     def workflow_parameters(self, arguments: Any) -> dict[str, str | None]:
         arguments = self.keys(arguments, _ARGUMENTS_KEYS, "spec.arguments")
@@ -259,18 +300,26 @@ class _Checker:
             parameters[name] = None if value is None else _as_string(value)
         return parameters
 
-    def template_kind(self, template: dict[str, Any], location: str) -> Literal["dag", "steps", "script"] | None:
+    def template_kind(self, name: str) -> Literal["dag", "steps", "script"] | None:
+        """Return the type of template `name`, reporting its issues the first time; `None` if it cannot run."""
+        if name in self.kinds:
+            return self.kinds[name]
+        template = self.templates.get(name)
+        if template is None:
+            return None
+        location = f"spec.templates[{name}]"
         types = [key for key in template if key in _TEMPLATE_TYPES]
+        kind: Literal["dag", "steps", "script"] | None = None
         if len(types) != 1:
             self.issue(location, f"expected exactly one template type, found {types or 'none'}")
-            return None
-        kind = types[0]
-        if kind not in _SUPPORTED_TYPES:
-            self.issue(f"{location}.{kind}", f"{kind} templates are not supported by the local runner")
-            return None
-        allowed = _TEMPLATE_KEYS | {kind} | ({"failFast"} if kind == "dag" else set())
-        self.keys(template, allowed, location)
-        return cast(Literal["dag", "steps", "script"], kind)
+        elif types[0] not in _SUPPORTED_TYPES:
+            self.issue(f"{location}.{types[0]}", f"{types[0]} templates are not supported by the local runner")
+        else:
+            kind = cast(Literal["dag", "steps", "script"], types[0])
+            allowed = _TEMPLATE_KEYS | {kind} | ({"failFast"} if kind == "dag" else set())
+            self.keys(template, allowed, location)
+        self.kinds[name] = kind
+        return kind
 
     def inputs(self, template: dict[str, Any], location: str) -> tuple[InputParameter, ...]:
         inputs = self.keys(template.get("inputs", {}), _INPUTS_KEYS, f"{location}.inputs")
@@ -288,8 +337,14 @@ class _Checker:
             result.append(InputParameter(name=name, default=None if default is None else _as_string(default)))
         return tuple(result)
 
-    def script(self, template: dict[str, Any], globals_: set[str]) -> ScriptTemplate | None:
-        name = template["name"]
+    def script(self, name: str) -> ScriptTemplate | None:
+        """Check the script template `name` once and return it, or `None` if it cannot run."""
+        if name not in self.scripts:
+            self.scripts[name] = self.check_script(name)
+        return self.scripts[name]
+
+    def check_script(self, name: str) -> ScriptTemplate | None:
+        template = self.templates[name]
         location = f"spec.templates[{name}]"
         script = self.keys(template["script"], _SCRIPT_KEYS, f"{location}.script")
         inputs = self.inputs(template, location)
@@ -316,9 +371,9 @@ class _Checker:
             source,
             f"{location}.script.source",
             inputs={p.name for p in inputs},
-            globals_=globals_,
             prefix=None,
             results=set(),
+            graph_nodes=set(),
         )
         return ScriptTemplate(name=name, image=script.get("image"), source=source, inputs=inputs)
 
@@ -445,14 +500,12 @@ class _Checker:
             visit(name, [])
         return found
 
-    def check_binding(self, script: ScriptTemplate, node: Node, location: str) -> None:
-        declared = {p.name for p in script.inputs}
+    def check_binding(self, template: str, inputs: tuple[InputParameter, ...], node: Node, location: str) -> None:
+        declared = {p.name for p in inputs}
         for name in node.arguments:
             if name not in declared:
-                self.issue(
-                    f"{location}.arguments.parameters[{name}]", f"template {script.name!r} has no input {name!r}"
-                )
-        for parameter in script.inputs:
+                self.issue(f"{location}.arguments.parameters[{name}]", f"template {template!r} has no input {name!r}")
+        for parameter in inputs:
             if parameter.default is None and parameter.name not in node.arguments:
                 self.issue(location, f"missing argument for required input {parameter.name!r}")
 
@@ -462,9 +515,9 @@ class _Checker:
         location: str,
         *,
         inputs: set[str],
-        globals_: set[str],
         prefix: str | None,
         results: set[str],
+        graph_nodes: set[str],
     ) -> None:
         for reference in templating.references(text):
             if reference.startswith("="):
@@ -475,11 +528,17 @@ class _Checker:
                 self.issue(location, f"unsupported variable {{{{{reference}}}}}")
             elif kind[0] == "input" and kind[1] not in inputs:
                 self.issue(location, f"{{{{{reference}}}}} refers to an undeclared input")
-            elif kind[0] == "workflow" and kind[1] not in globals_:
+            elif kind[0] == "workflow" and kind[1] not in self.globals:
                 self.issue(location, f"{{{{{reference}}}}} refers to an undeclared workflow parameter")
             elif kind[0] in ("tasks", "steps"):
                 if kind[0] != prefix:
                     self.issue(location, f"{{{{{reference}}}}} is not available here")
+                elif kind[1] in graph_nodes:
+                    self.issue(
+                        location,
+                        f"{{{{{reference}}}}} refers to a DAG or Steps template, which has no outputs.result;"
+                        " output parameters are planned for Phase 3",
+                    )
                 elif kind[1] not in results:
                     self.issue(
                         location,

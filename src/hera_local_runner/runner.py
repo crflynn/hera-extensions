@@ -27,6 +27,7 @@ from hera_local_runner.logging import logger
 from hera_local_runner.results import Phase
 from hera_local_runner.results import TaskResult
 from hera_local_runner.results import WorkflowResult
+from hera_local_runner.spec import GraphTemplate
 from hera_local_runner.spec import Node
 from hera_local_runner.spec import Plan
 from hera_local_runner.spec import build_plan
@@ -135,7 +136,7 @@ def _entry_inputs(plan: Plan, parameters: Mapping[str, str]) -> dict[str, str]:
     """Bind entrypoint inputs from workflow parameters of the same name, as Argo does, then from defaults."""
     values: dict[str, str] = {}
     missing: list[str] = []
-    for parameter in plan.entry_inputs:
+    for parameter in plan.root.inputs:
         if parameter.name in parameters:
             values[parameter.name] = parameters[parameter.name]
         elif parameter.default is not None:
@@ -147,6 +148,97 @@ def _entry_inputs(plan: Plan, parameters: Mapping[str, str]) -> dict[str, str]:
             f"entrypoint {plan.entrypoint!r} input(s) {', '.join(missing)} need a workflow parameter or a default"
         )
     return values
+
+
+class _Scope:
+    """One running DAG or Steps template: the entrypoint, or a task or step that calls such a template.
+
+    Each scope has its own nodes, results, and fail-fast state, as each Argo DAG or Steps node does.
+    """
+
+    def __init__(self, graph: GraphTemplate, path: tuple[str, ...], inputs: dict[str, str]) -> None:
+        self.graph = graph
+        self.path = path
+        self.inputs = inputs
+        self.pending: dict[str, Node] = dict(graph.nodes)
+        self.running: set[str] = set()
+        self.results: dict[str, TaskResult] = {}
+        self.children: dict[str, _Scope] = {}
+        self.stop_scheduling = False
+        self.started = time.monotonic()
+
+    def qualified(self, name: str) -> str:
+        return ".".join([*self.path, name])
+
+    @property
+    def done(self) -> bool:
+        return not self.running and (self.stop_scheduling or not self.pending)
+
+    def succeeded(self, name: str) -> bool:
+        result = self.results.get(name)
+        return result is not None and result.phase is Phase.SUCCEEDED
+
+    def record(self, name: str, result: TaskResult) -> None:
+        self.running.discard(name)
+        self.results[name] = result
+        logger.info("task %r %s", result.name, result.phase.value.lower())
+        if result.phase is not Phase.SUCCEEDED and self.graph.fail_fast:
+            self.stop_scheduling = True
+
+    def omit_blocked(self) -> None:
+        """Mark pending nodes whose dependencies can no longer succeed, repeating until nothing changes."""
+        changed = True
+        while changed:
+            changed = False
+            for name in sorted(self.pending):
+                node = self.pending[name]
+                blocked = sorted(
+                    dependency
+                    for dependency in node.dependencies
+                    if dependency in self.results and self.results[dependency].phase is not Phase.SUCCEEDED
+                )
+                if blocked:
+                    message = f"dependencies did not succeed: {', '.join(blocked)}"
+                    self.results[name] = TaskResult(
+                        name=self.qualified(name), template=node.template, phase=Phase.OMITTED, message=message
+                    )
+                    del self.pending[name]
+                    changed = True
+
+    def ready(self) -> list[Node]:
+        if self.stop_scheduling:
+            return []
+        return [
+            node
+            for node in self.pending.values()
+            if all(self.succeeded(dependency) for dependency in node.dependencies)
+        ]
+
+    def finish(self) -> None:
+        """Mark the nodes that never started because the scope stopped scheduling."""
+        for name in sorted(self.pending):
+            reason = "not started because another task failed (fail-fast)"
+            self.results[name] = TaskResult(
+                name=self.qualified(name), template=self.pending[name].template, phase=Phase.OMITTED, message=reason
+            )
+        self.pending.clear()
+
+    def context(self, parameters: Mapping[str, str]) -> dict[str, str]:
+        context = {f"inputs.parameters.{k}": v for k, v in self.inputs.items()}
+        context.update({f"workflow.parameters.{k}": v for k, v in parameters.items()})
+        for name, result in self.results.items():
+            if result.result is not None:
+                context[f"{self.graph.reference_prefix}.{name}.outputs.result"] = result.result
+        return context
+
+    def ordered_results(self) -> dict[str, TaskResult]:
+        """Return every result in this scope and its children, each parent before its children."""
+        ordered: dict[str, TaskResult] = {}
+        for name in self.graph.nodes:
+            ordered[self.qualified(name)] = self.results[name]
+            if name in self.children:
+                ordered.update(self.children[name].ordered_results())
+        return ordered
 
 
 class _Run:
@@ -168,45 +260,29 @@ class _Run:
         self.max_parallel = max_parallel
         self.run_dir = run_dir
         self.keep = keep
-        self.results: dict[str, TaskResult] = {}
 
     def execute(self) -> WorkflowResult:
         logger.info("running workflow entrypoint %r locally in %s", self.plan.entrypoint, self.run_dir)
-        pending = dict(self.plan.nodes)
-        running: dict[Future[TaskResult], str] = {}
-        stop_scheduling = False
+        root = _Scope(self.plan.root, (), self.entry_inputs)
+        running: dict[Future[TaskResult], tuple[_Scope, str]] = {}
         with ThreadPoolExecutor(max_workers=self.max_parallel, thread_name_prefix="hera-local") as pool:
             try:
                 while True:
-                    self._omit_blocked(pending)
-                    if not stop_scheduling:
-                        for name in sorted(pending):
-                            if len(running) >= self.max_parallel:
-                                break
-                            node = pending[name]
-                            if all(self._succeeded(dependency) for dependency in node.dependencies):
-                                del pending[name]
-                                running[pool.submit(self._run_node, node)] = name
-                    if not running:
+                    self._start_ready(root, pool, running)
+                    if root.done:
                         break
+                    if not running:
+                        raise RuntimeError("the scheduler has no running task and no task it can start")
                     done, _ = wait(running, return_when=FIRST_COMPLETED)
                     for future in done:
-                        result = future.result()
-                        del running[future]
-                        self.results[result.name] = result
-                        logger.info("task %r %s", result.name, result.phase.value.lower())
-                        if result.phase is not Phase.SUCCEEDED and self.plan.fail_fast:
-                            stop_scheduling = True
+                        scope, name = running.pop(future)
+                        scope.record(name, future.result())
             except BaseException:
                 self.executor.cancel()
                 raise
-        for name in sorted(pending):
-            reason = "not started because another task failed (fail-fast)"
-            self.results[name] = TaskResult(
-                name=name, template=pending[name].template, phase=Phase.OMITTED, message=reason
-            )
+        root.finish()
 
-        tasks = {name: self.results[name] for name in self.plan.nodes}
+        tasks = root.ordered_results()
         phase = Phase.SUCCEEDED if all(t.phase is Phase.SUCCEEDED for t in tasks.values()) else Phase.FAILED
         logger.info("workflow %s", phase.value.lower())
         return WorkflowResult(
@@ -218,35 +294,101 @@ class _Run:
             run_dir=self.run_dir if self.keep else None,
         )
 
-    def _succeeded(self, name: str) -> bool:
-        result = self.results.get(name)
-        return result is not None and result.phase is Phase.SUCCEEDED
+    def _start_ready(
+        self, root: _Scope, pool: ThreadPoolExecutor, running: dict[Future[TaskResult], tuple[_Scope, str]]
+    ) -> None:
+        """Start ready nodes in name order across all scopes, and close scopes that have finished.
 
-    def _omit_blocked(self, pending: dict[str, Node]) -> None:
-        """Mark pending nodes whose dependencies can no longer succeed, repeating until nothing changes."""
+        Starting a nested template only opens a scope, and closing one records its result in the parent,
+        which can make more nodes ready, so this repeats until nothing changes.
+        """
         changed = True
         while changed:
             changed = False
-            for name in sorted(pending):
-                node = pending[name]
-                blocked = sorted(
-                    dependency
-                    for dependency in node.dependencies
-                    if dependency in self.results and self.results[dependency].phase is not Phase.SUCCEEDED
-                )
-                if blocked:
-                    message = f"dependencies did not succeed: {', '.join(blocked)}"
-                    self.results[name] = TaskResult(
-                        name=name, template=node.template, phase=Phase.OMITTED, message=message
-                    )
-                    del pending[name]
+            scopes = self._open_scopes(root)
+            for scope in scopes:
+                scope.omit_blocked()
+            ready = sorted(
+                ((scope.qualified(node.name), scope, node) for scope in scopes for node in scope.ready()),
+                key=lambda item: item[0],
+            )
+            for _, scope, node in ready:
+                if self.plan.is_graph(node):
+                    del scope.pending[node.name]
+                    scope.running.add(node.name)
+                    self._open_child(scope, node)
+                    changed = True
+                elif len(running) < self.max_parallel:
+                    del scope.pending[node.name]
+                    scope.running.add(node.name)
+                    running[pool.submit(self._run_node, scope, node)] = (scope, node.name)
+            for scope in reversed(scopes):
+                parent = self._parent(root, scope)
+                if parent is not None and scope.done:
+                    scope.finish()
+                    parent.record(scope.path[-1], self._scope_result(scope))
                     changed = True
 
-    def _run_node(self, node: Node) -> TaskResult:
+    def _open_scopes(self, root: _Scope) -> list[_Scope]:
+        """Return the scopes that are still running, each parent before its children."""
+        scopes: list[_Scope] = []
+
+        def collect(scope: _Scope) -> None:
+            scopes.append(scope)
+            for name, child in scope.children.items():
+                if name in scope.running:
+                    collect(child)
+
+        collect(root)
+        return scopes
+
+    def _parent(self, root: _Scope, scope: _Scope) -> _Scope | None:
+        parent = None
+        current = root
+        for name in scope.path:
+            parent = current
+            current = current.children[name]
+        return parent
+
+    def _open_child(self, scope: _Scope, node: Node) -> None:
+        graph = self.plan.graphs[node.template]
+        path = (*scope.path, node.name)
+        try:
+            context = scope.context(self.parameters)
+            arguments = {name: templating.substitute(value, context) for name, value in node.arguments.items()}
+        except Exception as error:  # an internal error, not a task failure
+            logger.exception("task %r could not start", scope.qualified(node.name))
+            scope.record(
+                node.name,
+                TaskResult(
+                    name=scope.qualified(node.name),
+                    template=node.template,
+                    phase=Phase.ERROR,
+                    message=f"{type(error).__name__}: {error}",
+                ),
+            )
+            return
+        inputs = {p.name: arguments[p.name] if p.name in arguments else str(p.default) for p in graph.inputs}
+        logger.info("task %r started template %r", ".".join(path), graph.name)
+        scope.children[node.name] = _Scope(graph, path, inputs)
+
+    def _scope_result(self, scope: _Scope) -> TaskResult:
+        not_succeeded = [name for name, result in scope.results.items() if result.phase is not Phase.SUCCEEDED]
+        return TaskResult(
+            name=".".join(scope.path),
+            template=scope.graph.name,
+            phase=Phase.FAILED if not_succeeded else Phase.SUCCEEDED,
+            inputs=dict(scope.inputs),
+            message=f"child tasks did not succeed: {', '.join(sorted(not_succeeded))}" if not_succeeded else None,
+            duration_seconds=time.monotonic() - scope.started,
+        )
+
+    def _run_node(self, scope: _Scope, node: Node) -> TaskResult:
         script = self.plan.scripts[node.template]
+        task_name = scope.qualified(node.name)
         started = time.monotonic()
         try:
-            context = self._context()
+            context = scope.context(self.parameters)
             arguments = {name: templating.substitute(value, context) for name, value in node.arguments.items()}
             inputs = {p.name: arguments[p.name] if p.name in arguments else str(p.default) for p in script.inputs}
             if script.entrypoint is not None:
@@ -255,11 +397,11 @@ class _Run:
                 source_values = {f"inputs.parameters.{name}": value for name, value in inputs.items()}
                 source_values.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})
                 source = templating.substitute(script.source, source_values)
-            outcome = self.executor.run(source, self.run_dir / node.name)
+            outcome = self.executor.run(source, self.run_dir.joinpath(*scope.path, node.name))
         except Exception as error:  # an internal error, not a task failure
-            logger.exception("task %r could not run", node.name)
+            logger.exception("task %r could not run", task_name)
             return TaskResult(
-                name=node.name,
+                name=task_name,
                 template=node.template,
                 phase=Phase.ERROR,
                 message=f"{type(error).__name__}: {error}",
@@ -267,7 +409,7 @@ class _Run:
             )
         succeeded = outcome.exit_code == 0
         return TaskResult(
-            name=node.name,
+            name=task_name,
             template=node.template,
             phase=Phase.SUCCEEDED if succeeded else Phase.FAILED,
             inputs=inputs,
@@ -279,18 +421,10 @@ class _Run:
             duration_seconds=time.monotonic() - started,
         )
 
-    def _context(self) -> dict[str, str]:
-        context = {f"inputs.parameters.{k}": v for k, v in self.entry_inputs.items()}
-        context.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})
-        for name, result in self.results.items():
-            if result.result is not None:
-                context[f"{self.plan.reference_prefix}.{name}.outputs.result"] = result.result
-        return context
-
     def _warnings(self) -> tuple[str, ...]:
         host = f"host Python {platform.python_version()} ({sys.executable})"
         warnings = []
-        for name in sorted({node.template for node in self.plan.nodes.values()}):
+        for name in sorted(self.plan.scripts):
             image = self.plan.scripts[name].image
             declared = f"declares image {image!r}" if image else "declares no image"
             warnings.append(f"template {name!r} {declared}; ran with {host} and the host environment")

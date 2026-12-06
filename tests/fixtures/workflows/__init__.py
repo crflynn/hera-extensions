@@ -12,6 +12,9 @@ from fixtures.workflows import dag_task_failure
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import inline_script_return
 from fixtures.workflows import input_parameter_defaults
+from fixtures.workflows import nested_dag
+from fixtures.workflows import nested_failure
+from fixtures.workflows import nested_steps
 from fixtures.workflows import runner_script
 from fixtures.workflows import runner_script_failure
 from fixtures.workflows import script_entrypoint
@@ -19,7 +22,9 @@ from fixtures.workflows import steps_failure
 from fixtures.workflows import steps_parallel_groups
 from fixtures.workflows import unsupported_container_template
 from fixtures.workflows import unsupported_depends_operators
+from fixtures.workflows import unsupported_nested_result
 from fixtures.workflows import unsupported_runner_outputs
+from fixtures.workflows import unsupported_template_recursion
 from fixtures.workflows import unsupported_when
 from fixtures.workflows import unsupported_with_items
 from fixtures.workflows import workflow_parameters
@@ -32,6 +37,9 @@ SUPPORTED = [
     dag_task_failure,
     dag_task_results,
     input_parameter_defaults,
+    nested_dag,
+    nested_failure,
+    nested_steps,
     runner_script,
     runner_script_failure,
     script_entrypoint,
@@ -44,7 +52,9 @@ UNSUPPORTED = [
     inline_script_return,
     unsupported_container_template,
     unsupported_depends_operators,
+    unsupported_nested_result,
     unsupported_runner_outputs,
+    unsupported_template_recursion,
     unsupported_when,
     unsupported_with_items,
 ]

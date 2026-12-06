@@ -58,7 +58,8 @@ This is how Argo passes workflow arguments to the entrypoint.
 `WorkflowResult.phase` is `Phase.SUCCEEDED` only when every task succeeds.
 `result.succeeded` is a shortcut for that check, and `result.failed_tasks` lists the tasks that failed or had an error.
 
-`result.tasks` maps each task or step name to a `TaskResult`:
+`result.tasks` maps each task or step name to a `TaskResult`.
+A task inside a nested DAG or Steps template has a dotted name, such as `double.first`; see [nested templates](supported-features.md#nested-templates).
 
 ```python
 task = result.tasks["second"]
@@ -81,6 +82,10 @@ A task has one of four phases:
 | `Failed` | The task's script exited with a code other than 0. |
 | `Error` | The runner could not start the task. `message` holds the cause. |
 | `Omitted` | The task did not run because a dependency did not succeed, or because another task failed and the DAG is fail-fast. `message` holds the reason. |
+
+A task that runs a DAG or Steps template is `Succeeded` when all of its tasks succeed, and `Failed` otherwise.
+It has no `result`, `stdout`, or `exit_code`.
+`result.failed_tasks` lists it together with the task inside it that failed.
 
 `result.warnings` lists the differences between the local run and Argo.
 Each template that ran has a warning that names the image it declares and the host Python that ran it instead.
@@ -110,7 +115,8 @@ You can also pass your own executor object; see [`Executor`](../api/executors.md
 The default is 4.
 The in-process executor always runs one task at a time.
 
-When more tasks are ready than `max_parallel` allows, the ready tasks start in name order.
+The limit counts the tasks of nested templates together with the tasks of the entrypoint.
+When more tasks are ready than `max_parallel` allows, the ready tasks start in name order, using dotted names for nested tasks.
 With `max_parallel=1`, the order of a run is the same every time.
 
 ## Keep task files
@@ -125,6 +131,7 @@ print(result.run_dir)  # runs/main-k3j2x9a1
 
 Each run gets a new directory under `workdir`.
 It holds one directory per task, named after the task.
+The directories of a nested template's tasks are inside the directory of the task that called the template, for example `double/first`.
 Each task directory holds the `script.py` that ran and is the task's working directory, so files that a task writes with relative paths stay there.
 For a runner-constructor script, the directory also holds `inputs.json`, the input parameters that the task received.
 

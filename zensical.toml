@@ -17,7 +17,7 @@ nav = [
     { "Executors" = "api/executors.md" },
   ] },
   { "Development" = "development/index.md" },
-  { "Design" = [{ "PRD" = "design/prd.md" }, { "Phase 0 notes" = "design/phase-0.md" }] },
+  { "Design" = [{ "PRD" = "design/prd.md" }, { "Phase 0 notes" = "design/phase-0.md" }, { "Phase 1 notes" = "design/phase-1.md" }] },
 ]
 
 [project.plugins.mkdocstrings.handlers.python]

@@ -11,6 +11,8 @@ from fixtures.workflows import dag_parallel_tasks
 from fixtures.workflows import dag_task_failure
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import inline_script_return
+from fixtures.workflows import nested_dag
+from fixtures.workflows import nested_failure
 from fixtures.workflows import script_entrypoint
 from fixtures.workflows import steps_failure
 from fixtures.workflows import unsupported_with_items
@@ -33,6 +35,8 @@ class FakeExecutor:
         self.max_parallel = max_parallel
         self.started: list[str] = []
         self.sources: dict[str, str] = {}
+        self.dirs: list[Path] = []
+        self.sources_in_order: list[str] = []
         self.cancelled = False
         self._lock = threading.Lock()
         self._active = 0
@@ -43,6 +47,8 @@ class FakeExecutor:
         with self._lock:
             self.started.append(name)
             self.sources[name] = source
+            self.dirs.append(task_dir)
+            self.sources_in_order.append(source)
             self._active += 1
             self.peak = max(self.peak, self._active)
         time.sleep(self.delay)
@@ -53,6 +59,11 @@ class FakeExecutor:
 
     def cancel(self) -> None:
         self.cancelled = True
+
+    def sources_by_dir(self, suffix: str) -> str:
+        """Return the source of the task whose directory ends with `suffix`, such as `outer/inner`."""
+        (source,) = [self.sources_in_order[i] for i, path in enumerate(self.dirs) if path.as_posix().endswith(suffix)]
+        return source
 
 
 def test_dependencies_start_after_prerequisites():
@@ -104,6 +115,37 @@ def test_steps_failure_finishes_the_group_and_omits_later_groups():
 
     assert result.tasks["sibling"].phase is Phase.SUCCEEDED
     assert result.tasks["later"].phase is Phase.OMITTED
+
+
+def test_nested_template_failure_fails_the_calling_task():
+    fake = FakeExecutor(exit_codes={"broken": 1})
+    result = run(nested_failure.workflow, executor=fake)
+
+    assert result.phase is Phase.FAILED
+    assert list(result.tasks) == ["call", "call.broken", "call.after", "call.sibling", "later"]
+    assert result.tasks["call"].phase is Phase.FAILED
+    assert result.tasks["call"].message == "child tasks did not succeed: after, broken"
+    assert result.tasks["call.sibling"].phase is Phase.SUCCEEDED
+    assert result.tasks["later"].phase is Phase.OMITTED
+    assert sorted(fake.started) == ["broken", "sibling"]
+
+
+def test_nested_template_tasks_run_in_their_own_directories():
+    fake = FakeExecutor()
+    result = run(nested_dag.workflow, executor=fake)
+
+    assert result.succeeded
+    run_dir = next(path.parent for path in fake.dirs if path.name == "seed")
+    paths = sorted(path.relative_to(run_dir).as_posix() for path in fake.dirs)
+    assert paths == ["again/first", "again/second", "double/first", "double/second", "seed"]
+    assert "seed-out" in fake.sources_by_dir("double/first")
+
+
+def test_concurrency_limit_covers_tasks_in_nested_templates():
+    fake = FakeExecutor(delay=0.05)
+    run(nested_dag.workflow, executor=fake, max_parallel=1)
+
+    assert fake.peak == 1
 
 
 def test_executor_error_is_reported_as_error_phase():

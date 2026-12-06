@@ -10,13 +10,16 @@
    It continues after the first issue, so one run of `validate()` usually shows all of them.
    It stops early only when the entrypoint is missing or has an unsupported type.
 1. **Plan.**
-   The runner turns the entrypoint into a set of tasks with dependencies.
+   The runner turns the entrypoint and each DAG or Steps template that it calls into a set of tasks with dependencies.
    A step depends on every step in the previous group, so Steps and DAG templates use the same scheduler.
 1. **Schedule.**
-   The scheduler starts each task whose dependencies have succeeded, up to `max_parallel` at a time.
+   The scheduler starts each task whose dependencies have succeeded, up to `max_parallel` script tasks at a time.
+   A task that runs a DAG or Steps template opens a new scope with its own tasks, results, and fail-fast state.
+   When every task in the scope has finished, the calling task gets its phase.
    It runs in your process and only waits for tasks, so it does not need parallel Python threads.
 1. **Run.**
    For each task, the runner substitutes `{{...}}` values into the task arguments and into the script source, writes the source to `script.py` in the task directory, and hands it to the executor.
+   The task directory of a nested task is under the directory of the task that called its template, for example `double/first`.
    For a runner-constructor script, `script.py` is a short launcher for Hera's runner module instead.
 1. **Report.**
    The runner returns a `WorkflowResult` with the phase, inputs, output, and timing of every task.

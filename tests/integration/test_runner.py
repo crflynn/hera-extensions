@@ -11,6 +11,9 @@ from fixtures.workflows import dag_parallel_tasks
 from fixtures.workflows import dag_task_failure
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import input_parameter_defaults
+from fixtures.workflows import nested_dag
+from fixtures.workflows import nested_failure
+from fixtures.workflows import nested_steps
 from fixtures.workflows import runner_script
 from fixtures.workflows import runner_script_failure
 from fixtures.workflows import script_entrypoint
@@ -187,3 +190,59 @@ def test_runner_script_exception_fails_the_task(executor):
     assert task.phase is Phase.FAILED
     assert task.exit_code == 1
     assert "RuntimeError: boom" in task.stderr
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_nested_dag_runs_once_per_call_with_its_own_inputs(executor):
+    result = run(nested_dag.workflow, executor=executor)
+
+    assert result.succeeded
+    assert {name: task.result for name, task in result.tasks.items()} == {
+        "seed": "2",
+        "double": None,
+        "double.first": "3",
+        "double.second": "4",
+        "again": None,
+        "again.first": "11",
+        "again.second": "12",
+    }
+    assert result.tasks["double"].inputs == {"x": "2"}
+    assert result.tasks["double"].template == "inner"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_nested_steps_and_dag_run_inside_steps(executor):
+    result = run(nested_steps.workflow, executor=executor)
+
+    assert result.succeeded
+    assert result.tasks["body.again"].result == "4"
+    assert result.tasks["side"].inputs == {"value": "5"}
+    assert result.tasks["side.only"].result == "6"
+    assert result.tasks["finish"].phase is Phase.SUCCEEDED
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_nested_failure_applies_fail_fast_per_template(executor):
+    result = run(nested_failure.workflow, executor=executor)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["call.broken"].exit_code == 3
+    assert result.tasks["call.after"].phase is Phase.OMITTED
+    assert result.tasks["call.sibling"].result == "2"
+    assert result.tasks["call"].phase is Phase.FAILED
+    assert result.tasks["later"].phase is Phase.OMITTED
+    assert [t.name for t in result.failed_tasks] == ["call", "call.broken"]
+
+
+def test_workdir_nests_task_files_by_call(tmp_path):
+    result = run(nested_dag.workflow, workdir=tmp_path)
+
+    assert result.run_dir is not None
+    scripts = sorted(path.relative_to(result.run_dir).as_posix() for path in result.run_dir.rglob("script.py"))
+    assert scripts == [
+        "again/first/script.py",
+        "again/second/script.py",
+        "double/first/script.py",
+        "double/second/script.py",
+        "seed/script.py",
+    ]

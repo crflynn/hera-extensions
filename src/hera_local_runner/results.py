@@ -14,10 +14,11 @@ class Phase(StrEnum):
     """Terminal phase of a task or workflow, named after the matching Argo phases."""
 
     SUCCEEDED = "Succeeded"
-    """The task's script exited with code 0, or every task in the workflow succeeded."""
+    """The task's script exited with code 0, or every task in the workflow or nested template succeeded."""
 
     FAILED = "Failed"
-    """The task's script exited with a code other than 0, or a task in the workflow did not succeed."""
+    """The task's script exited with a code other than 0, or a task in the workflow or nested template did not succeed.
+    """
 
     ERROR = "Error"
     """The runner could not start the task."""
@@ -35,10 +36,13 @@ class TaskResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     name: str
-    """Task or step name."""
+    """Task or step name.
+
+    Inside a nested DAG or Steps template, the names of the calling tasks and this one, joined with dots.
+    """
 
     template: str
-    """Name of the template that the task ran."""
+    """Name of the template that the task ran: a script, or a DAG or Steps template."""
 
     phase: Phase
     """Phase of the task."""
@@ -83,7 +87,7 @@ class WorkflowResult(BaseModel):
     """Workflow parameter values used for the run."""
 
     tasks: dict[str, TaskResult]
-    """Result of each task or step, by name."""
+    """Result of each task or step, by name, with each task that runs a nested template before the tasks inside it."""
 
     warnings: tuple[str, ...] = ()
     """Differences between this run and an Argo run, such as the host Python used instead of a declared image."""

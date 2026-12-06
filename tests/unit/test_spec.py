@@ -7,11 +7,15 @@ from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import inline_script_return
+from fixtures.workflows import nested_dag
+from fixtures.workflows import nested_steps
 from fixtures.workflows import runner_script
 from fixtures.workflows import steps_parallel_groups
 from fixtures.workflows import unsupported_container_template
 from fixtures.workflows import unsupported_depends_operators
+from fixtures.workflows import unsupported_nested_result
 from fixtures.workflows import unsupported_runner_outputs
+from fixtures.workflows import unsupported_template_recursion
 from fixtures.workflows import unsupported_when
 from fixtures.workflows import unsupported_with_items
 
@@ -47,22 +51,22 @@ def test_dag_plan_records_dependencies():
 
     assert issues == []
     assert plan is not None
-    assert plan.nodes["bottom"].dependencies == {"left", "right"}
-    assert plan.fail_fast is True
+    assert plan.root.nodes["bottom"].dependencies == {"left", "right"}
+    assert plan.root.fail_fast is True
 
 
 def test_dependencies_list_is_read_as_dependencies():
     plan, _ = build_plan(load_spec(dag_dependencies_list.workflow))
 
     assert plan is not None
-    assert plan.nodes["combined"].dependencies == {"left", "right"}
+    assert plan.root.nodes["combined"].dependencies == {"left", "right"}
 
 
 def test_fail_fast_can_be_disabled():
     plan, _ = build_plan(load_spec(dag_fail_fast_disabled.workflow))
 
     assert plan is not None
-    assert plan.fail_fast is False
+    assert plan.root.fail_fast is False
 
 
 def test_conflicting_fail_fast_values_are_rejected():
@@ -76,10 +80,10 @@ def test_steps_plan_makes_each_group_depend_on_the_previous_group():
     plan, _ = build_plan(load_spec(steps_parallel_groups.workflow))
 
     assert plan is not None
-    assert plan.reference_prefix == "steps"
-    assert plan.fail_fast is False
-    assert plan.nodes["two"].dependencies == {"one"}
-    assert plan.nodes["three"].dependencies == {"one"}
+    assert plan.root.reference_prefix == "steps"
+    assert plan.root.fail_fast is False
+    assert plan.root.nodes["two"].dependencies == {"one"}
+    assert plan.root.nodes["three"].dependencies == {"one"}
 
 
 @pytest.mark.parametrize(
@@ -87,8 +91,10 @@ def test_steps_plan_makes_each_group_depend_on_the_previous_group():
     [
         (unsupported_container_template, "spec.templates[echo].container"),
         (unsupported_depends_operators, "spec.templates[main].dag.tasks[after].depends"),
+        (unsupported_nested_result, "spec.templates[main].dag.tasks[use].arguments.parameters[a]"),
         (unsupported_runner_outputs, "spec.templates[identity].outputs"),
         (unsupported_runner_outputs, "spec.templates[identity].script.env"),
+        (unsupported_template_recursion, "spec.templates[loop].dag.tasks[again].template"),
         (unsupported_when, "spec.templates[main].dag.tasks[conditional].when"),
         (unsupported_with_items, "spec.templates[main].dag.tasks[looped].withItems"),
     ],
@@ -176,3 +182,76 @@ def test_load_spec_copies_the_manifest():
 def test_load_spec_rejects_other_types():
     with pytest.raises(TypeError):
         load_spec(42)
+
+
+def template(manifest, name):
+    return next(t for t in manifest["spec"]["templates"] if t["name"] == name)
+
+
+def test_nested_plan_keeps_each_template_and_its_own_task_names():
+    plan, issues = build_plan(load_spec(nested_dag.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert set(plan.graphs) == {"main", "inner"}
+    assert plan.is_graph(plan.root.nodes["double"])
+    assert not plan.is_graph(plan.root.nodes["seed"])
+    inner = plan.graphs["inner"]
+    assert [p.name for p in inner.inputs] == ["x"]
+    assert inner.nodes["second"].dependencies == {"first"}
+    assert inner.nodes["second"].arguments == {"a": "{{tasks.first.outputs.result}}"}
+
+
+def test_nested_steps_template_uses_steps_references():
+    plan, _ = build_plan(load_spec(nested_steps.workflow))
+
+    assert plan is not None
+    assert plan.graphs["count"].reference_prefix == "steps"
+    assert plan.graphs["pair"].reference_prefix == "tasks"
+
+
+def test_result_of_a_nested_template_is_rejected_with_a_reason():
+    messages = [issue.message for issue in plan_issues(unsupported_nested_result.workflow)]
+
+    assert messages == [
+        "{{tasks.call.outputs.result}} refers to a DAG or Steps template, which has no outputs.result;"
+        " output parameters are planned for Phase 3"
+    ]
+
+
+def test_indirect_template_recursion_is_rejected():
+    manifest = nested_dag.workflow.to_dict()
+    template(manifest, "inner")["dag"]["tasks"][1]["template"] = "main"
+    del template(manifest, "inner")["dag"]["tasks"][1]["arguments"]
+
+    messages = [issue.message for issue in plan_issues(manifest)]
+    assert any(message.startswith("template recursion: main -> inner -> main") for message in messages)
+
+
+def test_nested_template_arguments_must_match_its_inputs():
+    manifest = nested_dag.workflow.to_dict()
+    double = template(manifest, "main")["dag"]["tasks"][1]
+    double["arguments"]["parameters"] = [{"name": "y", "value": "1"}]
+
+    locations = {issue.location: issue.message for issue in plan_issues(manifest)}
+    assert locations == {
+        "spec.templates[main].dag.tasks[double].arguments.parameters[y]": "template 'inner' has no input 'y'",
+        "spec.templates[main].dag.tasks[double]": "missing argument for required input 'x'",
+    }
+
+
+def test_nested_template_inputs_are_scoped_to_that_template():
+    manifest = nested_dag.workflow.to_dict()
+    first = template(manifest, "inner")["dag"]["tasks"][0]
+    first["arguments"]["parameters"][0]["value"] = "{{inputs.parameters.missing}}"
+
+    assert [issue.location for issue in plan_issues(manifest)] == [
+        "spec.templates[inner].dag.tasks[first].arguments.parameters[a]"
+    ]
+
+
+def test_template_called_twice_is_checked_once():
+    manifest = nested_dag.workflow.to_dict()
+    template(manifest, "inner")["dag"]["target"] = "second"
+
+    assert [issue.location for issue in plan_issues(manifest)] == ["spec.templates[inner].dag.target"]

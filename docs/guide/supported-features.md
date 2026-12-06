@@ -16,7 +16,8 @@ It never ignores a field without telling you.
 | DAG `failFast` | Supported |
 | Workflow arguments, input parameters, and input defaults | Supported |
 | `outputs.result` passed between tasks and steps | Supported |
-| DAG or Steps templates called from a DAG or Steps template | Not yet |
+| DAG or Steps templates called from a DAG or Steps template | Supported, without recursion |
+| `outputs.result` of a task that runs a DAG or Steps template | Not available in Argo; output parameters are Phase 3 |
 | `depends` with `\|\|`, `!`, or result qualifiers such as `.Failed` | Phase 2 |
 | `when`, expression tags (`{{=...}}`), `withItems`, `withParam` | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
@@ -53,13 +54,15 @@ Spaces inside the braces are allowed.
 
 | Reference | Where | Value |
 | --- | --- | --- |
-| `{{inputs.parameters.<name>}}` | Script source, and task arguments in the entrypoint | The template's input value |
+| `{{inputs.parameters.<name>}}` | Script source, and task arguments in a DAG or Steps template | The input value of the template that holds the reference |
 | `{{workflow.parameters.<name>}}` | Script source and task arguments | The workflow parameter value |
 | `{{tasks.<name>.outputs.result}}` | DAG task arguments | The stdout of an earlier task |
 | `{{steps.<name>.outputs.result}}` | Step arguments | The stdout of a step in an earlier group |
 
 A task can refer only to the result of a task that it depends on, directly or through other tasks.
 A step can refer only to a step in an earlier group.
+A reference to a task or step means the one in the same template.
+A task that runs a DAG or Steps template has no `outputs.result`, as in Argo, so the runner rejects a reference to it.
 The runner rejects any other reference, such as `{{workflow.name}}` or `{{item}}`.
 
 ## Dependencies and failures
@@ -79,6 +82,29 @@ In both cases, tasks that depend on the failed task are omitted and the workflow
 A Steps template runs its groups in order.
 The steps in one group can run at the same time.
 When a step fails, the other steps in its group finish, and the later groups do not run.
+
+## Nested templates
+
+A DAG task or a step can run another DAG or Steps template.
+Each call runs the template's tasks again, with the call's arguments as the template's inputs.
+A call must pass a value for each input that has no default, as for a script.
+
+Names inside a nested template belong to that template.
+In `result.tasks`, the runner names a nested task after the path of calls that leads to it, joined with dots, like Argo node names.
+For example, if task `double` runs a DAG with task `first`, the result is `double.first`.
+The task `double` also has its own result: its `inputs` are the values that it passed, and its `template` is the DAG it ran.
+
+Each DAG applies its own `failFast` to its own tasks:
+
+- A failure inside a nested DAG stops new tasks in that DAG only.
+- When the nested template finishes with a failed or omitted task, the task that called it fails.
+  The calling template then applies its own `failFast` or Steps group rule to that failure.
+
+`max_parallel` counts the script tasks of all templates together.
+A task that runs a nested template does not count, because only its script tasks run processes.
+
+The runner rejects a template that calls itself, directly or through other templates.
+Argo can end recursion with `when`, which is Phase 2, so locally the recursion would never end.
 
 ## Script templates
 
