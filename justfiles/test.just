@@ -19,3 +19,14 @@ typecheck: sync
 
 # Run every local quality check and build.
 check: lint format-check typecheck test docs build
+
+# Run all tests with the lowest-direct or highest dependency versions that pyproject.toml allows.
+test-compat resolution="highest" python="3.12":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # A temporary environment outside the project, so it is never packaged and never replaces .venv.
+    env_dir="$(mktemp -d)"
+    trap 'rm -rf "$env_dir"' EXIT
+    uv venv --quiet --python {{ python }} "$env_dir"
+    uv pip install --python "$env_dir" --resolution {{ resolution }} --only-binary :all: --editable . --group dev
+    "$env_dir/bin/python" -m pytest tests
