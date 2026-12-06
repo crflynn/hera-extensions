@@ -172,3 +172,42 @@ def test_max_parallel_must_be_positive():
 def test_unknown_executor_name_is_rejected():
     with pytest.raises(ValueError, match="unknown executor"):
         run(dag_task_results.workflow, executor="threads")  # ty: ignore[invalid-argument-type]
+
+
+class StdoutExecutor:
+    """Succeed every task and print the given stdout."""
+
+    max_parallel = None
+
+    def __init__(self, stdout: str):
+        self.stdout = stdout
+
+    def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+        return ProcessOutcome(exit_code=0, stdout=self.stdout, stderr="")
+
+    def cancel(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("42\n", "42"),
+        ("42\n\n", "42\n"),
+        ("  42  \n", "  42  "),
+        ("42\r\n", "42\r"),
+        ("42", "42"),
+        ("", ""),
+    ],
+)
+def test_result_removes_exactly_one_trailing_newline(stdout: str, expected: str):
+    result = run(script_entrypoint.workflow, executor=StdoutExecutor(stdout))
+
+    assert result.tasks["add"].result == expected
+
+
+def test_result_keeps_only_the_last_256_kb():
+    limit = 256 * 1024
+    result = run(script_entrypoint.workflow, executor=StdoutExecutor("a" * 10 + "b" * limit + "\n"))
+
+    assert result.tasks["add"].result == "b" * limit

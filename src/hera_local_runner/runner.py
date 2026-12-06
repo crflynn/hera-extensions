@@ -32,6 +32,8 @@ from hera_local_runner.spec import build_plan
 from hera_local_runner.spec import load_spec
 
 DEFAULT_MAX_PARALLEL = 4
+MAX_RESULT_BYTES = 256 * 1024
+"""Argo keeps at most the last 256 kB of a script's stdout as `outputs.result`."""
 
 
 def validate(workflow: Any) -> list[Issue]:
@@ -292,6 +294,11 @@ class _Run:
 
 
 def _result(stdout: str) -> str:
-    # Argo stores a script's stdout as outputs.result. Removing one trailing newline is an
-    # approximation that still needs a conformance check against Argo.
-    return stdout.removesuffix("\n")
+    # Matches Argo's WorkflowExecutor.CaptureScriptResult: remove exactly one trailing "\n",
+    # then keep only the last 256 kB. Argo slices bytes, so a cut can split a UTF-8 character.
+    result = stdout.removesuffix("\n")
+    encoded = result.encode()
+    if len(encoded) <= MAX_RESULT_BYTES:
+        return result
+    logger.warning("task output is larger than 256 kB; only the last 256 kB were kept, as in Argo")
+    return encoded[-MAX_RESULT_BYTES:].decode(errors="replace")
