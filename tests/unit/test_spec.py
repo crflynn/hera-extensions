@@ -1,5 +1,5 @@
 import pytest
-import workflows
+from fixtures import workflows
 
 from hera_local_runner.exceptions import Issue
 from hera_local_runner.spec import build_plan

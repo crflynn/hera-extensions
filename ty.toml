@@ -4,7 +4,7 @@ python-version = "3.12"
 # Hera's @script() decorator and `>>` operator types are not understood by ty.
 # Limit the exception to the module that defines test workflows with Hera.
 [[overrides]]
-include = ["tests/workflows.py"]
+include = ["tests/fixtures/workflows.py"]
 
 [overrides.rules]
 invalid-argument-type = "ignore"

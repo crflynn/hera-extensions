@@ -3,7 +3,7 @@
 import socket
 
 import pytest
-import workflows
+from fixtures import workflows
 
 from hera_local_runner import Phase
 from hera_local_runner import run
