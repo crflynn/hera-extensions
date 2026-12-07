@@ -1,4 +1,4 @@
-"""Deterministic string, integer, boolean, and object fan-out adapted from Hera's pinned basic_fanout example.
+"""Deterministic static-item fan-out adapted from Hera's pinned basic_fanout example.
 
 Source: https://github.com/argoproj-labs/hera/blob/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows/loops/basic_fanout.py
 """
@@ -36,4 +36,9 @@ with Workflow(generate_name="hera-static-fanout-", entrypoint="loop-example") as
             name="print-message-loop-with-items-booleans",
             arguments={"message": "{{item}}"},
             with_items=[True, False],
+        )
+        print_message(
+            name="print-message-loop-with-items-floats",
+            arguments={"message": "{{item}}"},
+            with_items=[1.5, 2.25],
         )
