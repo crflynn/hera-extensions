@@ -10,6 +10,7 @@ from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
+from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
@@ -223,6 +224,33 @@ def test_steps_with_sequence_limits_expansion_size():
     issues = plan_issues(manifest)
 
     assert any("10,000" in issue.message for issue in issues)
+
+
+def test_steps_with_dynamic_sequence_count_uses_prior_step_result():
+    plan, issues = build_plan(load_spec(hera_dynamic_steps_with_sequence.workflow))
+
+    assert issues == []
+    node = plan.root.nodes["t2"]
+    assert node.with_sequence_source == "t1"
+    assert node.with_sequence_source_field == "count"
+    assert node.dependencies == {"t1"}
+    assert node.with_sequence_spec == {"count": "{{steps.t1.outputs.result}}", "start": "0"}
+
+
+def test_steps_with_dynamic_sequence_count_requires_a_prior_group_result():
+    manifest = hera_dynamic_steps_with_sequence.workflow.to_dict()
+    steps_template = template(manifest, "s")
+    all_steps = [step for group in steps_template["steps"] for step in group]
+    generated = next(step for step in all_steps if step["name"] == "t1")
+    counted = next(step for step in all_steps if step["name"] == "t2")
+    finished = next(step for step in all_steps if step["name"] == "finish")
+    steps_template["steps"] = [[generated, counted], [finished]]
+
+    issues = plan_issues(manifest)
+
+    assert any(
+        issue.location.endswith(".withSequence.count") and "has not run before" in issue.message for issue in issues
+    )
 
 
 @pytest.mark.parametrize(

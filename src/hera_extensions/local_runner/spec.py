@@ -64,6 +64,7 @@ _WHEN = re.compile(
     r"""\s*\{\{\s*((?:item(?:\.[A-Za-z_][A-Za-z0-9_.-]*)?|tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
 _TASK_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*tasks\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
+_STEP_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*steps\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
 _DEPENDS_TOKEN = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:AnySucceeded|AllFailed|Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
 )
@@ -504,7 +505,7 @@ class _Checker:
             if node.with_sequence_source is not None:
                 assert node.with_sequence_source_field is not None
                 self.check_references(
-                    f"{{{{tasks.{node.with_sequence_source}.outputs.result}}}}",
+                    f"{{{{{prefix}.{node.with_sequence_source}.outputs.result}}}}",
                     f"{node_location}.withSequence.{node.with_sequence_source_field}",
                     inputs=input_names,
                     prefix=prefix,
@@ -832,6 +833,9 @@ class _Checker:
                 if sum(field in step for field in fanout_fields) > 1:
                     self.issue(step_location, "withItems, withParam, and withSequence cannot be used together")
                     continue
+                with_sequence_spec = None
+                with_sequence_source = None
+                with_sequence_source_field = None
                 if "withItems" in step:
                     items = step["withItems"]
                     supported_items = _is_supported_item_list(items)
@@ -844,10 +848,22 @@ class _Checker:
                         continue
                     expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
                 elif "withSequence" in step:
-                    items = self.sequence_items(step["withSequence"], f"{step_location}.withSequence")
-                    if items is None:
-                        continue
-                    expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
+                    sequence = step["withSequence"]
+                    dynamic_source = _dynamic_sequence_source(sequence, prefix="steps")
+                    if dynamic_source is not None and dynamic_source[0] == "count":
+                        _, with_sequence_source = dynamic_source
+                        with_sequence_spec = dict(sequence)
+                        static_sequence = dict(sequence)
+                        static_sequence["count"] = "1"
+                        if self.sequence_items(static_sequence, f"{step_location}.withSequence") is None:
+                            continue
+                        with_sequence_source_field = "count"
+                        expanded = [(name, None)]
+                    else:
+                        items = self.sequence_items(sequence, f"{step_location}.withSequence")
+                        if items is None:
+                            continue
+                        expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
                 elif "withParam" in step:
                     items = self.literal_items(step["withParam"], f"{step_location}.withParam")
                     if items is None:
@@ -862,9 +878,13 @@ class _Checker:
                         arguments=arguments,
                         dependencies=previous,
                         item=item,
+                        with_sequence_spec=with_sequence_spec,
+                        with_sequence_source=with_sequence_source,
+                        with_sequence_source_field=with_sequence_source_field,
                     )
                     current.add(expanded_name)
             previous = frozenset(current) if current else previous
+
         return nodes
 
     def check_cycles(self, nodes: dict[str, Node], location: str) -> bool:
@@ -1039,11 +1059,27 @@ def _task_result_source(value: Any) -> str | None:
     return None if match is None else match.group(1)
 
 
-def _dynamic_sequence_source(value: Any) -> tuple[Literal["count", "start", "end"], str] | None:
+def _step_result_source(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = _STEP_RESULT_REFERENCE.fullmatch(value)
+    return None if match is None else match.group(1)
+
+
+def _dynamic_sequence_source(
+    value: Any, *, prefix: Literal["tasks", "steps"] = "tasks"
+) -> tuple[Literal["count", "start", "end"], str] | None:
     if not isinstance(value, Mapping):
         return None
     fields: tuple[Literal["count", "start", "end"], ...] = ("count", "start", "end")
-    sources = [(field, _task_result_source(value.get(field))) for field in fields if field in value]
+    sources = [
+        (
+            field,
+            _task_result_source(value.get(field)) if prefix == "tasks" else _step_result_source(value.get(field)),
+        )
+        for field in fields
+        if field in value
+    ]
     dynamic_sources = [(field, source) for field, source in sources if source is not None]
     return dynamic_sources[0] if len(dynamic_sources) == 1 else None
 
