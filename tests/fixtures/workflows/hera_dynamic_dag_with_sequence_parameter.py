@@ -97,3 +97,13 @@ with Workflow(
             ),
             arguments={"message": "{{item}}"},
         )
+        say(
+            name="mixed-source-bounds-format",
+            depends="format-source.Succeeded",
+            with_sequence=Sequence(
+                count="{{workflow.parameters.count}}",
+                start="{{inputs.parameters.start}}",
+                format="{{tasks.format-source.outputs.result}}",
+            ),
+            arguments={"message": "{{item}}"},
+        )

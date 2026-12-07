@@ -433,14 +433,15 @@ def test_dag_with_dynamic_sequence_format_and_bounds_use_ancestor_results():
     assert node.with_sequence_format_source == "format"
 
 
-def test_dag_with_dynamic_sequence_format_and_bounds_reject_mixed_source_types():
-    manifest = hera_dynamic_dag_with_sequence_parameter.workflow.to_dict()
-    task = next(task for task in template(manifest, "d")["dag"]["tasks"] if task["name"] == "workflow-bounds")
-    task["withSequence"]["format"] = "{{inputs.parameters.format}}"
+def test_dag_with_dynamic_sequence_format_and_bounds_use_mixed_sources():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_parameter.workflow))
 
-    issues = plan_issues(manifest)
-
-    assert any("dynamic sequence bounds and format must use the same source type" in issue.message for issue in issues)
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["mixed-source-bounds-format"]
+    assert node.with_sequence_parameters == {"count": "count"}
+    assert node.with_sequence_inputs == {"start": "start"}
+    assert node.with_sequence_format_source == "format-source"
 
 
 def test_workflow_on_exit_uses_steps_template():
@@ -587,7 +588,7 @@ def test_dag_with_sequence_rejects_more_than_two_parameter_bounds():
 
     issues = plan_issues(manifest)
 
-    assert any("at most two dynamic sequence fields" in issue.message for issue in issues)
+    assert any("at most two dynamic sequence bounds" in issue.message for issue in issues)
 
 
 def test_steps_with_dynamic_with_param_uses_prior_step_result():

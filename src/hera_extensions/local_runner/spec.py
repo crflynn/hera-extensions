@@ -894,42 +894,7 @@ class _Checker:
                 dynamic_format_parameter = _dynamic_workflow_parameter_source(sequence.get("format"))
                 dynamic_format_source = _task_result_source(sequence.get("format"))
                 dynamic_format_input = _dynamic_input_source(sequence.get("format"))
-                if sum(source is not None for source in (dynamic_sources, dynamic_parameters, dynamic_inputs)) > 1:
-                    self.issue(
-                        f"{task_location}.withSequence",
-                        "mixing task results, workflow parameters, and input parameters "
-                        "in dynamic sequence fields is not supported",
-                    )
-                    continue
-                dynamic_fields = set(dynamic_sources or dynamic_parameters or dynamic_inputs or ())
-                dynamic_format_source_type = (
-                    "task results"
-                    if dynamic_format_source is not None
-                    else "workflow parameters"
-                    if dynamic_format_parameter is not None
-                    else "input parameters"
-                    if dynamic_format_input is not None
-                    else None
-                )
-                dynamic_field_source_type = (
-                    "task results"
-                    if dynamic_sources is not None
-                    else "workflow parameters"
-                    if dynamic_parameters is not None
-                    else "input parameters"
-                    if dynamic_inputs is not None
-                    else None
-                )
-                if (
-                    dynamic_fields
-                    and dynamic_format_source_type is not None
-                    and dynamic_format_source_type != dynamic_field_source_type
-                ):
-                    self.issue(
-                        f"{task_location}.withSequence",
-                        "dynamic sequence bounds and format must use the same source type",
-                    )
-                    continue
+                dynamic_fields = set(dynamic_sources or ()) | set(dynamic_parameters or ()) | set(dynamic_inputs or ())
                 if (
                     dynamic_fields
                     or dynamic_format_source is not None
@@ -939,7 +904,7 @@ class _Checker:
                     if len(dynamic_fields) > 2:
                         self.issue(
                             f"{task_location}.withSequence",
-                            "at most two dynamic sequence fields from one source type are supported",
+                            "at most two dynamic sequence bounds are supported",
                         )
                         continue
                     static_sequence = dict(sequence)
@@ -963,9 +928,9 @@ class _Checker:
                     dynamic_sequence_specs[name] = dict(sequence)
                     if dynamic_sources is not None:
                         dynamic_sequence_sources[name] = dynamic_sources
-                    elif dynamic_parameters is not None:
+                    if dynamic_parameters is not None:
                         dynamic_sequence_parameters[name] = dynamic_parameters
-                    elif dynamic_inputs is not None:
+                    if dynamic_inputs is not None:
                         dynamic_sequence_inputs[name] = dynamic_inputs
                     if dynamic_format_parameter is not None:
                         dynamic_sequence_format_parameters[name] = dynamic_format_parameter
