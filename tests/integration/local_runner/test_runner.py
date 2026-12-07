@@ -356,6 +356,11 @@ def test_hera_dynamic_dag_with_sequence_uses_parameter_bounds(executor):
         "item-03",
         "item-04",
     ]
+    assert [result.tasks[f"dag-input-format[{index}]"].result for index in range(3)] == [
+        "item-02",
+        "item-03",
+        "item-04",
+    ]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

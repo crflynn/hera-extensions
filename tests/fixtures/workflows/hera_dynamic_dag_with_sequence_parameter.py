@@ -20,7 +20,7 @@ with Workflow(
     entrypoint="d",
     arguments={"count": "3", "format": "item-%02d"},
 ) as workflow:
-    with DAG(name="d", inputs=Parameter(name="count")):
+    with DAG(name="d", inputs=[Parameter(name="count"), Parameter(name="format")]):
         say(
             name="workflow-parameter",
             with_sequence=Sequence(count="{{workflow.parameters.count}}", start="200"),
@@ -48,6 +48,15 @@ with Workflow(
                 count="3",
                 start="2",
                 format="{{tasks.format-source.outputs.result}}",
+            ),
+            arguments={"message": "{{item}}"},
+        )
+        say(
+            name="dag-input-format",
+            with_sequence=Sequence(
+                count="3",
+                start="2",
+                format="{{inputs.parameters.format}}",
             ),
             arguments={"message": "{{item}}"},
         )

@@ -362,6 +362,20 @@ def test_dag_with_dynamic_sequence_format_uses_ancestor_task_result():
     }
 
 
+def test_dag_with_dynamic_sequence_format_uses_declared_input():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_parameter.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["dag-input-format"]
+    assert node.with_sequence_format_input == "format"
+    assert node.with_sequence_spec == {
+        "count": "3",
+        "start": "2",
+        "format": "{{inputs.parameters.format}}",
+    }
+
+
 def test_workflow_on_exit_uses_steps_template():
     plan, issues = build_plan(load_spec(hera_exit_handler.workflow))
 

@@ -479,6 +479,7 @@ class _Run:
                     or node.with_sequence_inputs is not None
                     or node.with_sequence_format_parameter is not None
                     or node.with_sequence_format_source is not None
+                    or node.with_sequence_format_input is not None
                 ):
                     del scope.pending[node.name]
                     if not self._expand_dynamic_fanout(scope, node):
@@ -535,6 +536,7 @@ class _Run:
             or node.with_sequence_inputs is not None
             or node.with_sequence_format_parameter is not None
             or node.with_sequence_format_source is not None
+            or node.with_sequence_format_input is not None
         ):
             assert node.with_sequence_spec is not None
             sequence = dict(node.with_sequence_spec)
@@ -568,6 +570,11 @@ class _Run:
                 if source.result is None:
                     return fail(f"withSequence format source task {node.with_sequence_format_source!r} has no result")
                 sequence["format"] = source.result
+            if node.with_sequence_format_input is not None:
+                value = scope.inputs.get(node.with_sequence_format_input)
+                if value is None:
+                    return fail(f"withSequence format input parameter {node.with_sequence_format_input!r} has no value")
+                sequence["format"] = value
             try:
                 items = _sequence_items(sequence, dynamic=True)
             except _SequenceError as error:
