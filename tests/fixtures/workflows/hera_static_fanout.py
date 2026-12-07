@@ -1,4 +1,4 @@
-"""Deterministic string and object fan-out adapted from Hera's pinned basic_fanout example.
+"""Deterministic string, integer, and object fan-out adapted from Hera's pinned basic_fanout example.
 
 Source: https://github.com/argoproj-labs/hera/blob/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows/loops/basic_fanout.py
 """
@@ -26,4 +26,9 @@ with Workflow(generate_name="hera-static-fanout-", entrypoint="loop-example") as
                 {"message": "hello world"},
                 {"message": "goodbye world"},
             ],
+        )
+        print_message(
+            name="print-message-loop-with-items-integers",
+            arguments={"message": "{{item}}"},
+            with_items=[1, 2],
         )

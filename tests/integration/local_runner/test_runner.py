@@ -137,6 +137,9 @@ def test_hera_static_fanout_runs_each_item(executor):
     assert result.tasks["print-message-loop-with-items-dict[0]"].result == "{'message': 'hello world'}"
     assert result.tasks["print-message-loop-with-items-dict[1]"].result == "{'message': 'goodbye world'}"
     assert result.tasks["print-message-loop-with-items-dict[0]"].inputs == {"message": '{"message": "hello world"}'}
+    assert result.tasks["print-message-loop-with-items-integers[0]"].inputs == {"message": "1"}
+    assert result.tasks["print-message-loop-with-items-integers[0]"].result == "1"
+    assert result.tasks["print-message-loop-with-items-integers[1]"].result == "2"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
