@@ -9,6 +9,7 @@ from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
+from fixtures.workflows import hera_static_dag_with_sequence
 from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_when
 from fixtures.workflows import inline_script_return
@@ -101,7 +102,7 @@ def test_steps_plan_makes_each_group_depend_on_the_previous_group():
         (unsupported_runner_outputs, "spec.templates[identity].script.env"),
         (unsupported_template_recursion, "spec.templates[loop].dag.tasks[again].template"),
         (unsupported_when, "spec.templates[main].dag.tasks[conditional].when"),
-        (unsupported_with_items, "spec.templates[main].dag.tasks[looped].withItems"),
+        (unsupported_with_items, "spec.templates[main].dag.tasks[looped]"),
     ],
     ids=lambda value: value.__name__.rsplit(".", 1)[-1] if hasattr(value, "__name__") else "",
 )
@@ -240,6 +241,17 @@ def test_dag_fanout_rejects_non_success_status_dependencies():
     issues = plan_issues(manifest)
 
     assert any("DAG fan-out dependencies support only .Succeeded status" in issue.message for issue in issues)
+
+
+def test_dag_with_sequence_rejects_dynamic_bounds():
+    manifest = hera_static_dag_with_sequence.workflow.to_dict()
+    dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
+    task = next(task for task in dag["dag"]["tasks"] if task["name"] == "t2")
+    task["withSequence"]["count"] = "{{tasks.t1.outputs.result}}"
+
+    issues = plan_issues(manifest)
+
+    assert any(issue.location.endswith(".withSequence") for issue in issues)
 
 
 def test_static_object_items_reject_undeclared_field_references():

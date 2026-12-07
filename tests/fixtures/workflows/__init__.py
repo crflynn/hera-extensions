@@ -17,6 +17,7 @@ from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
 from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
+from fixtures.workflows import hera_static_dag_with_sequence
 from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_status_failure
 from fixtures.workflows import hera_status_success
@@ -55,6 +56,7 @@ SUPPORTED = [
     hera_nested_steps,
     hera_static_dag_fanout,
     hera_static_dag_with_items,
+    hera_static_dag_with_sequence,
     hera_static_fanout,
     hera_status_failure,
     hera_status_success,

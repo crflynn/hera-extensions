@@ -17,6 +17,7 @@ from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
 from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
+from fixtures.workflows import hera_static_dag_with_sequence
 from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_status_failure
 from fixtures.workflows import hera_status_success
@@ -215,6 +216,18 @@ def test_hera_static_dag_with_items_fans_out_and_joins(executor):
     assert result.tasks["object-items[0]"].inputs == {"message": "hello object"}
     assert result.tasks["object-items[0]"].result == "hello object"
     assert result.tasks["object-items[1]"].result == "goodbye object"
+    assert result.tasks["finish"].result == "done"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_static_dag_with_sequence_expands_bounds_and_format(executor):
+    result = run(hera_static_dag_with_sequence.workflow, executor=executor, max_parallel=3)
+
+    assert result.succeeded
+    assert result.tasks["t2[0]"].inputs == {"message": "1"}
+    assert result.tasks["t2[2]"].result == "3"
+    assert result.tasks["t3[0]"].result == "2020-05-01"
+    assert result.tasks["t3[2]"].result == "2020-05-03"
     assert result.tasks["finish"].result == "done"
 
 

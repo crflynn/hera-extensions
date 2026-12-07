@@ -45,7 +45,17 @@ _PYTHON_COMMANDS = (["python"], ["python3"])
 _INPUTS_KEYS = {"parameters"}
 _INPUT_PARAMETER_KEYS = {"name", "value", "default", "description"}
 _DAG_KEYS = {"tasks", "failFast"}
-_TASK_KEYS = {"name", "template", "arguments", "depends", "dependencies", "when", "withItems", "withParam"}
+_TASK_KEYS = {
+    "name",
+    "template",
+    "arguments",
+    "depends",
+    "dependencies",
+    "when",
+    "withItems",
+    "withParam",
+    "withSequence",
+}
 _STEP_KEYS = {"name", "template", "arguments", "withItems", "withParam", "withSequence"}
 _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
@@ -588,12 +598,13 @@ class _Checker:
         fanout_items: dict[str, list[Any]] = {}
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
-            if "withItems" in task and "withParam" in task:
-                self.issue(f"{task_location}.withItems", "withItems and withParam cannot be used together")
+            fanout_fields = ("withItems", "withParam", "withSequence")
+            if sum(field in task for field in fanout_fields) > 1:
+                self.issue(task_location, "withItems, withParam, and withSequence cannot be used together")
                 continue
             if "withItems" in task:
                 fanout_field = "withItems"
-                items = task["withItems"]
+                items = task[fanout_field]
                 if not _is_supported_item_list(items):
                     self.issue(
                         f"{task_location}.withItems",
@@ -603,7 +614,12 @@ class _Checker:
                     continue
             elif "withParam" in task:
                 fanout_field = "withParam"
-                items = self.literal_items(task["withParam"], f"{task_location}.withParam")
+                items = self.literal_items(task[fanout_field], f"{task_location}.withParam")
+                if items is None:
+                    continue
+            elif "withSequence" in task:
+                fanout_field = "withSequence"
+                items = self.sequence_items(task[fanout_field], f"{task_location}.withSequence")
                 if items is None:
                     continue
             else:
