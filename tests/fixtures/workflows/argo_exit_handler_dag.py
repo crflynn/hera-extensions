@@ -15,8 +15,8 @@ def intentional_fail():
 
 
 @script()
-def notify():
-    print("cleanup")
+def notify(status: str):
+    print(status)
 
 
 @script()
@@ -37,6 +37,6 @@ with Workflow(
     with DAG(name="main-fail"):
         intentional_fail(name="fail", when="{{workflow.status}} == Running")
     with DAG(name="exit-handler"):
-        notify(name="notify")
+        notify(name="notify", arguments={"status": "{{workflow.status}}"})
         celebrate(name="celebrate", when="{{workflow.status}} == Succeeded")
         cry(name="cry", when="{{workflow.status}} == Failed")

@@ -511,6 +511,7 @@ def test_argo_workflow_on_exit_dag_conditions_use_workflow_status():
     assert plan.on_exit.nodes["celebrate"].when.reference == "workflow.status"
     assert plan.on_exit.nodes["cry"].when.value == "Failed"
     assert plan.root.nodes["fail"].when.reference == "workflow.status"
+    assert plan.on_exit.nodes["notify"].arguments["status"] == "{{workflow.status}}"
 
 
 def test_steps_with_dynamic_sequence_count_uses_workflow_parameter():
