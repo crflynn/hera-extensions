@@ -534,14 +534,14 @@ def test_interrupt_cancels_the_executor():
 
 def test_cancel_event_cancels_executor_and_stops_scheduling():
     cancel_event = threading.Event()
-    started = threading.Event()
     release = threading.Event()
 
     class BlockingExecutor(FakeExecutor):
         def run(self, source: str, task_dir: Path) -> ProcessOutcome:
             self.started.append(task_dir.name)
-            started.set()
-            release.wait()
+            cancel_event.set()
+            if not release.wait(timeout=3):
+                pytest.fail("executor cancellation did not release the active task")
             return ProcessOutcome(exit_code=0, stdout="", stderr="")
 
         def cancel(self) -> None:
@@ -549,20 +549,12 @@ def test_cancel_event_cancels_executor_and_stops_scheduling():
             release.set()
 
     executor = BlockingExecutor()
-
-    def cancel_after_start() -> None:
-        started.wait()
-        cancel_event.set()
-
-    canceller = threading.Thread(target=cancel_after_start)
-    canceller.start()
     with pytest.raises(CancelledError, match="workflow run cancelled"):
         run(dag_parallel_tasks.workflow, executor=executor, max_parallel=1, cancel_event=cancel_event)
-    canceller.join(timeout=2)
-
-    assert not canceller.is_alive()
     assert executor.cancelled
     assert len(executor.started) == 1
+
+
 def test_unsupported_workflow_raises_before_any_task_runs():
     fake = FakeExecutor()
 

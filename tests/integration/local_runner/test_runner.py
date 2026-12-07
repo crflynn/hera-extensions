@@ -1,7 +1,11 @@
 """End-to-end runs that execute task code with the real executors."""
 
+import copy
 import json
 import socket
+from concurrent.futures import CancelledError
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 from fixtures.workflows import argo_continue_on
@@ -291,6 +295,32 @@ def test_argo_template_timeout_terminates_subprocess():
     assert result.tasks["sleep"].phase is Phase.FAILED
     assert result.tasks["sleep"].message == "activeDeadlineSeconds 1 exceeded"
     assert result.tasks["sleep"].result is None
+
+
+def test_cancel_event_terminates_an_active_subprocess():
+    workflow = copy.deepcopy(argo_template_timeout.workflow)
+    script = workflow["spec"]["templates"][0]
+    del script["activeDeadlineSeconds"]
+    cancel_event = Event()
+    with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as pool:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(5)
+        script["script"]["source"] = (
+            "import socket\n"
+            f"with socket.create_connection({listener.getsockname()!r}, timeout=4) as peer:\n"
+            "    try:\n"
+            "        peer.recv(1)\n"
+            "    except TimeoutError:\n"
+            "        peer.sendall(b'finished')\n"
+        )
+        result = pool.submit(run, workflow, executor="subprocess", cancel_event=cancel_event)
+        with listener.accept()[0] as peer:
+            peer.settimeout(5)
+            cancel_event.set()
+            with pytest.raises(CancelledError):
+                result.result(timeout=5)
+            assert peer.recv(8) == b""
 
 
 def test_in_process_executor_rejects_template_timeout():
