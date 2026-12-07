@@ -15,6 +15,7 @@ from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_dynamic_dag_with_sequence
+from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import inline_script_return
 from fixtures.workflows import nested_dag
 from fixtures.workflows import nested_failure
@@ -223,6 +224,33 @@ def test_dynamic_sequence_zero_count_succeeds_without_items():
     assert result.tasks["t2"].phase is Phase.SUCCEEDED
     assert not any(name.startswith("t2[") for name in result.tasks)
     assert result.tasks["finish"].result == "finish-out"
+
+
+def test_dynamic_sequence_bounds_reject_non_integer_results():
+    result = run(
+        hera_dynamic_dag_with_sequence_bounds.workflow,
+        executor=OutputExecutor({"t1": "not-an-integer"}),
+        max_parallel=1,
+    )
+
+    errors = [result.tasks[name] for name in ("start-range", "end-range") if result.tasks[name].phase is Phase.ERROR]
+    assert errors
+    assert all(task.message is not None for task in errors)
+    assert all("non-negative 64-bit integers" in task.message for task in errors if task.message is not None)
+
+
+def test_dynamic_sequence_end_respects_fanout_limit():
+    result = run(
+        hera_dynamic_dag_with_sequence_bounds.workflow,
+        executor=OutputExecutor({"t1": "10000"}),
+        max_parallel=1,
+    )
+
+    task = result.tasks["end-range"]
+    assert task.phase is Phase.ERROR
+    assert task.message is not None
+    assert "dynamic withSequence cannot expand more than 10,000 items" in task.message
+    assert not any(name.startswith("end-range[") for name in result.tasks)
 
 
 def test_steps_failure_finishes_the_group_and_omits_later_groups():

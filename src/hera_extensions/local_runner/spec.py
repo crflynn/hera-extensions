@@ -202,7 +202,8 @@ class Node(_Frozen):
     item: _ItemScalar | dict[str, _ItemScalar] | None = None
     with_param_from: str | None = None
     with_sequence_spec: dict[str, Any] | None = None
-    with_sequence_count_from: str | None = None
+    with_sequence_source: str | None = None
+    with_sequence_source_field: Literal["count", "start", "end"] | None = None
 
 
 class GraphTemplate(_Frozen):
@@ -489,7 +490,7 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                     item=node.item,
-                    allow_dynamic_item=(node.with_param_from is not None or node.with_sequence_count_from is not None),
+                    allow_dynamic_item=(node.with_param_from is not None or node.with_sequence_source is not None),
                 )
             if node.with_param_from is not None:
                 self.check_references(
@@ -500,10 +501,11 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                 )
-            if node.with_sequence_count_from is not None:
+            if node.with_sequence_source is not None:
+                assert node.with_sequence_source_field is not None
                 self.check_references(
-                    f"{{{{tasks.{node.with_sequence_count_from}.outputs.result}}}}",
-                    f"{node_location}.withSequence.count",
+                    f"{{{{tasks.{node.with_sequence_source}.outputs.result}}}}",
+                    f"{node_location}.withSequence.{node.with_sequence_source_field}",
                     inputs=input_names,
                     prefix=prefix,
                     results=ancestors[node.name],
@@ -520,7 +522,7 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                     item=node.item,
-                    allow_dynamic_item=(node.with_param_from is not None or node.with_sequence_count_from is not None),
+                    allow_dynamic_item=(node.with_param_from is not None or node.with_sequence_source is not None),
                 )
 
         graph = GraphTemplate(
@@ -679,6 +681,7 @@ class _Checker:
         dynamic_fanout_sources: dict[str, str] = {}
         dynamic_sequence_specs: dict[str, dict[str, Any]] = {}
         dynamic_sequence_sources: dict[str, str] = {}
+        dynamic_sequence_fields: dict[str, Literal["count", "start", "end"]] = {}
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
             fanout_fields = ("withItems", "withParam", "withSequence")
@@ -707,14 +710,21 @@ class _Checker:
             elif "withSequence" in task:
                 fanout_field = "withSequence"
                 sequence = task[fanout_field]
-                dynamic_source = _dynamic_sequence_count_source(sequence)
+                dynamic_source = _dynamic_sequence_source(sequence)
                 if dynamic_source is not None:
+                    source_field, source_task = dynamic_source
                     static_sequence = dict(sequence)
-                    static_sequence["count"] = "1"
+                    if source_field == "count":
+                        static_sequence["count"] = "1"
+                    elif source_field == "start":
+                        static_sequence["start"] = static_sequence.get("end", "0")
+                    else:
+                        static_sequence["end"] = static_sequence.get("start", "0")
                     if self.sequence_items(static_sequence, f"{task_location}.withSequence") is None:
                         continue
                     dynamic_sequence_specs[name] = dict(sequence)
-                    dynamic_sequence_sources[name] = dynamic_source
+                    dynamic_sequence_sources[name] = source_task
+                    dynamic_sequence_fields[name] = source_field
                     continue
                 items = self.sequence_items(sequence, f"{task_location}.withSequence")
                 if items is None:
@@ -795,7 +805,8 @@ class _Checker:
                     item=item,
                     with_param_from=dynamic_fanout_sources.get(name),
                     with_sequence_spec=dynamic_sequence_specs.get(name),
-                    with_sequence_count_from=dynamic_sequence_sources.get(name),
+                    with_sequence_source=dynamic_sequence_sources.get(name),
+                    with_sequence_source_field=dynamic_sequence_fields.get(name),
                 )
         return nodes
 
@@ -1028,10 +1039,13 @@ def _task_result_source(value: Any) -> str | None:
     return None if match is None else match.group(1)
 
 
-def _dynamic_sequence_count_source(value: Any) -> str | None:
+def _dynamic_sequence_source(value: Any) -> tuple[Literal["count", "start", "end"], str] | None:
     if not isinstance(value, Mapping):
         return None
-    return _task_result_source(value.get("count"))
+    fields: tuple[Literal["count", "start", "end"], ...] = ("count", "start", "end")
+    sources = [(field, _task_result_source(value.get(field))) for field in fields if field in value]
+    dynamic_sources = [(field, source) for field, source in sources if source is not None]
+    return dynamic_sources[0] if len(dynamic_sources) == 1 else None
 
 
 def _parse_when(expression: Any) -> WhenCondition | None:

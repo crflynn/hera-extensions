@@ -22,12 +22,12 @@ It never ignores a field without telling you.
 | Steps `withItems` over static lists that may mix supported scalar values and objects with supported scalar fields | Supported subset |
 | Steps `withSequence` with static integer bounds and at most 10,000 items | Supported subset |
 | DAG `withItems` over non-empty static lists of supported values; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
-| DAG `withSequence` with non-empty static bounds, supported integer formatting, and at most 10,000 items, or a bounded dynamic `count` from an ancestor task result; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
+| DAG `withSequence` with non-empty static bounds, supported integer formatting, and at most 10,000 items, or one dynamic integer field (`count`, `start`, or `end`) from an ancestor task result; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
 | DAG `withParam` over non-empty literal JSON arrays of supported values or a prior task's JSON-array result with at most 10,000 items; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
 | Steps `withParam` over literal JSON arrays of supported values | Supported subset |
 | DAG fan-out `depends` for `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, or `.Errored` | Supported subset |
 | DAG fan-out `when` comparisons on `{{item}}` or `{{item.<field>}}` using `==` or `!=` | Supported subset |
-| DAG `depends` statuses other than `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored`; dynamic DAG `withSequence` bounds or format values, and `count` sources other than an ancestor task result; unsupported or dynamic Steps `withItems`/`withSequence`/`withParam`; expression tags (`{{=...}}`); other `when` sources or forms | Phase 2 |
+| DAG `depends` statuses other than `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored`; dynamic DAG `withSequence` formats, multiple dynamic bounds, or bound sources other than an ancestor task result; unsupported or dynamic Steps `withItems`/`withSequence`/`withParam`; expression tags (`{{=...}}`); other `when` sources or forms | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | Not supported |
@@ -38,10 +38,10 @@ For a DAG fan-out, `.Succeeded` matches when no item fails or errors; skipped an
 `.AnySucceeded` matches if at least one item succeeds; `.AllFailed` matches only if every item fails.
 Argo gives `Error` precedence over `Failed` for a mixed group, so `.Errored` is true and `.Failed` is false.
 
-Dynamic DAG `withSequence` accepts `count` only as an exact `{{tasks.<name>.outputs.result}}` reference to an ancestor Script task.
-The result must be a non-negative integer that produces at most 10,000 items; invalid or oversized values produce an `Error` before item tasks start.
-The `start` and `format` fields must be static; dynamic `end` is unsupported.
-A zero count creates a successful empty group.
+Dynamic DAG `withSequence` accepts exactly one of `count`, `start`, or `end` as an exact `{{tasks.<name>.outputs.result}}` reference to an ancestor Script task.
+The other sequence fields must be static; dynamic `format` values are unsupported.
+Results must be non-negative 64-bit integers, and the expanded sequence must contain at most 10,000 items; invalid or oversized values produce an `Error` before item tasks start.
+`start` and `end` use an ascending inclusive range; a zero count creates a successful empty group.
 
 The phases refer to the feature phases in the [PRD](../../../design/prd.md).
 
@@ -73,7 +73,7 @@ Spaces inside the braces are allowed.
 | --- | --- | --- |
 | `{{inputs.parameters.<name>}}` | Script source, task arguments in a DAG or Steps template, or a DAG `when` condition | The input value of the template that holds the reference |
 | `{{workflow.parameters.<name>}}` | Script source and task arguments, or a DAG `when` condition | The workflow parameter value |
-| `{{tasks.<name>.outputs.result}}` | DAG task arguments, `withParam`, `withSequence.count`, or a task-result `when` comparison | The stdout of an earlier task |
+| `{{tasks.<name>.outputs.result}}` | DAG task arguments, `withParam`, `withSequence` bounds, or a task-result `when` comparison | The stdout of an earlier task |
 | `{{steps.<name>.outputs.result}}` | Step arguments | The stdout of a step in an earlier group |
 | `{{item}}` or `{{item.<field>}}` | Arguments in static DAG/Steps fan-outs or dynamic DAG `withParam`/`withSequence`; `when` on static DAG fan-outs or dynamic DAG `withParam`/`withSequence` | The scalar item or its supported object field |
 

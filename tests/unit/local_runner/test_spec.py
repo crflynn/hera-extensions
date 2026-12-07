@@ -9,6 +9,7 @@ from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_dynamic_dag_with_sequence
+from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
@@ -320,7 +321,8 @@ def test_dynamic_dag_with_sequence_count_uses_prior_task_result():
 
     assert issues == []
     node = plan.root.nodes["t2"]
-    assert node.with_sequence_count_from == "t1"
+    assert node.with_sequence_source == "t1"
+    assert node.with_sequence_source_field == "count"
     assert node.dependencies == {"t1"}
     assert node.with_sequence_spec == {"count": "{{tasks.t1.outputs.result}}", "start": "0"}
 
@@ -338,15 +340,40 @@ def test_dynamic_dag_with_sequence_count_requires_an_ancestor_result():
     )
 
 
-def test_dag_with_sequence_rejects_dynamic_start():
-    manifest = hera_static_dag_with_sequence.workflow.to_dict()
-    dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
-    task = next(task for task in dag["dag"]["tasks"] if task["name"] == "t2")
-    task["withSequence"]["start"] = "{{tasks.t1.outputs.result}}"
+def test_dynamic_dag_with_sequence_bounds_use_task_results():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_bounds.workflow))
+
+    assert issues == []
+    for task_name, field in (("start-range", "start"), ("end-range", "end")):
+        node = plan.root.nodes[task_name]
+        assert node.with_sequence_source == "t1"
+        assert node.with_sequence_source_field == field
+        assert node.dependencies == {"t1"}
+
+
+@pytest.mark.parametrize(("task_name", "field"), [("start-range", "start"), ("end-range", "end")])
+def test_dynamic_dag_with_sequence_bounds_require_an_ancestor_result(task_name, field):
+    manifest = hera_dynamic_dag_with_sequence_bounds.workflow.to_dict()
+    task = next(task for task in template(manifest, "d")["dag"]["tasks"] if task["name"] == task_name)
+    task.pop("dependencies", None)
+    task.pop("depends", None)
 
     issues = plan_issues(manifest)
 
-    assert any("non-negative 64-bit integers" in issue.message for issue in issues)
+    assert any(
+        issue.location.endswith(f".withSequence.{field}") and "has not run before" in issue.message for issue in issues
+    )
+
+
+def test_dag_with_sequence_rejects_dynamic_format():
+    manifest = hera_static_dag_with_sequence.workflow.to_dict()
+    dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
+    task = next(task for task in dag["dag"]["tasks"] if task["name"] == "t2")
+    task["withSequence"]["format"] = "{{tasks.t1.outputs.result}}"
+
+    issues = plan_issues(manifest)
+
+    assert any("only one integer %d or %X directive" in issue.message for issue in issues)
 
 
 def test_static_object_items_reject_undeclared_field_references():
