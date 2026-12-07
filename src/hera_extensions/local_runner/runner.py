@@ -703,6 +703,8 @@ class _Run:
             else:
                 source_values = {f"inputs.parameters.{name}": value for name, value in inputs.items()}
                 source_values.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})
+                if "workflow.status" in context:
+                    source_values["workflow.status"] = context["workflow.status"]
                 source = templating.substitute(script.source, source_values)
             timeout_seconds = script.active_deadline_seconds
             run_with_timeout = getattr(self.executor, "run_with_timeout", None)

@@ -5,6 +5,7 @@
 - `workflow.parameters.<name>`
 - `tasks.<name>.outputs.result` in DAG templates
 - `steps.<name>.outputs.result` in Steps templates
+- `workflow.status` in inline Script sources, DAG/Steps `when` conditions, and onExit graph task arguments
 
 Expression tags (`{{=...}}`) and all other variables are not supported.
 """

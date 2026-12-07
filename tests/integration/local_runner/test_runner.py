@@ -184,7 +184,7 @@ def test_argo_dag_exit_handler_branches_on_workflow_status(executor):
 
     assert result.phase is Phase.FAILED
     assert result.tasks["fail"].phase is Phase.FAILED
-    assert result.tasks["onExit.notify"].result == "Failed"
+    assert result.tasks["onExit.notify"].result == "Failed Failed"
     assert result.tasks["onExit.celebrate"].phase is Phase.SKIPPED
     assert result.tasks["onExit.cry"].result == "boohoo"
 

@@ -1,6 +1,6 @@
 """DAG exit-handler conditions adapted from Argo's exit-handlers example.
 
-This adaptation exercises workflow.status in the entrypoint and a DAG handler.
+This adaptation exercises workflow.status in entrypoint and onExit conditions, task arguments, and script source.
 Source: https://argo-workflows.readthedocs.io/en/latest/walk-through/exit-handlers/
 """
 
@@ -16,7 +16,7 @@ def intentional_fail():
 
 @script()
 def notify(status: str):
-    print(status)
+    print(status, "{{workflow.status}}")
 
 
 @script()
