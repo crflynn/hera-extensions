@@ -100,6 +100,9 @@ def test_when_runs_only_the_matching_branch(executor):
     assert result.tasks["choose.after-omitted"].phase is Phase.SUCCEEDED
     assert result.tasks["choose.not-tails"].phase is Phase.SUCCEEDED
     assert result.tasks["choose.not-tails"].result == "heads branch"
+    assert result.tasks["choose.workflow-side"].phase is Phase.SUCCEEDED
+    assert result.tasks["choose.workflow-side"].result == "heads branch"
+    assert result.tasks["choose.not-workflow-side"].phase is Phase.SKIPPED
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

@@ -117,6 +117,17 @@ def test_when_conditions_require_a_task_result_and_literal():
     assert "spec.templates[branch].dag.tasks[heads].when" in [issue.location for issue in issues]
 
 
+def test_when_rejects_undeclared_workflow_parameters():
+    manifest = hera_when.workflow.to_dict()
+    branch = next(template for template in manifest["spec"]["templates"] if template["name"] == "branch")
+    task = next(task for task in branch["dag"]["tasks"] if task["name"] == "workflow-side")
+    task["when"] = "{{workflow.parameters.unknown}} == heads"
+
+    issues = plan_issues(manifest)
+
+    assert "spec.templates[branch].dag.tasks[workflow-side].when" in [issue.location for issue in issues]
+
+
 def test_when_supports_not_equal_comparison():
     plan, issues = build_plan(load_spec(hera_when.workflow))
 

@@ -18,9 +18,9 @@ It never ignores a field without telling you.
 | `outputs.result` passed between tasks and steps | Supported |
 | DAG or Steps templates called from a DAG or Steps template | Supported, without recursion |
 | `outputs.result` of a task that runs a DAG or Steps template | Not available in Argo; output parameters are Phase 3 |
-| DAG Script task `when` comparing a previous task's `outputs.result` to a string literal with `==` or `!=` | Supported subset |
+| DAG Script task `when` comparing a task result or declared workflow parameter to a string literal with `==` or `!=` | Supported subset |
 | Steps `withItems` over a static list of strings or string-valued objects | Supported subset |
-| `depends` with other statuses or negated groups, DAG `withItems`, unsupported or dynamic Steps `withItems`, `withParam`, expression tags (`{{=...}}`), other `when` forms | Phase 2 |
+| `depends` with other statuses or negated groups, DAG `withItems`, unsupported or dynamic Steps `withItems`, `withParam`, expression tags (`{{=...}}`), other `when` sources or forms | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
@@ -56,13 +56,13 @@ Spaces inside the braces are allowed.
 | Reference | Where | Value |
 | --- | --- | --- |
 | `{{inputs.parameters.<name>}}` | Script source, and task arguments in a DAG or Steps template | The input value of the template that holds the reference |
-| `{{workflow.parameters.<name>}}` | Script source and task arguments | The workflow parameter value |
-| `{{tasks.<name>.outputs.result}}` | DAG task arguments, or a simple task-result `when` comparison | The stdout of an earlier task |
+| `{{workflow.parameters.<name>}}` | Script source and task arguments, or a DAG `when` condition | The workflow parameter value |
+| `{{tasks.<name>.outputs.result}}` | DAG task arguments or a task-result `when` comparison | The stdout of an earlier task |
 | `{{steps.<name>.outputs.result}}` | Step arguments | The stdout of a step in an earlier group |
 
-The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `{{tasks.<name>.outputs.result}} != value`.
+The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `!= value`, and `{{workflow.parameters.<name>}} == value` or `!= value`.
 The value can be an unquoted token or a single- or double-quoted string.
-The task result must come from a dependency of the conditional task.
+The task result must come from a dependency of the conditional task; workflow parameters do not need a task dependency.
 
 A task can refer only to the result of a task that it depends on, directly or through other tasks.
 A step can refer only to a step in an earlier group.

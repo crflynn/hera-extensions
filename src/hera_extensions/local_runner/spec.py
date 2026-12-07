@@ -50,7 +50,7 @@ _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
-    r"""\s*\{\{\s*(tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result)\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
+    r"""\s*\{\{\s*((?:tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
 _DEPENDS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted))?|&&|\|\||[()!]")
 
@@ -74,7 +74,7 @@ class ScriptTemplate(_Frozen):
 
 
 class WhenCondition(_Frozen):
-    """A task-result string comparison condition."""
+    """A workflow-context string comparison condition."""
 
     reference: str
     operator: Literal["==", "!="]
@@ -470,7 +470,8 @@ class _Checker:
                 if when is None:
                     self.issue(
                         f"{task_location}.when",
-                        "only task outputs.result comparisons with a string literal using == or != are supported",
+                        "only task outputs.result or declared workflow.parameters comparisons"
+                        " with a string literal using == or != are supported",
                     )
             dependencies: set[str] = set()
             depends = None
