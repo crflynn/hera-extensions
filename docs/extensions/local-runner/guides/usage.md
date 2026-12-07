@@ -14,6 +14,27 @@ result = run(workflow)
 `run()` returns a `WorkflowResult` when the workflow finishes, whether it succeeds or fails.
 It does not contact an Argo server or the Kubernetes API.
 
+## Cancel a running workflow
+
+Pass a `threading.Event` as `cancel_event` and set it from another thread to cancel a run.
+`run()` stops scheduling tasks, calls `Executor.cancel()`, and raises `concurrent.futures.CancelledError`.
+`SubprocessExecutor` terminates active processes.
+`InProcessExecutor` cannot stop running Python code, so it waits for active tasks to finish.
+`KeyboardInterrupt` also calls `Executor.cancel()` and propagates.
+
+```python
+from concurrent.futures import CancelledError
+from threading import Event
+
+cancel_event = Event()
+try:
+    run(workflow, cancel_event=cancel_event)
+except CancelledError:
+    print("workflow cancelled")
+```
+
+Another thread can call `cancel_event.set()` while `run()` is active.
+
 ## Validate a workflow without running it
 
 `hera_extensions.local_runner.validate()` combines local runner capability checks with static Argo and Kubernetes metadata checks.

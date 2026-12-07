@@ -6,9 +6,11 @@ import json
 import platform
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Mapping
 from concurrent.futures import FIRST_COMPLETED
+from concurrent.futures import CancelledError
 from concurrent.futures import Future
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait
@@ -44,6 +46,7 @@ DEFAULT_MAX_PARALLEL = 4
 MAX_RESULT_BYTES = 256 * 1024
 """Argo keeps at most the last 256 kB of a script's stdout as `outputs.result`."""
 MAX_DYNAMIC_FANOUT_ITEMS = 10_000
+CANCELLATION_POLL_INTERVAL = 0.05
 
 
 def _retry_backoff_delay(backoff: RetryBackoff, attempts: int) -> float:
@@ -82,6 +85,7 @@ def run(
     max_parallel: int = DEFAULT_MAX_PARALLEL,
     workdir: str | Path | None = None,
     validation: ValidationSettings | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> WorkflowResult:
     """Check `workflow`, run it locally, and return its result.
 
@@ -101,6 +105,8 @@ def run(
         workdir: A directory to keep task files in. Each run gets a new subdirectory.
             When omitted, a temporary directory is used and deleted after the run.
         validation: Static Argo and Kubernetes validation groups to run. All groups are enabled by default.
+        cancel_event: When set by another thread, stop scheduling tasks, call `Executor.cancel()`, and raise
+            `concurrent.futures.CancelledError`.
 
     Returns:
         The phase of the workflow and the result of every task.
@@ -108,6 +114,7 @@ def run(
     Raises:
         UnsupportedWorkflowError: The workflow uses unsupported features or is invalid. No task has run.
         WorkflowArgumentError: The workflow parameters are unknown or missing. No task has run.
+        CancelledError: `cancel_event` was set before the run completed.
         ValueError: `max_parallel` is less than 1, or the executor name is unknown.
         TypeError: `workflow` is neither a Hera `Workflow` nor a mapping.
     """
@@ -128,12 +135,30 @@ def run(
     if workdir is None:
         with tempfile.TemporaryDirectory(prefix="hera-local-") as temporary:
             return _Run(
-                plan, parameters, entry_inputs, on_exit_inputs, task_executor, limit, Path(temporary), keep=False
+                plan,
+                parameters,
+                entry_inputs,
+                on_exit_inputs,
+                task_executor,
+                limit,
+                Path(temporary),
+                keep=False,
+                cancel_event=cancel_event,
             ).execute()
     root = Path(workdir)
     root.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix=f"{plan.entrypoint}-", dir=root))
-    return _Run(plan, parameters, entry_inputs, on_exit_inputs, task_executor, limit, run_dir, keep=True).execute()
+    return _Run(
+        plan,
+        parameters,
+        entry_inputs,
+        on_exit_inputs,
+        task_executor,
+        limit,
+        run_dir,
+        keep=True,
+        cancel_event=cancel_event,
+    ).execute()
 
 
 def _combine_issues(local_issues: list[Issue], validation_issues: list[Issue]) -> list[Issue]:
@@ -447,6 +472,7 @@ class _Run:
         run_dir: Path,
         *,
         keep: bool,
+        cancel_event: threading.Event | None = None,
     ) -> None:
         self.plan = plan
         self.parameters = parameters
@@ -456,6 +482,7 @@ class _Run:
         self.max_parallel = max_parallel
         self.run_dir = run_dir
         self.keep = keep
+        self.cancel_event = cancel_event
         self.workflow_deadline: float | None = None
 
     def execute(self) -> WorkflowResult:
@@ -538,10 +565,15 @@ class _Run:
                     ),
                 )
 
+    def _raise_if_cancelled(self) -> None:
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise CancelledError("workflow run cancelled")
+
     def _execute_scope(self, scope: _Scope, pool: ThreadPoolExecutor) -> None:
         running: dict[Future[TaskResult], tuple[_Scope, str]] = {}
         try:
             while True:
+                self._raise_if_cancelled()
                 self._expire_pending(scope)
                 self._start_ready(scope, pool, running)
                 if scope.done:
@@ -550,9 +582,15 @@ class _Run:
                 if not running:
                     if timeout is None:
                         raise RuntimeError("the scheduler has no running task and no task it can start")
-                    if timeout > 0:
+                    if self.cancel_event is not None:
+                        self.cancel_event.wait(min(timeout, CANCELLATION_POLL_INTERVAL))
+                    elif timeout > 0:
                         time.sleep(timeout)
                     continue
+                if self.cancel_event is not None:
+                    timeout = (
+                        CANCELLATION_POLL_INTERVAL if timeout is None else min(timeout, CANCELLATION_POLL_INTERVAL)
+                    )
                 done, _ = wait(running, timeout=timeout, return_when=FIRST_COMPLETED)
                 if not done:
                     continue
@@ -585,6 +623,7 @@ class _Run:
             for _, scope, node in ready:
                 scope.mark_pending_start(node.name)
             for _, scope, node in ready:
+                self._raise_if_cancelled()
                 if self.plan.is_graph(node):
                     scope.take_pending(node.name)
                     scope.running.add(node.name)
