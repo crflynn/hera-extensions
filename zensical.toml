@@ -19,7 +19,7 @@ nav = [
     { "Helm" = "api/helm.md" },
   ] },
   { "Development" = "development/index.md" },
-  { "Design" = [{ "PRD" = "design/prd.md" }, { "Phase 0 notes" = "design/phase-0.md" }, { "Phase 1 notes" = "design/phase-1.md" }] },
+  { "Design" = [{ "PRD" = "design/prd.md" }, { "Phase 0 notes" = "design/phase-0.md" }, { "Phase 1 notes" = "design/phase-1.md" }, { "Argo and Kubernetes validation" = "design/server-validation.md" }] },
 ]
 
 [project.plugins.mkdocstrings.handlers.python]

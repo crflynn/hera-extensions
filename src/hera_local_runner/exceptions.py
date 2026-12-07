@@ -27,7 +27,6 @@ class Issue(BaseModel):
     message: str
     """What is wrong."""
 
-
     def __str__(self) -> str:
         return f"{self.location}: {self.message}"
 
