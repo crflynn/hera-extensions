@@ -162,7 +162,7 @@ def test_steps_with_items_requires_a_static_supported_list():
     manifest = hera_static_fanout.workflow.to_dict()
     template = next(template for template in manifest["spec"]["templates"] if template["name"] == "loop-example")
     step = next(step for group in template["steps"] for step in group)
-    step["withItems"] = [True]
+    step["withItems"] = [1.5]
 
     issues = plan_issues(manifest)
 

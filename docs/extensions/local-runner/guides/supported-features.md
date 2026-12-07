@@ -19,7 +19,7 @@ It never ignores a field without telling you.
 | DAG or Steps templates called from a DAG or Steps template | Supported, without recursion |
 | `outputs.result` of a task that runs a DAG or Steps template | Not available in Argo; output parameters are Phase 3 |
 | DAG Script task `when` comparing a task result, DAG input, or declared workflow parameter to a string literal with `==` or `!=` | Supported subset |
-| Steps `withItems` over static lists of strings, integers, or string-valued objects, including object-field mapping | Supported subset |
+| Steps `withItems` over static lists of strings, integers, booleans, or string-valued objects, including object-field mapping | Supported subset |
 | `depends` with other statuses or negated groups, DAG `withItems`, unsupported or dynamic Steps `withItems`, `withParam`, expression tags (`{{=...}}`), other `when` sources or forms | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
@@ -68,7 +68,7 @@ A task can refer only to the result of a task that it depends on, directly or th
 A step can refer only to a step in an earlier group.
 A reference to a task or step means the one in the same template.
 A task that runs a DAG or Steps template has no `outputs.result`, as in Argo, so the runner rejects a reference to it.
-The runner supports `{{item}}` only in the arguments of a Steps task expanded by static `withItems`; strings are substituted as-is, while integers and objects are JSON-encoded.
+The runner supports `{{item}}` only in the arguments of a Steps task expanded by static `withItems`; strings are substituted as-is, while integers, booleans, and objects are JSON-encoded.
 For string-valued object items, `{{item.<key>}}` maps the matching field to a script argument.
 
 ## Dependencies and failures
@@ -99,7 +99,7 @@ A Steps template runs its groups in order.
 The steps in one group can run at the same time.
 When a step fails, the other steps in its group finish, and the later groups do not run.
 
-A Steps task can use `withItems` with a static list of strings.
+Steps `withItems` accepts static lists of strings, integers, booleans, or string-valued objects.
 The runner expands each item into a separate task and substitutes `{{item}}` in its arguments.
 The result keys use `<step-name>[<zero-based-index>]`.
 

@@ -100,7 +100,7 @@ class Node(_Frozen):
     dependencies: frozenset[str]
     depends: tuple[DependsToken, ...] | None = None
     when: WhenCondition | None = None
-    item: str | int | dict[str, str] | None = None
+    item: str | int | bool | dict[str, str] | None = None
 
 
 class GraphTemplate(_Frozen):
@@ -528,15 +528,16 @@ class _Checker:
                     items = step["withItems"]
                     string_items = isinstance(items, list) and all(isinstance(item, str) for item in items)
                     integer_items = isinstance(items, list) and all(type(item) is int for item in items)
+                    boolean_items = isinstance(items, list) and all(type(item) is bool for item in items)
                     object_items = isinstance(items, list) and all(
                         isinstance(item, Mapping)
                         and all(isinstance(key, str) and isinstance(value, str) for key, value in item.items())
                         for item in items
                     )
-                    if not (string_items or integer_items or object_items):
+                    if not (string_items or integer_items or boolean_items or object_items):
                         self.issue(
                             f"{step_location}.withItems",
-                            "only a static list of strings, integers, or string-valued objects is supported",
+                            "only a static list of strings, integers, booleans, or string-valued objects is supported",
                         )
                         continue
                     expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
@@ -594,7 +595,7 @@ class _Checker:
         prefix: str | None,
         results: set[str],
         graph_nodes: set[str],
-        item: str | int | dict[str, str] | None = None,
+        item: str | int | bool | dict[str, str] | None = None,
     ) -> None:
         for reference in templating.references(text):
             if item is not None and reference == "item":
