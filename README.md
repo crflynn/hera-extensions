@@ -1,11 +1,12 @@
 # Hera Extensions
 
-Four extensions for [Hera](https://github.com/argoproj-labs/hera) workflows:
+Five extensions for [Hera](https://github.com/argoproj-labs/hera) workflows:
 
 - `hera_extensions.local_runner` runs supported Python workflows on your machine.
 - `hera_extensions.validation` checks Argo workflows and common Kubernetes metadata offline.
 - `hera_extensions.helm` prepares Hera workflows for Helm rendering.
 - `hera_extensions.schedules` provides reusable cron values and validation.
+- `hera_extensions.template_tags` provides string-compatible Argo Workflow variable tags.
 
 ## Run a workflow locally
 
@@ -17,7 +18,7 @@ print(result.phase)
 ```
 
 The project is alpha.
-See the docs for [local runner](docs/extensions/local-runner/index.md), [validation](docs/extensions/validation/index.md), [Helm](docs/extensions/helm/index.md), and [schedules](docs/extensions/schedules/index.md).
+See the docs for [local runner](docs/extensions/local-runner/index.md), [validation](docs/extensions/validation/index.md), [Helm](docs/extensions/helm/index.md), [schedules](docs/extensions/schedules/index.md), and [TemplateTag](docs/extensions/template-tags/index.md).
 
 ## Requirements
 

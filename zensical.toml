@@ -1,6 +1,6 @@
 [project]
 site_name = "Hera Extensions"
-site_description = "Local workflow execution, offline validation, and Helm templating for Hera."
+site_description = "Workflow execution, offline validation, Helm templating, cron schedules, and Argo template tags for Hera."
 nav = [
   { "Home" = "index.md" },
   { "Extensions" = "extensions/index.md" },
@@ -33,6 +33,10 @@ nav = [
     { "Phase 1 notes" = "design/phase-1.md" },
     { "Templating extension" = "design/templating.md" },
     { "Argo and Kubernetes validation" = "design/server-validation.md" },
+  ] },
+  { "TemplateTag" = [
+    "extensions/template-tags/index.md",
+    { "API reference" = "extensions/template-tags/api/template-tags.md" },
   ] },
 ]
 

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "hera-extensions"
 version = "0.1.0"
-description = "Local workflow execution, offline validation, Helm templating, and cron schedules for Hera."
+description = "Workflow execution, offline validation, Helm templating, cron schedules, and Argo template tags for Hera."
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "Christopher Flynn", email = "crf204@gmail.com" }]

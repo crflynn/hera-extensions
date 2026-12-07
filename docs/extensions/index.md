@@ -1,6 +1,6 @@
 # Extensions
 
-Hera Extensions contains four independent submodules.
+Hera Extensions contains five independent submodules.
 Each extension has a separate guide and API reference.
 
 ## Local runner
@@ -18,3 +18,7 @@ Use Helm expressions in Hera definitions with [`hera_extensions.helm`](helm/).
 ## Schedules
 
 Build and validate cron schedules with [`hera_extensions.schedules`](schedules/).
+
+## TemplateTag
+
+Look up Argo Workflow variable tags with [`hera_extensions.template_tags`](template-tags/).
