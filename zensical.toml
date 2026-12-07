@@ -15,6 +15,7 @@ nav = [
     { "Results" = "api/results.md" },
     { "Exceptions" = "api/exceptions.md" },
     { "Executors" = "api/executors.md" },
+    { "Validation" = "api/validation.md" },
     { "Helm" = "api/helm.md" },
   ] },
   { "Development" = "development/index.md" },

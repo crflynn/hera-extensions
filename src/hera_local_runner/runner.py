@@ -32,23 +32,30 @@ from hera_local_runner.spec import Node
 from hera_local_runner.spec import Plan
 from hera_local_runner.spec import build_plan
 from hera_local_runner.spec import load_spec
+from hera_local_runner.validation import ValidationSettings
+from hera_local_runner.validation import validate_argo
+from hera_local_runner.validation import validate_kubernetes
 
 DEFAULT_MAX_PARALLEL = 4
 MAX_RESULT_BYTES = 256 * 1024
 """Argo keeps at most the last 256 kB of a script's stdout as `outputs.result`."""
 
 
-def validate(workflow: Any) -> list[Issue]:
-    """Return the issues that prevent `workflow` from running locally.
+def validate(workflow: Any, *, validation: ValidationSettings | None = None) -> list[Issue]:
+    """Return issues from local capability, static Argo, and Kubernetes validation.
 
     Args:
         workflow: A Hera `Workflow`, or an Argo Workflow manifest as a mapping.
+        validation: Static Argo and Kubernetes validation groups to run. All groups are enabled by default.
 
     Returns:
-        The issues found. An empty list means that the workflow can run.
+        Findings identify their source, check group, field path, and message.
+        An empty list means selected checks passed and the runner supports the workflow.
     """
-    _, issues = build_plan(load_spec(workflow))
-    return issues
+    manifest = load_spec(workflow)
+    _, local_issues = build_plan(manifest)
+    validation_issues = [*validate_argo(manifest, validation), *validate_kubernetes(manifest, validation)]
+    return _combine_issues(local_issues, validation_issues)
 
 
 def run(
@@ -58,6 +65,7 @@ def run(
     executor: Literal["subprocess", "in-process"] | Executor = "subprocess",
     max_parallel: int = DEFAULT_MAX_PARALLEL,
     workdir: str | Path | None = None,
+    validation: ValidationSettings | None = None,
 ) -> WorkflowResult:
     """Check `workflow`, run it locally, and return its result.
 
@@ -74,6 +82,7 @@ def run(
         max_parallel: The most tasks that run at the same time. Ready tasks start in name order.
         workdir: A directory to keep task files in. Each run gets a new subdirectory.
             When omitted, a temporary directory is used and deleted after the run.
+        validation: Static Argo and Kubernetes validation groups to run. All groups are enabled by default.
 
     Returns:
         The phase of the workflow and the result of every task.
@@ -86,8 +95,11 @@ def run(
     """
     if max_parallel < 1:
         raise ValueError("max_parallel must be at least 1")
-    plan, issues = build_plan(load_spec(workflow))
-    if plan is None:
+    manifest = load_spec(workflow)
+    plan, local_issues = build_plan(manifest)
+    validation_issues = [*validate_argo(manifest, validation), *validate_kubernetes(manifest, validation)]
+    issues = _combine_issues(local_issues, validation_issues)
+    if issues or plan is None:
         raise UnsupportedWorkflowError(issues)
     parameters = _workflow_parameters(plan, arguments or {})
     entry_inputs = _entry_inputs(plan, parameters)
@@ -101,6 +113,17 @@ def run(
     root.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix=f"{plan.entrypoint}-", dir=root))
     return _Run(plan, parameters, entry_inputs, task_executor, limit, run_dir, keep=True).execute()
+
+
+def _combine_issues(local_issues: list[Issue], validation_issues: list[Issue]) -> list[Issue]:
+    issues = list(local_issues)
+    seen = {(issue.source, issue.check, issue.location, issue.message) for issue in local_issues}
+    for issue in validation_issues:
+        key = (issue.source, issue.check, issue.location, issue.message)
+        if key not in seen:
+            issues.append(issue)
+            seen.add(key)
+    return issues
 
 
 def _make_executor(executor: Literal["subprocess", "in-process"] | Executor) -> Executor:

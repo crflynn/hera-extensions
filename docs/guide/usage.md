@@ -16,22 +16,33 @@ It does not contact an Argo server or the Kubernetes API.
 
 ## Check a workflow without running it
 
-`validate()` returns the issues that prevent a workflow from running locally.
-An empty list means that the workflow can run.
+`validate()` combines local runner checks, static Argo checks, and static Kubernetes metadata checks.
+Each `Issue.source` is `local`, `argo`, or `kubernetes`; `Issue.check` identifies the check group within that source.
+An empty list means the selected checks passed, not that Argo or a live Kubernetes cluster will accept or run the Workflow.
 
 ```python
-from hera_local_runner import validate
+from hera_local_runner import ValidationSettings, validate
 
-for issue in validate(workflow):
-    print(issue)  # spec.templates[main].dag.tasks[looped].withItems: field is not supported by the local runner
+settings = ValidationSettings(variables=False, kubernetes_metadata=False)
+for issue in validate(workflow, validation=settings):
+    print(issue.source, issue.check, issue)
 ```
 
-`run()` does the same check first.
-If the check finds issues, `run()` raises `UnsupportedWorkflowError` and no task runs.
-The exception's `issues` attribute holds the same list that `validate()` returns.
+All check groups are enabled by default.
+Use a [`ValidationSettings`](../api/validation.md) object to disable selected Argo groups or the Kubernetes metadata group.
+These settings never disable the local runner's mandatory supported-feature checks.
 
-The check covers the entrypoint template and the templates that it calls.
-Templates that the entrypoint does not use are not checked.
+`validate_argo()` runs only the offline Argo checks.
+`validate_kubernetes()` runs only the offline Kubernetes `ObjectMeta` checks for names, generated-name prefixes, namespaces, labels, and annotations.
+Both functions accept an Argo Workflow manifest mapping and are available from `hera_local_runner.validation`.
+
+`run()` applies the local, Argo, and Kubernetes checks before any task starts.
+If any check fails, `run()` raises `UnsupportedWorkflowError`, and its `issues` attribute holds the findings.
+
+The local capability check follows templates reached from the entrypoint.
+The Argo validator inspects all inline templates in the Workflow.
+The Kubernetes validator checks only common object metadata constraints.
+None of these checks resolves external templates or reproduces cluster-specific admission rules.
 
 ## Workflow arguments
 
