@@ -17,10 +17,10 @@ class Phase(StrEnum):
     """The task's script exited with code 0, or its template contains no failed or errored tasks."""
 
     FAILED = "Failed"
-    """The task's script exited with a nonzero code, or its template contains a failed or errored task."""
+    """The script exited nonzero, or its DAG/Steps template contains a failed task."""
 
     ERROR = "Error"
-    """The runner could not start the task."""
+    """The runner could not start a task, or a DAG/Script template contains an errored task."""
 
     SKIPPED = "Skipped"
     """The task did not run because its `when` condition did not match."""
@@ -80,7 +80,7 @@ class WorkflowResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     phase: Phase
-    """`Phase.SUCCEEDED` if no task failed or had an error; skipped and omitted tasks do not fail the workflow."""
+    """The entrypoint or exit-handler template phase; `Error` remains distinct from `Failed`."""
 
     entrypoint: str
     """Name of the entrypoint template."""

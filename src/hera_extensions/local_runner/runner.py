@@ -466,19 +466,25 @@ class _Run:
         with ThreadPoolExecutor(max_workers=self.max_parallel, thread_name_prefix="hera-local") as pool:
             self._execute_scope(root, pool)
             tasks = root.ordered_results()
-            entrypoint_failed = any(task.phase in (Phase.FAILED, Phase.ERROR) for task in tasks.values())
-            entrypoint_failed = entrypoint_failed or self._workflow_deadline_expired()
-            workflow_status = Phase.FAILED.value if entrypoint_failed else Phase.SUCCEEDED.value
+            entrypoint_result = self._scope_result(root)
+            entrypoint_phase = entrypoint_result.phase
+            if self._workflow_deadline_expired() and entrypoint_phase is Phase.SUCCEEDED:
+                entrypoint_phase = Phase.FAILED
+            workflow_status = entrypoint_phase.value
+            on_exit_result = None
             if self.plan.on_exit is not None:
                 on_exit = _Scope(self.plan.on_exit, ("onExit",), self.on_exit_inputs, workflow_status=workflow_status)
                 self._execute_scope(on_exit, pool)
+                on_exit_result = self._scope_result(on_exit)
                 tasks.update(on_exit.ordered_results())
 
-        phase = (
-            Phase.FAILED
-            if entrypoint_failed or any(task.phase in (Phase.FAILED, Phase.ERROR) for task in tasks.values())
-            else Phase.SUCCEEDED
-        )
+        phase = entrypoint_phase
+        if on_exit_result is not None:
+            if on_exit_result.phase is Phase.ERROR:
+                phase = Phase.ERROR
+            elif phase is Phase.SUCCEEDED and on_exit_result.phase is Phase.FAILED:
+                phase = Phase.FAILED
+
         logger.info("workflow %s", phase.value.lower())
         return WorkflowResult(
             phase=phase,
@@ -759,10 +765,18 @@ class _Run:
             for name, result in scope.results.items()
             if name not in scope.dynamic_fanouts and result.phase in (Phase.FAILED, Phase.ERROR)
         ]
+        errors = [
+            name
+            for name, result in scope.results.items()
+            if name not in scope.dynamic_fanouts and result.phase is Phase.ERROR
+        ]
+        phase = Phase.SUCCEEDED
+        if failures:
+            phase = Phase.ERROR if errors and scope.graph.kind != "steps" else Phase.FAILED
         return TaskResult(
             name=".".join(scope.path),
             template=scope.graph.name,
-            phase=Phase.FAILED if failures else Phase.SUCCEEDED,
+            phase=phase,
             inputs=dict(scope.inputs),
             message=f"child tasks did not succeed: {', '.join(sorted(not_succeeded))}" if failures else None,
             duration_seconds=time.monotonic() - scope.started,

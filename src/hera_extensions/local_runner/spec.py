@@ -1177,7 +1177,9 @@ class _Checker:
             if "when" in task:
                 when = _parse_when(
                     task["when"],
-                    workflow_status_values=("Succeeded", "Failed") if self.allow_workflow_status else ("Running",),
+                    workflow_status_values=("Succeeded", "Failed", "Error")
+                    if self.allow_workflow_status
+                    else ("Running",),
                 )
                 if when is None:
                     self.issue(
@@ -1277,7 +1279,9 @@ class _Checker:
                 if "when" in step:
                     when = _parse_when(
                         step["when"],
-                        workflow_status_values=("Succeeded", "Failed") if self.allow_workflow_status else ("Running",),
+                        workflow_status_values=("Succeeded", "Failed", "Error")
+                        if self.allow_workflow_status
+                        else ("Running",),
                     )
                     if when is None:
                         self.issue(

@@ -262,7 +262,7 @@ class ErrorOnFanoutItemsExecutor(FakeExecutor):
 def test_errored_dependency_runs_recovery_task():
     result = run(hera_complex_deps.workflow, executor=ErrorOnTaskExecutor(), max_parallel=1)
 
-    assert result.phase is Phase.FAILED
+    assert result.phase is Phase.ERROR
     assert result.tasks["b"].phase is Phase.ERROR
     assert result.tasks["after-errored"].phase is Phase.SUCCEEDED
 
@@ -514,6 +514,7 @@ def test_executor_error_is_reported_as_error_phase():
 
     assert result.tasks["add"].phase is Phase.ERROR
     assert "cannot start" in (result.tasks["add"].message or "")
+    assert result.phase is Phase.ERROR
     assert not result.succeeded
 
 

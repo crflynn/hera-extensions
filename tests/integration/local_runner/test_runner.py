@@ -12,6 +12,7 @@ from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_task_status_when
 from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import argo_template_timeout_duration
+from fixtures.workflows import argo_workflow_error_status
 from fixtures.workflows import argo_workflow_status_arguments
 from fixtures.workflows import argo_workflow_timeout
 from fixtures.workflows import dag_dependencies_list
@@ -197,6 +198,23 @@ def test_argo_dag_exit_handler_branches_on_workflow_status(executor):
 
 
 
+@pytest.mark.parametrize(
+    ("executor", "phase", "status", "branch"),
+    [
+        ("in-process", Phase.ERROR, "Error", "error"),
+        ("subprocess", Phase.FAILED, "Failed", "failed"),
+    ],
+)
+def test_argo_exit_handler_observes_error_and_failed_status(executor, phase, status, branch):
+    result = run(argo_workflow_error_status.workflow, executor=executor)
+
+    assert result.phase is phase
+    assert result.tasks["onExit.notify"].result == status
+    assert result.tasks[f"onExit.{branch}"].phase is Phase.SUCCEEDED
+    for other in {"error", "failed", "succeeded"} - {branch}:
+        assert result.tasks[f"onExit.{other}"].phase is Phase.SKIPPED
+
+
 @pytest.mark.parametrize("executor", EXECUTORS)
 def test_argo_workflow_status_is_interpolated_in_entrypoint_task_arguments(executor):
     result = run(argo_workflow_status_arguments.workflow, executor=executor)
@@ -269,9 +287,10 @@ def test_argo_script_template_timeout_stops_subprocess_and_runs_on_exit():
 def test_in_process_executor_cannot_enforce_script_template_timeout():
     result = run(argo_template_timeout_duration.workflow, executor="in-process")
 
+    assert result.phase is Phase.ERROR
     assert result.tasks["sleep"].phase is Phase.ERROR
     assert "executor does not support" in result.tasks["sleep"].message
-    assert result.tasks["onExit.notify"].result == "Failed"
+    assert result.tasks["onExit.notify"].result == "Error"
 
 
 
@@ -288,9 +307,10 @@ def test_argo_workflow_deadline_stops_entrypoint_but_runs_on_exit():
 def test_in_process_executor_cannot_enforce_workflow_deadline():
     result = run(argo_workflow_timeout.workflow, executor="in-process")
 
+    assert result.phase is Phase.ERROR
     assert result.tasks["sleep"].phase is Phase.ERROR
     assert "executor does not support activeDeadlineSeconds" in result.tasks["sleep"].message
-    assert result.tasks["onExit.notify"].result == "Failed"
+    assert result.tasks["onExit.notify"].result == "Error"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
@@ -911,11 +931,14 @@ def test_workdir_nests_task_files_by_call(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("executor", EXECUTORS)
-def test_argo_continue_on_failed_runs_dag_and_steps_dependents(executor):
+@pytest.mark.parametrize(
+    ("executor", "phase"),
+    [("in-process", Phase.ERROR), ("subprocess", Phase.FAILED)],
+)
+def test_argo_continue_on_failed_runs_dag_and_steps_dependents(executor, phase):
     result = run(argo_continue_on.workflow, executor=executor)
 
-    assert result.phase is Phase.FAILED
+    assert result.phase is phase
     assert result.tasks["dag-fail"].phase is Phase.FAILED
     assert result.tasks["dag-after-fail"].phase is Phase.SUCCEEDED
     assert result.tasks["steps-container.step-fail"].phase is Phase.FAILED
@@ -925,7 +948,7 @@ def test_argo_continue_on_failed_runs_dag_and_steps_dependents(executor):
 def test_argo_continue_on_error_runs_dag_and_steps_dependents():
     result = run(argo_continue_on.workflow, executor="in-process")
 
-    assert result.phase is Phase.FAILED
+    assert result.phase is Phase.ERROR
     assert result.tasks["dag-error"].phase is Phase.ERROR
     assert result.tasks["dag-after-error"].phase is Phase.SUCCEEDED
     assert result.tasks["steps-container.step-error"].phase is Phase.ERROR
