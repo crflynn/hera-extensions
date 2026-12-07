@@ -11,6 +11,7 @@ from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_steps_with_sequence
+from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
@@ -237,6 +238,20 @@ def test_steps_with_dynamic_sequence_count_uses_prior_step_result():
     assert node.with_sequence_spec == {"count": "{{steps.t1.outputs.result}}", "start": "0"}
 
 
+def test_steps_with_dynamic_sequence_bounds_use_prior_step_results():
+    plan, issues = build_plan(load_spec(hera_dynamic_steps_with_sequence_bounds.workflow))
+
+    assert issues == []
+    start_range = plan.root.nodes["start-range"]
+    assert start_range.with_sequence_source == "t1"
+    assert start_range.with_sequence_source_field == "start"
+    assert start_range.dependencies == {"t1"}
+    end_range = plan.root.nodes["end-range"]
+    assert end_range.with_sequence_source == "t2"
+    assert end_range.with_sequence_source_field == "end"
+    assert end_range.dependencies == {"t2"}
+
+
 def test_steps_with_dynamic_sequence_count_requires_a_prior_group_result():
     manifest = hera_dynamic_steps_with_sequence.workflow.to_dict()
     steps_template = template(manifest, "s")
@@ -260,7 +275,7 @@ def test_steps_with_dynamic_sequence_count_requires_a_prior_group_result():
         ("format", "%s", "only one integer %d or %X directive"),
     ],
 )
-def test_steps_with_sequence_rejects_dynamic_bounds_and_format(field, value, message):
+def test_steps_with_sequence_rejects_task_result_bounds_and_unsupported_format(field, value, message):
     manifest = hera_static_fanout.workflow.to_dict()
     template = next(template for template in manifest["spec"]["templates"] if template["name"] == "loop-example")
     step = next(

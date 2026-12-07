@@ -17,6 +17,7 @@ from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_steps_with_sequence
+from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
@@ -291,6 +292,20 @@ def test_hera_dynamic_steps_with_sequence_uses_prior_step_result(executor):
 
     assert result.succeeded
     assert [result.tasks[f"t2[{index}]"].result for index in range(3)] == ["0", "1", "2"]
+    assert result.tasks["finish"].result == "done"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_dynamic_steps_with_sequence_bounds_use_prior_step_results(executor):
+    result = run(hera_dynamic_steps_with_sequence_bounds.workflow, executor=executor, max_parallel=2)
+
+    assert result.succeeded
+    assert [result.tasks[f"start-range[{index}]"].result for index in range(3)] == [
+        "item-02",
+        "item-03",
+        "item-04",
+    ]
+    assert [result.tasks[f"end-range[{index}]"].result for index in range(3)] == ["0", "1", "2"]
     assert result.tasks["finish"].result == "done"
 
 

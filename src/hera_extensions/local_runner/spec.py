@@ -850,14 +850,18 @@ class _Checker:
                 elif "withSequence" in step:
                     sequence = step["withSequence"]
                     dynamic_source = _dynamic_sequence_source(sequence, prefix="steps")
-                    if dynamic_source is not None and dynamic_source[0] == "count":
-                        _, with_sequence_source = dynamic_source
+                    if dynamic_source is not None:
+                        with_sequence_source_field, with_sequence_source = dynamic_source
                         with_sequence_spec = dict(sequence)
                         static_sequence = dict(sequence)
-                        static_sequence["count"] = "1"
+                        if with_sequence_source_field == "count":
+                            static_sequence["count"] = "1"
+                        elif with_sequence_source_field == "start":
+                            static_sequence["start"] = static_sequence.get("end", "0")
+                        else:
+                            static_sequence["end"] = static_sequence.get("start", "0")
                         if self.sequence_items(static_sequence, f"{step_location}.withSequence") is None:
                             continue
-                        with_sequence_source_field = "count"
                         expanded = [(name, None)]
                     else:
                         items = self.sequence_items(sequence, f"{step_location}.withSequence")
