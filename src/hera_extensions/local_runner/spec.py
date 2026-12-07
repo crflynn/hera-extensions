@@ -39,7 +39,7 @@ _TEMPLATE_TYPES = {
     "suspend",
 }
 _SUPPORTED_TYPES = {"dag", "script", "steps"}
-_TEMPLATE_KEYS = {"name", "inputs", "activeDeadlineSeconds", "timeout"}
+_TEMPLATE_KEYS = {"name", "inputs", "activeDeadlineSeconds", "timeout", "pendingTimeout"}
 _CONTINUE_ON_KEYS = {"failed", "error"}
 _SCRIPT_KEYS = {"image", "command", "source", "args"}
 _RETRY_STRATEGY_KEYS = {"limit", "backoff", "retryPolicy"}
@@ -265,6 +265,7 @@ class ScriptTemplate(_Frozen):
     inputs: tuple[InputParameter, ...]
     active_deadline_seconds: int | None = None
     timeout_seconds: float | None = None
+    pending_timeout_seconds: float | None = None
     retry_backoff: RetryBackoff | None = None
     retry_limit: int = 0
     retry_policy: _RetryPolicy = "OnFailure"
@@ -587,6 +588,11 @@ class _Checker:
             )
         if "timeout" in template:
             self.issue(f"{location}.timeout", "timeout is supported only on script templates")
+        if "pendingTimeout" in template:
+            self.issue(
+                f"{location}.pendingTimeout",
+                "pendingTimeout is supported only on script templates",
+            )
         inputs = self.inputs(template, location)
         stack = [*stack, name]
         if kind == "dag":
@@ -844,6 +850,11 @@ class _Checker:
                 self.issue(f"{location}.activeDeadlineSeconds", "expected a positive integer number of seconds")
             else:
                 active_deadline_seconds = value
+        pending_timeout_seconds = None
+        if "pendingTimeout" in template:
+            pending_timeout_seconds = _template_timeout_seconds(template["pendingTimeout"])
+            if pending_timeout_seconds is None:
+                self.issue(f"{location}.pendingTimeout", "expected a positive duration string with units")
         timeout_seconds = None
         if "timeout" in template:
             timeout_seconds = _template_timeout_seconds(template["timeout"])
@@ -919,6 +930,7 @@ class _Checker:
                 retry_limit,
                 retry_backoff,
                 retry_policy,
+                pending_timeout_seconds,
             )
         try:
             compile(source, f"<template {name}>", "exec")
@@ -945,6 +957,7 @@ class _Checker:
             inputs=inputs,
             active_deadline_seconds=active_deadline_seconds,
             timeout_seconds=timeout_seconds,
+            pending_timeout_seconds=pending_timeout_seconds,
             retry_limit=retry_limit,
             retry_backoff=retry_backoff,
             retry_policy=retry_policy,
@@ -961,6 +974,7 @@ class _Checker:
         retry_limit: int,
         retry_backoff: RetryBackoff | None,
         retry_policy: _RetryPolicy,
+        pending_timeout_seconds: float | None,
     ) -> ScriptTemplate | None:
         """Check a script made by Hera's runner constructor, the only form with `args` that can run locally."""
         location = f"spec.templates[{name}].script"
@@ -983,6 +997,7 @@ class _Checker:
             entrypoint=entrypoint,
             active_deadline_seconds=active_deadline_seconds,
             timeout_seconds=timeout_seconds,
+            pending_timeout_seconds=pending_timeout_seconds,
             retry_limit=retry_limit,
             retry_backoff=retry_backoff,
             retry_policy=retry_policy,

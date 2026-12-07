@@ -6,6 +6,7 @@ from fixtures import workflows
 from fixtures.workflows import argo_continue_on
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_expression_variable_reference
+from fixtures.workflows import argo_pending_timeout
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_task_status_when
 from fixtures.workflows import argo_template_timeout
@@ -89,6 +90,31 @@ def test_script_timeout_is_in_plan():
     assert plan.scripts["sleep"].timeout_seconds == 3
 
 
+def test_script_pending_timeout_is_in_plan():
+    plan, issues = build_plan(load_spec(argo_pending_timeout.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.scripts["pending"].pending_timeout_seconds == 0.1
+
+
+@pytest.mark.parametrize("value", ["0s", "1", "invalid", 1, True])
+def test_script_pending_timeout_requires_a_positive_duration_string(value):
+    original = argo_pending_timeout.workflow
+    manifest = {
+        **original,
+        "spec": {
+            **original["spec"],
+            "templates": [
+                {**template, "pendingTimeout": value} if template["name"] == "pending" else template
+                for template in original["spec"]["templates"]
+            ],
+        },
+    }
+
+    assert "spec.templates[pending].pendingTimeout" in [issue.location for issue in plan_issues(manifest)]
+
+
 @pytest.mark.parametrize("value", ["0s", "1", "invalid", 1, True])
 def test_script_timeout_requires_a_positive_duration_string(value):
     original = argo_template_timeout_duration.workflow
@@ -152,12 +178,13 @@ def test_graph_active_deadline_seconds_is_rejected():
     ]
 
 
-def test_graph_timeout_is_rejected():
+@pytest.mark.parametrize(("field", "value"), [("timeout", "3s"), ("pendingTimeout", "3s")])
+def test_graph_timeouts_are_rejected(field, value):
     manifest = dag_fan_in.workflow.to_dict()
     main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
-    main["timeout"] = "3s"
+    main[field] = value
 
-    assert "spec.templates[main].timeout" in [issue.location for issue in plan_issues(manifest)]
+    assert f"spec.templates[main].{field}" in [issue.location for issue in plan_issues(manifest)]
 
 
 @pytest.mark.parametrize("fixture", workflows.UNSUPPORTED, ids=lambda module: module.__name__.rsplit(".", 1)[-1])

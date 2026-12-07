@@ -207,13 +207,17 @@ class _Scope:
         self.path = path
         self.inputs = inputs
         self.workflow_status = workflow_status
+        self.started = time.monotonic()
         self.pending: dict[str, Node] = dict(graph.nodes)
+        self.pending_since: dict[str, float | None] = {
+            name: self.started if graph.kind != "steps" or not node.dependencies else None
+            for name, node in graph.nodes.items()
+        }
         self.running: set[str] = set()
         self.results: dict[str, TaskResult] = {}
         self.children: dict[str, _Scope] = {}
         self.dynamic_fanouts: dict[str, tuple[Node, tuple[str, ...]]] = {}
         self.stop_scheduling = False
-        self.started = time.monotonic()
 
     def qualified(self, name: str) -> str:
         return ".".join([*self.path, name])
@@ -244,6 +248,21 @@ class _Scope:
             phase is Phase.ERROR and node.continue_on_error
         )
 
+    def mark_pending_start(self, name: str) -> None:
+        if self.pending_since[name] is None:
+            self.pending_since[name] = time.monotonic()
+
+    def take_pending(self, name: str) -> Node:
+        self.pending_since.pop(name, None)
+        return self.pending.pop(name)
+
+    def pending_timeout_candidates(self) -> set[str]:
+        if not self.stop_scheduling:
+            return set(self.pending)
+        candidates = self._recoverable_dependencies()
+        candidates.update(node.name for node in self.ready())
+        return candidates.intersection(self.pending)
+
     def expand_dynamic_fanout(self, node: Node, items: list[Any]) -> None:
         item_names = tuple(f"{node.name}[{index}]" for index in range(len(items)))
         self.dynamic_fanouts[node.name] = (node, item_names)
@@ -256,6 +275,7 @@ class _Scope:
                 when=node.when,
                 item=item,
             )
+            self.pending_since[item_name] = time.monotonic()
         self._complete_dynamic_fanouts()
 
     def _complete_dynamic_fanouts(self) -> None:
@@ -365,6 +385,7 @@ class _Scope:
                     self.results[name] = TaskResult(
                         name=self.qualified(name), template=node.template, phase=Phase.OMITTED, message=message
                     )
+                    self.pending_since.pop(name, None)
                     del self.pending[name]
                     changed = True
 
@@ -387,6 +408,7 @@ class _Scope:
                 name=self.qualified(name), template=self.pending[name].template, phase=Phase.OMITTED, message=reason
             )
         self.pending.clear()
+        self.pending_since.clear()
         self._complete_dynamic_fanouts()
 
     def context(self, parameters: Mapping[str, str]) -> dict[str, str]:
@@ -470,16 +492,64 @@ class _Run:
     def _workflow_deadline_expired(self) -> bool:
         return self.workflow_deadline is not None and time.monotonic() >= self.workflow_deadline
 
+    def _pending_timeout(self, node: Node) -> float | None:
+        script = self.plan.scripts.get(node.template)
+        return None if script is None else script.pending_timeout_seconds
+
+    def _next_pending_timeout(self, root: _Scope) -> float | None:
+        now = time.monotonic()
+        deadlines = []
+        for scope in self._open_scopes(root):
+            for name in scope.pending_timeout_candidates():
+                timeout = self._pending_timeout(scope.pending[name])
+                since = scope.pending_since.get(name)
+                if timeout is not None and since is not None:
+                    deadlines.append(since + timeout)
+        return max(0.0, min(deadlines) - now) if deadlines else None
+
+    def _expire_pending(self, root: _Scope) -> None:
+        now = time.monotonic()
+        for scope in self._open_scopes(root):
+            for name in sorted(scope.pending):
+                if name not in scope.pending_timeout_candidates():
+                    continue
+                node = scope.pending.get(name)
+                if node is None:
+                    continue
+                timeout = self._pending_timeout(node)
+                since = scope.pending_since.get(name)
+                if timeout is None or since is None or since + timeout > now:
+                    continue
+                scope.take_pending(name)
+                scope.record(
+                    name,
+                    TaskResult(
+                        name=scope.qualified(name),
+                        template=node.template,
+                        phase=Phase.FAILED,
+                        message=f"pending timeout {timeout:g}s exceeded",
+                        duration_seconds=now - since,
+                    ),
+                )
+
     def _execute_scope(self, scope: _Scope, pool: ThreadPoolExecutor) -> None:
         running: dict[Future[TaskResult], tuple[_Scope, str]] = {}
         try:
             while True:
+                self._expire_pending(scope)
                 self._start_ready(scope, pool, running)
                 if scope.done:
                     break
+                timeout = self._next_pending_timeout(scope)
                 if not running:
-                    raise RuntimeError("the scheduler has no running task and no task it can start")
-                done, _ = wait(running, return_when=FIRST_COMPLETED)
+                    if timeout is None:
+                        raise RuntimeError("the scheduler has no running task and no task it can start")
+                    if timeout > 0:
+                        time.sleep(timeout)
+                    continue
+                done, _ = wait(running, timeout=timeout, return_when=FIRST_COMPLETED)
+                if not done:
+                    continue
                 for future in done:
                     task_scope, name = running.pop(future)
                     task_scope.record(name, future.result())
@@ -507,8 +577,10 @@ class _Run:
                 key=lambda item: item[0],
             )
             for _, scope, node in ready:
+                scope.mark_pending_start(node.name)
+            for _, scope, node in ready:
                 if self.plan.is_graph(node):
-                    del scope.pending[node.name]
+                    scope.take_pending(node.name)
                     scope.running.add(node.name)
                     self._open_child(scope, node)
                     changed = True
@@ -523,7 +595,7 @@ class _Run:
                     or node.with_sequence_format_source is not None
                     or node.with_sequence_format_input is not None
                 ):
-                    del scope.pending[node.name]
+                    scope.take_pending(node.name)
                     if not self._expand_dynamic_fanout(scope, node):
                         changed = True
                         if scope.stop_scheduling:
@@ -531,7 +603,7 @@ class _Run:
                     else:
                         changed = True
                 elif len(running) < self.max_parallel:
-                    del scope.pending[node.name]
+                    scope.take_pending(node.name)
                     scope.running.add(node.name)
                     running[pool.submit(self._run_node, scope, node)] = (scope, node.name)
             for scope in reversed(scopes):

@@ -7,6 +7,7 @@ import pytest
 from fixtures.workflows import argo_continue_on
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_expression_variable_reference
+from fixtures.workflows import argo_pending_timeout
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_task_status_when
 from fixtures.workflows import argo_template_timeout
@@ -227,6 +228,17 @@ def test_argo_direct_expression_variable_reference_runs(executor):
 
     assert result.succeeded
     assert result.tasks["emit"].result == "hello"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_argo_pending_timeout_fails_task_waiting_for_executor_slot(executor):
+    result = run(argo_pending_timeout.workflow, executor=executor, max_parallel=1)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["a-slow"].phase is Phase.SUCCEEDED
+    assert result.tasks["a-slow"].result == "finished"
+    assert result.tasks["b-pending"].phase is Phase.FAILED
+    assert result.tasks["b-pending"].message == "pending timeout 0.1s exceeded"
 
 
 def test_argo_template_timeout_terminates_subprocess():
