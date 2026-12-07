@@ -1016,21 +1016,19 @@ class _Checker:
                         )
                         continue
                     dynamic_fields = set(dynamic_sources or dynamic_parameters or dynamic_inputs or ())
-                    if len(dynamic_fields) > 1 and (dynamic_sources is None or len(dynamic_fields) > 2):
+                    if len(dynamic_fields) > 2:
                         self.issue(
                             f"{step_location}.withSequence",
-                            "multiple dynamic sequence fields are supported only for up to two prior step results",
+                            "at most two dynamic sequence fields are supported from one source type",
                         )
                         continue
                     if dynamic_fields:
                         if dynamic_sources is not None:
                             with_sequence_sources = dynamic_sources
                         elif dynamic_parameters is not None:
-                            field = next(iter(dynamic_fields))
-                            with_sequence_parameters = {field: dynamic_parameters[field]}
+                            with_sequence_parameters = dynamic_parameters
                         else:
-                            field = next(iter(dynamic_fields))
-                            with_sequence_inputs = {field: dynamic_inputs[field]}
+                            with_sequence_inputs = dynamic_inputs
                         with_sequence_spec = dict(sequence)
                         static_sequence = dict(sequence)
                         for field in dynamic_fields:

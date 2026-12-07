@@ -341,8 +341,11 @@ def test_steps_with_dynamic_sequence_count_uses_workflow_parameter():
     assert issues == []
     assert plan is not None
     node = plan.root.nodes["sequence-param"]
-    assert node.with_sequence_parameters == {"count": "count"}
-    assert node.with_sequence_spec == {"count": "{{workflow.parameters.count}}", "start": "200"}
+    assert node.with_sequence_parameters == {"count": "count", "start": "start"}
+    assert node.with_sequence_spec == {
+        "count": "{{workflow.parameters.count}}",
+        "start": "{{workflow.parameters.start}}",
+    }
 
 
 def test_steps_with_dynamic_sequence_workflow_parameter_must_be_declared():
@@ -363,8 +366,8 @@ def test_steps_with_dynamic_sequence_count_uses_declared_input():
     assert issues == []
     assert plan is not None
     node = plan.root.nodes["sequence-param"]
-    assert node.with_sequence_inputs == {"count": "count"}
-    assert node.with_sequence_spec == {"count": "{{inputs.parameters.count}}", "start": "200"}
+    assert node.with_sequence_inputs == {"count": "count", "start": "start"}
+    assert node.with_sequence_spec == {"count": "{{inputs.parameters.count}}", "start": "{{inputs.parameters.start}}"}
 
 
 def test_dag_with_dynamic_sequence_rejects_multiple_parameter_bounds():

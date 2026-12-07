@@ -24,12 +24,15 @@ def finish():
 with Workflow(
     generate_name="hera-dynamic-steps-sequence-input-",
     entrypoint="s",
-    arguments={"count": "3"},
+    arguments={"count": "3", "start": "200"},
 ) as workflow:
-    with Steps(name="s", inputs=Inputs(parameters=[Parameter(name="count")])):
+    with Steps(
+        name="s",
+        inputs=Inputs(parameters=[Parameter(name="count"), Parameter(name="start")]),
+    ):
         say(
             name="sequence-param",
-            with_sequence=Sequence(count="{{inputs.parameters.count}}", start="200"),
+            with_sequence=Sequence(count="{{inputs.parameters.count}}", start="{{inputs.parameters.start}}"),
             arguments={"message": "{{item}}"},
         )
         finish(name="finish")
