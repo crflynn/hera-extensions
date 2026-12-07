@@ -9,10 +9,12 @@ Each page covers one module.
 | [Results](results.md) | `hera_local_runner.results` | `WorkflowResult`, `TaskResult`, and `Phase` |
 | [Exceptions](exceptions.md) | `hera_local_runner.exceptions` | `Issue` and the exception classes |
 | [Executors](executors.md) | `hera_local_runner.executors` | The `Executor` protocol and the built-in executors |
+| [Helm](helm.md) | `hera_local_runner.helm` | Helm expressions and the Hera `CronWorkflowTemplate` extension |
 
 Import everything except `Executor` and `ProcessOutcome` from `hera_local_runner`:
 
 ```python
 from hera_local_runner import Phase, UnsupportedWorkflowError, run, validate
 from hera_local_runner.executors import Executor, ProcessOutcome
+from hera_local_runner.helm import ArgoExpression, CronWorkflowTemplate, HelmExpression
 ```

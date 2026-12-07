@@ -35,8 +35,9 @@ The tests are in two suites:
 - `tests/unit/` does not run workflow task code.
   It checks templating, the spec checks, results, and the scheduler with a fake executor.
   Run it with `just test-unit`.
-- `tests/integration/` runs workflows with the real executors.
+- `tests/integration/` runs workflows with the real executors and renders Helm chart templates with the Helm CLI.
   Run it with `just test-integration`.
+  `mise install` installs the Helm version pinned in `mise.toml`.
 
 Unit test modules follow the source layout.
 For example, the tests for `src/hera_local_runner/executors/base.py` are in `tests/unit/executors/test_base.py`.
