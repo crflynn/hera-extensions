@@ -423,6 +423,13 @@ def test_steps_with_dynamic_sequence_bounds_use_prior_step_results():
     assert end_range.with_sequence_sources == {"end": "t2"}
     assert end_range.dependencies == {"t2"}
 
+    start_end_range = plan.root.nodes["start-end-range"]
+    assert start_end_range.with_sequence_sources == {"start": "t3", "end": "t4"}
+    assert start_end_range.dependencies == {"t4"}
+    start_count_range = plan.root.nodes["start-count-range"]
+    assert start_count_range.with_sequence_sources == {"start": "t5", "count": "t6"}
+    assert start_count_range.dependencies == {"t6"}
+
 
 def test_steps_with_dynamic_sequence_count_requires_a_prior_group_result():
     manifest = hera_dynamic_steps_with_sequence.workflow.to_dict()

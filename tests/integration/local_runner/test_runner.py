@@ -368,6 +368,12 @@ def test_hera_dynamic_steps_with_sequence_bounds_use_prior_step_results(executor
         "item-04",
     ]
     assert [result.tasks[f"end-range[{index}]"].result for index in range(3)] == ["0", "1", "2"]
+    assert [result.tasks[f"start-end-range[{index}]"].result for index in range(3)] == [
+        "item-02",
+        "item-03",
+        "item-04",
+    ]
+    assert [result.tasks[f"start-count-range[{index}]"].result for index in range(3)] == ["2", "3", "4"]
     assert result.tasks["finish"].result == "done"
 
 

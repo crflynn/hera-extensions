@@ -21,6 +21,16 @@ def say(message: str):
 
 
 @script()
+def gen_end():
+    print("4")
+
+
+@script()
+def gen_count():
+    print("3")
+
+
+@script()
 def finish():
     print("done")
 
@@ -37,6 +47,20 @@ with Workflow(generate_name="hera-dynamic-steps-with-sequence-bounds-", entrypoi
         say(
             name="end-range",
             with_sequence=Sequence(start="0", end=generated_end.result),
+            arguments={"message": "{{item}}"},
+        )
+        generated_start = gen_num(name="t3")
+        generated_end = gen_end(name="t4")
+        say(
+            name="start-end-range",
+            with_sequence=Sequence(start=generated_start.result, end=generated_end.result, format="item-%02d"),
+            arguments={"message": "{{item}}"},
+        )
+        generated_start_for_count = gen_num(name="t5")
+        generated_count = gen_count(name="t6")
+        say(
+            name="start-count-range",
+            with_sequence=Sequence(start=generated_start_for_count.result, count=generated_count.result),
             arguments={"message": "{{item}}"},
         )
         finish(name="finish")

@@ -1016,28 +1016,34 @@ class _Checker:
                         )
                         continue
                     dynamic_fields = set(dynamic_sources or dynamic_parameters or dynamic_inputs or ())
+                    if len(dynamic_fields) > 1 and (dynamic_sources is None or len(dynamic_fields) > 2):
+                        self.issue(
+                            f"{step_location}.withSequence",
+                            "multiple dynamic sequence fields are supported only for up to two prior step results",
+                        )
+                        continue
                     if dynamic_fields:
-                        if len(dynamic_fields) > 1:
-                            self.issue(
-                                f"{step_location}.withSequence",
-                                "multiple dynamic sequence fields are supported only in DAG tasks",
-                            )
-                            continue
-                        field = next(iter(dynamic_fields))
                         if dynamic_sources is not None:
-                            with_sequence_sources = {field: dynamic_sources[field]}
+                            with_sequence_sources = dynamic_sources
                         elif dynamic_parameters is not None:
+                            field = next(iter(dynamic_fields))
                             with_sequence_parameters = {field: dynamic_parameters[field]}
                         else:
+                            field = next(iter(dynamic_fields))
                             with_sequence_inputs = {field: dynamic_inputs[field]}
                         with_sequence_spec = dict(sequence)
                         static_sequence = dict(sequence)
-                        if field == "count":
-                            static_sequence["count"] = "1"
-                        elif field == "start":
-                            static_sequence["start"] = static_sequence.get("end", "0")
-                        else:
-                            static_sequence["end"] = static_sequence.get("start", "0")
+                        for field in dynamic_fields:
+                            if field == "count":
+                                static_sequence["count"] = "1"
+                            elif field == "start":
+                                static_sequence["start"] = (
+                                    "0" if "end" in dynamic_fields else static_sequence.get("end", "0")
+                                )
+                            else:
+                                static_sequence["end"] = (
+                                    "0" if "start" in dynamic_fields else static_sequence.get("start", "0")
+                                )
                         if self.sequence_items(static_sequence, f"{step_location}.withSequence") is None:
                             continue
                         expanded = [(name, None)]
