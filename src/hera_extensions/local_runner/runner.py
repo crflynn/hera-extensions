@@ -211,6 +211,8 @@ class _Scope:
             if token.kind == "status":
                 assert token.task is not None and token.phase is not None
                 values.append(self.results[token.task].phase.value == token.phase)
+            elif token.kind == "not":
+                values.append(not values.pop())
             else:
                 right = values.pop()
                 left = values.pop()
@@ -222,7 +224,8 @@ class _Scope:
         if node.depends is None:
             return False
         has_recovery_operator = any(
-            token.kind == "or" or (token.kind == "status" and token.phase == "Failed") for token in node.depends
+            token.kind in ("or", "not") or (token.kind == "status" and token.phase == "Failed")
+            for token in node.depends
         )
         return has_recovery_operator and any(
             name in self.results and self.results[name].phase is Phase.FAILED for name in node.dependencies

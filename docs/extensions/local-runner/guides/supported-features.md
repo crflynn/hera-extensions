@@ -11,7 +11,7 @@ It never ignores a field without telling you.
 | DAG, Steps, or Script entrypoint | Supported |
 | Inline Python Script templates | Supported |
 | Hera runner-constructor scripts (`@script(constructor="runner")`) with parameter inputs and return values | Supported |
-| DAG `depends` with task names, `.Succeeded`/`.Failed`/`.Skipped`/`.Omitted`, `&&`, `||`, and parentheses | Supported subset |
+| DAG `depends` with task names, `.Succeeded`/`.Failed`/`.Skipped`/`.Omitted`, `!` on one status term, `&&`, `||`, and parentheses | Supported subset |
 | `dependencies` list | Supported |
 | DAG `failFast` | Supported |
 | Workflow arguments, input parameters, and input defaults | Supported |
@@ -20,7 +20,7 @@ It never ignores a field without telling you.
 | `outputs.result` of a task that runs a DAG or Steps template | Not available in Argo; output parameters are Phase 3 |
 | DAG Script task `when` comparing a previous task's `outputs.result` to a string literal with `==` or `!=` | Supported subset |
 | Steps `withItems` over a static list of strings or string-valued objects | Supported subset |
-| `depends` with `!` or other statuses, DAG `withItems`, unsupported or dynamic Steps `withItems`, `withParam`, expression tags (`{{=...}}`), other `when` forms | Phase 2 |
+| `depends` with other statuses or negated groups, DAG `withItems`, unsupported or dynamic Steps `withItems`, `withParam`, expression tags (`{{=...}}`), other `when` forms | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
@@ -74,8 +74,7 @@ It rejects other references, such as `{{workflow.name}}`, and unsupported `when`
 ## Dependencies and failures
 
 In a DAG, the runner waits until every task named by `depends` has finished, then evaluates the condition.
-Bare task names mean `.Succeeded`.
-The runner supports `.Succeeded`, `.Failed`, `.Skipped`, and `.Omitted`, joined by `&&`, `||`, and parentheses; `&&` has higher precedence than `||`.
+The runner supports `.Succeeded`, `.Failed`, `.Skipped`, and `.Omitted`, joined by `&&`, `||`, and parentheses; `!` negates one status term, not a parenthesized expression, and `&&` has higher precedence than `||`.
 `dependencies: [a, b]` means `a && b`.
 
 When a DAG task fails, the next behavior depends on `failFast`:

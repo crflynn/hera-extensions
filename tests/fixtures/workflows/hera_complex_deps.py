@@ -18,6 +18,12 @@ with Workflow(generate_name="complex-deps-", entrypoint="d") as workflow:
         b = foo(name="b", arguments={"p": 0.3})
         c = foo(name="c", arguments={"p": 0.7})
         d = foo(name="d", arguments={"p": 0.9})
+        foo(
+            name="after-failed-not-succeeded",
+            arguments={"p": 0.8},
+            depends="b.Failed && !b.Succeeded",
+        )
+        foo(name="after-not-failed", arguments={"p": 0.8}, depends="!b.Failed")
 
         a >> [b, c]
         [a, (b | c)] >> d

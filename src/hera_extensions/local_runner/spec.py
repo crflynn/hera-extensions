@@ -53,6 +53,7 @@ _WHEN = re.compile(
     r"""\s*\{\{\s*(tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result)\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
 _DEPENDS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted))?|&&|\|\||[()]")
+_DEPENDS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted))?|&&|\|\||[()!]")
 
 
 class _Frozen(BaseModel):
@@ -82,9 +83,9 @@ class WhenCondition(_Frozen):
 
 
 class DependsToken(_Frozen):
-    """One task-result test or boolean operator in reverse Polish notation."""
+    """One task-status test or boolean operator in reverse Polish notation."""
 
-    kind: Literal["status", "and", "or"]
+    kind: Literal["status", "and", "or", "not"]
     task: str | None = None
     phase: Literal["Succeeded", "Failed", "Skipped", "Omitted"] | None = None
 
@@ -635,6 +636,11 @@ def _parse_depends(expression: Any) -> tuple[DependsToken, ...] | None:
         nonlocal index
         if index == len(tokens):
             return None
+        negated = tokens[index] == "!"
+        if negated:
+            index += 1
+            if index == len(tokens) or tokens[index] == "(":
+                return None
         if tokens[index] == "(":
             index += 1
             result = disjunction()
@@ -643,7 +649,7 @@ def _parse_depends(expression: Any) -> tuple[DependsToken, ...] | None:
             index += 1
             return result
         token = tokens[index]
-        if token in ("&&", "||", ")"):
+        if token in ("&&", "||", ")", "!"):
             return None
         index += 1
         task, separator, phase = token.partition(".")
@@ -652,7 +658,10 @@ def _parse_depends(expression: Any) -> tuple[DependsToken, ...] | None:
         status: Literal["Succeeded", "Failed"] = (
             cast(Literal["Succeeded", "Failed"], phase) if separator else "Succeeded"
         )
-        return [DependsToken(kind="status", task=task, phase=status)]
+        result = [DependsToken(kind="status", task=task, phase=status)]
+        if negated:
+            result.append(DependsToken(kind="not"))
+        return result
 
     def conjunction() -> list[DependsToken] | None:
         nonlocal index

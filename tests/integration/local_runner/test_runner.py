@@ -145,6 +145,9 @@ def test_hera_complex_dependencies_join_after_one_branch_fails(executor):
     assert result.tasks["d"].phase is Phase.SUCCEEDED
     assert result.tasks["d"].result == "42"
     assert [task.name for task in result.failed_tasks] == ["b"]
+    assert result.tasks["after-failed-not-succeeded"].phase is Phase.SUCCEEDED
+    assert result.tasks["after-failed-not-succeeded"].result == "42"
+    assert result.tasks["after-not-failed"].phase is Phase.OMITTED
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
