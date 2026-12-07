@@ -14,6 +14,7 @@ from fixtures.workflows import hera_dynamic_dag_with_sequence_multiple_bounds
 from fixtures.workflows import hera_dynamic_steps_with_param
 from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
+from fixtures.workflows import hera_dynamic_steps_with_sequence_parameter
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_retry_strategy
 from fixtures.workflows import hera_static_dag_fanout
@@ -282,6 +283,28 @@ def test_steps_with_dynamic_sequence_count_uses_prior_step_result():
     assert node.with_sequence_sources == {"count": "t1"}
     assert node.dependencies == {"t1"}
     assert node.with_sequence_spec == {"count": "{{steps.t1.outputs.result}}", "start": "0"}
+
+
+def test_steps_with_dynamic_sequence_count_uses_workflow_parameter():
+    plan, issues = build_plan(load_spec(hera_dynamic_steps_with_sequence_parameter.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["sequence-param"]
+    assert node.with_sequence_parameters == {"count": "count"}
+    assert node.with_sequence_spec == {"count": "{{workflow.parameters.count}}", "start": "200"}
+
+
+def test_steps_with_dynamic_sequence_workflow_parameter_must_be_declared():
+    manifest = hera_dynamic_steps_with_sequence_parameter.workflow.to_dict()
+    manifest["spec"]["arguments"]["parameters"] = []
+
+    issues = plan_issues(manifest)
+
+    assert any(
+        issue.location.endswith(".withSequence.count") and "undeclared workflow parameter" in issue.message
+        for issue in issues
+    )
 
 
 def test_steps_with_dynamic_with_param_uses_prior_step_result():

@@ -448,7 +448,11 @@ class _Run:
                     scope.running.add(node.name)
                     self._open_child(scope, node)
                     changed = True
-                elif node.with_param_from is not None or node.with_sequence_sources is not None:
+                elif (
+                    node.with_param_from is not None
+                    or node.with_sequence_sources is not None
+                    or node.with_sequence_parameters is not None
+                ):
                     del scope.pending[node.name]
                     if not self._expand_dynamic_fanout(scope, node):
                         changed = True
@@ -496,14 +500,21 @@ class _Run:
             )
             return False
 
-        if node.with_sequence_sources is not None:
+        if node.with_sequence_sources is not None or node.with_sequence_parameters is not None:
             assert node.with_sequence_spec is not None
             sequence = dict(node.with_sequence_spec)
-            for field, source_task in node.with_sequence_sources.items():
-                source = scope.results[source_task]
-                if source.result is None:
-                    return fail(f"withSequence {field} source task {source_task!r} has no result")
-                sequence[field] = source.result
+            if node.with_sequence_sources is not None:
+                for field, source_task in node.with_sequence_sources.items():
+                    source = scope.results[source_task]
+                    if source.result is None:
+                        return fail(f"withSequence {field} source task {source_task!r} has no result")
+                    sequence[field] = source.result
+            if node.with_sequence_parameters is not None:
+                for field, parameter in node.with_sequence_parameters.items():
+                    value = self.parameters.get(parameter)
+                    if value is None:
+                        return fail(f"withSequence {field} workflow parameter {parameter!r} has no value")
+                    sequence[field] = value
             try:
                 items = _sequence_items(sequence, dynamic=True)
             except _SequenceError as error:

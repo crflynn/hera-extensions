@@ -67,6 +67,7 @@ _WHEN = re.compile(
 )
 _TASK_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*tasks\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
 _STEP_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*steps\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
+_DYNAMIC_SEQUENCE_REFERENCE = re.compile(r"\s*\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}\s*\Z")
 _DEPENDS_TOKEN = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:AnySucceeded|AllFailed|Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
 )
@@ -219,6 +220,7 @@ class Node(_Frozen):
     with_param_from: str | None = None
     with_sequence_spec: dict[str, Any] | None = None
     with_sequence_sources: dict[Literal["count", "start", "end"], str] | None = None
+    with_sequence_parameters: dict[Literal["count", "start", "end"], str] | None = None
 
 
 class GraphTemplate(_Frozen):
@@ -505,7 +507,11 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                     item=node.item,
-                    allow_dynamic_item=(node.with_param_from is not None or node.with_sequence_sources is not None),
+                    allow_dynamic_item=(
+                        node.with_param_from is not None
+                        or node.with_sequence_sources is not None
+                        or node.with_sequence_parameters is not None
+                    ),
                 )
             if node.with_param_from is not None:
                 self.check_references(
@@ -526,6 +532,16 @@ class _Checker:
                         results=ancestors[node.name],
                         graph_nodes=graph_nodes,
                     )
+            if node.with_sequence_parameters is not None:
+                for field, parameter in node.with_sequence_parameters.items():
+                    self.check_references(
+                        f"{{{{workflow.parameters.{parameter}}}}}",
+                        f"{node_location}.withSequence.{field}",
+                        inputs=input_names,
+                        prefix=prefix,
+                        results=ancestors[node.name],
+                        graph_nodes=graph_nodes,
+                    )
             if node.when is not None:
                 if callee_kind != "script":
                     self.issue(f"{node_location}.when", "when conditions are supported only on script tasks")
@@ -537,7 +553,11 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                     item=node.item,
-                    allow_dynamic_item=(node.with_param_from is not None or node.with_sequence_sources is not None),
+                    allow_dynamic_item=(
+                        node.with_param_from is not None
+                        or node.with_sequence_sources is not None
+                        or node.with_sequence_parameters is not None
+                    ),
                 )
 
         graph = GraphTemplate(
@@ -747,6 +767,12 @@ class _Checker:
                 fanout_field = "withSequence"
                 sequence = task[fanout_field]
                 dynamic_sources = _dynamic_sequence_sources(sequence)
+                if _dynamic_sequence_parameters(sequence) is not None:
+                    self.issue(
+                        f"{task_location}.withSequence",
+                        "DAG withSequence bounds from workflow parameters are not supported",
+                    )
+                    continue
                 if dynamic_sources is not None:
                     static_sequence = dict(sequence)
                     dynamic_fields = set(dynamic_sources)
@@ -880,6 +906,7 @@ class _Checker:
                     continue
                 with_sequence_spec: dict[str, Any] | None = None
                 with_sequence_sources: dict[Literal["count", "start", "end"], str] | None = None
+                with_sequence_parameters: dict[Literal["count", "start", "end"], str] | None = None
                 with_param_from = None
                 if "withItems" in step:
                     items = step["withItems"]
@@ -895,15 +922,26 @@ class _Checker:
                 elif "withSequence" in step:
                     sequence = step["withSequence"]
                     dynamic_sources = _dynamic_sequence_sources(sequence, prefix="steps")
-                    if dynamic_sources is not None:
-                        if len(dynamic_sources) > 1:
+                    dynamic_parameters = _dynamic_sequence_parameters(sequence)
+                    if dynamic_sources is not None and dynamic_parameters is not None:
+                        self.issue(
+                            f"{step_location}.withSequence",
+                            "mixing step results and workflow parameters in dynamic sequence fields is not supported",
+                        )
+                        continue
+                    dynamic_fields = set(dynamic_sources or dynamic_parameters or ())
+                    if dynamic_fields:
+                        if len(dynamic_fields) > 1:
                             self.issue(
                                 f"{step_location}.withSequence",
                                 "multiple dynamic sequence fields are supported only in DAG tasks",
                             )
                             continue
-                        field, source_task = next(iter(dynamic_sources.items()))
-                        with_sequence_sources = {field: source_task}
+                        field = next(iter(dynamic_fields))
+                        if dynamic_sources is not None:
+                            with_sequence_sources = {field: dynamic_sources[field]}
+                        else:
+                            with_sequence_parameters = {field: dynamic_parameters[field]}
                         with_sequence_spec = dict(sequence)
                         static_sequence = dict(sequence)
                         if field == "count":
@@ -943,6 +981,7 @@ class _Checker:
                         with_sequence_spec=with_sequence_spec,
                         with_sequence_sources=with_sequence_sources,
                         with_param_from=with_param_from,
+                        with_sequence_parameters=with_sequence_parameters,
                     )
                     current.add(expanded_name)
             previous = frozenset(current) if current else previous
@@ -1142,6 +1181,24 @@ def _dynamic_sequence_sources(
         if source is not None:
             sources[field] = source
     return sources or None
+
+
+def _dynamic_sequence_parameters(value: Any) -> dict[Literal["count", "start", "end"], str] | None:
+    if not isinstance(value, Mapping):
+        return None
+    fields: tuple[Literal["count", "start", "end"], ...] = ("count", "start", "end")
+    parameters: dict[Literal["count", "start", "end"], str] = {}
+    for field in fields:
+        if field not in value or not isinstance(value[field], str):
+            continue
+        match = _DYNAMIC_SEQUENCE_REFERENCE.fullmatch(value[field])
+        if match is None:
+            continue
+        reference = match.group(1)
+        kind = templating.classify(reference)
+        if kind is not None and kind[0] == "workflow":
+            parameters[field] = kind[1]
+    return parameters or None
 
 
 def _parse_when(expression: Any) -> WhenCondition | None:
