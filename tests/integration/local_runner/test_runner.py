@@ -14,6 +14,7 @@ from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_diamond
 from fixtures.workflows import hera_dynamic_dag_fanout
+from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
@@ -256,6 +257,15 @@ def test_hera_static_dag_with_sequence_expands_bounds_and_format(executor):
     assert result.tasks["t2[2]"].result == "3"
     assert result.tasks["t3[0]"].result == "2020-05-01"
     assert result.tasks["t3[2]"].result == "2020-05-03"
+    assert result.tasks["finish"].result == "done"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_dynamic_dag_with_sequence_uses_task_result_count(executor):
+    result = run(hera_dynamic_dag_with_sequence.workflow, executor=executor, max_parallel=2)
+
+    assert result.succeeded
+    assert [result.tasks[f"t2[{index}]"].result for index in range(3)] == ["0", "1", "2"]
     assert result.tasks["finish"].result == "done"
 
 

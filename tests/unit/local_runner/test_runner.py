@@ -14,6 +14,7 @@ from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_dynamic_dag_fanout
+from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import inline_script_return
 from fixtures.workflows import nested_dag
 from fixtures.workflows import nested_failure
@@ -190,6 +191,38 @@ def test_dynamic_with_param_empty_result_succeeds_without_matching_item_statuses
     assert result.tasks["all-fail"].phase is Phase.SUCCEEDED
     assert result.tasks["after-any-succeeded"].phase is Phase.OMITTED
     assert result.tasks["after-all-failed"].phase is Phase.OMITTED
+
+
+@pytest.mark.parametrize(
+    ("output", "message"),
+    [
+        ("not-an-integer", "non-negative 64-bit integers"),
+        ("10001", "dynamic withSequence cannot expand more than 10,000 items"),
+    ],
+)
+def test_dynamic_sequence_rejects_invalid_or_oversized_counts(output, message):
+    executor = OutputExecutor({"t1": output})
+
+    result = run(hera_dynamic_dag_with_sequence.workflow, executor=executor, max_parallel=1)
+
+    task = result.tasks["t2"]
+    assert task.phase is Phase.ERROR
+    assert task.message is not None
+    assert message in task.message
+    assert not any(name.startswith("t2[") for name in result.tasks)
+
+
+def test_dynamic_sequence_zero_count_succeeds_without_items():
+    result = run(
+        hera_dynamic_dag_with_sequence.workflow,
+        executor=OutputExecutor({"t1": "0"}),
+        max_parallel=1,
+    )
+
+    assert result.succeeded
+    assert result.tasks["t2"].phase is Phase.SUCCEEDED
+    assert not any(name.startswith("t2[") for name in result.tasks)
+    assert result.tasks["finish"].result == "finish-out"
 
 
 def test_steps_failure_finishes_the_group_and_omits_later_groups():

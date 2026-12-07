@@ -30,6 +30,8 @@ from hera_extensions.local_runner.spec import GraphTemplate
 from hera_extensions.local_runner.spec import Node
 from hera_extensions.local_runner.spec import Plan
 from hera_extensions.local_runner.spec import _is_supported_item_list
+from hera_extensions.local_runner.spec import _sequence_items
+from hera_extensions.local_runner.spec import _SequenceError
 from hera_extensions.local_runner.spec import build_plan
 from hera_extensions.local_runner.spec import load_spec
 from hera_extensions.logging import logger
@@ -444,7 +446,7 @@ class _Run:
                     scope.running.add(node.name)
                     self._open_child(scope, node)
                     changed = True
-                elif node.with_param_from is not None:
+                elif node.with_param_from is not None or node.with_sequence_count_from is not None:
                     del scope.pending[node.name]
                     if not self._expand_dynamic_fanout(scope, node):
                         changed = True
@@ -485,32 +487,35 @@ class _Run:
         return parent
 
     def _expand_dynamic_fanout(self, scope: _Scope, node: Node) -> bool:
+        def fail(message: str) -> bool:
+            scope.record(
+                node.name,
+                TaskResult(name=scope.qualified(node.name), template=node.template, phase=Phase.ERROR, message=message),
+            )
+            return False
+
+        if node.with_sequence_count_from is not None:
+            assert node.with_sequence_spec is not None
+            source = scope.results[node.with_sequence_count_from]
+            if source.result is None:
+                return fail(f"withSequence count source task {node.with_sequence_count_from!r} has no result")
+            sequence = dict(node.with_sequence_spec)
+            sequence["count"] = source.result
+            try:
+                items = _sequence_items(sequence, dynamic=True)
+            except _SequenceError as error:
+                return fail(str(error))
+            scope.expand_dynamic_fanout(node, items)
+            return True
+
         assert node.with_param_from is not None
         source = scope.results[node.with_param_from]
         if source.result is None:
-            scope.record(
-                node.name,
-                TaskResult(
-                    name=scope.qualified(node.name),
-                    template=node.template,
-                    phase=Phase.ERROR,
-                    message=f"withParam source task {node.with_param_from!r} has no result",
-                ),
-            )
-            return False
+            return fail(f"withParam source task {node.with_param_from!r} has no result")
         try:
             items = json.loads(source.result)
         except (ValueError, RecursionError) as error:
-            scope.record(
-                node.name,
-                TaskResult(
-                    name=scope.qualified(node.name),
-                    template=node.template,
-                    phase=Phase.ERROR,
-                    message=f"withParam result is not valid JSON: {error}",
-                ),
-            )
-            return False
+            return fail(f"withParam result is not valid JSON: {error}")
         if not _is_supported_item_list(items):
             message = (
                 "withParam result must be a JSON array of supported scalar values "
@@ -521,11 +526,7 @@ class _Run:
         else:
             scope.expand_dynamic_fanout(node, items)
             return True
-        scope.record(
-            node.name,
-            TaskResult(name=scope.qualified(node.name), template=node.template, phase=Phase.ERROR, message=message),
-        )
-        return False
+        return fail(message)
 
     def _open_child(self, scope: _Scope, node: Node) -> None:
         graph = self.plan.graphs[node.template]

@@ -63,13 +63,13 @@ _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
     r"""\s*\{\{\s*((?:item(?:\.[A-Za-z_][A-Za-z0-9_.-]*)?|tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
-_DYNAMIC_WITH_PARAM = re.compile(r"\s*\{\{\s*tasks\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
+_TASK_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*tasks\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
 _DEPENDS_TOKEN = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:AnySucceeded|AllFailed|Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
 )
 _ItemScalar = str | int | bool | float
 _DependsPhase = Literal["Succeeded", "Failed", "Skipped", "Omitted", "Errored", "AnySucceeded", "AllFailed"]
-_MAX_STATIC_SEQUENCE_ITEMS = 10_000
+_MAX_SEQUENCE_ITEMS = 10_000
 _MAX_SEQUENCE_INTEGER = 2**63 - 1
 _SEQUENCE_INTEGER = re.compile(r"[0-9]+\Z")
 _MAX_SEQUENCE_FORMAT_WIDTH = 64
@@ -101,6 +101,59 @@ def _sequence_integer(value: Any) -> int | None:
     except ValueError:
         return None
     return parsed if parsed <= _MAX_SEQUENCE_INTEGER else None
+
+
+class _SequenceError(ValueError):
+    def __init__(self, message: str, *, field: str | None = None) -> None:
+        super().__init__(message)
+        self.field = field
+
+
+def _sequence_items(sequence: Mapping[str, Any], *, dynamic: bool = False) -> list[int | str]:
+    format_match = None
+    format_spec = None
+    if "format" in sequence:
+        format_value = sequence["format"]
+        format_match = _SEQUENCE_FORMAT.fullmatch(format_value) if isinstance(format_value, str) else None
+        if format_match is None:
+            raise _SequenceError(
+                "only one integer %d or %X directive with literal text is supported",
+                field="format",
+            )
+        zero_pad, width, kind = format_match.group(2, 3, 4)
+        if (zero_pad and width is None) or (
+            width is not None and (len(width) > 2 or int(width) > _MAX_SEQUENCE_FORMAT_WIDTH)
+        ):
+            raise _SequenceError(f"format width must be between 1 and {_MAX_SEQUENCE_FORMAT_WIDTH}", field="format")
+        format_spec = f"{zero_pad}{width or ''}{kind}"
+
+    has_count = "count" in sequence
+    has_end = "end" in sequence
+    if has_count == has_end:
+        raise _SequenceError("specify exactly one of count or end")
+
+    start = _sequence_integer(sequence.get("start", "0"))
+    limit_name = "count" if has_count else "end"
+    limit = _sequence_integer(sequence.get(limit_name))
+    if start is None or limit is None:
+        raise _SequenceError("start and count/end must be non-negative 64-bit integers")
+
+    if has_count:
+        count = limit
+    else:
+        if limit < start:
+            raise _SequenceError("end must be greater than or equal to start")
+        count = limit - start + 1
+
+    if count > _MAX_SEQUENCE_ITEMS:
+        kind = "dynamic" if dynamic else "static"
+        raise _SequenceError(f"{kind} withSequence cannot expand more than {_MAX_SEQUENCE_ITEMS:,} items")
+    if count and start + count - 1 > _MAX_SEQUENCE_INTEGER:
+        raise _SequenceError("sequence values must fit in a non-negative 64-bit integer")
+    if format_match is None:
+        return list(range(start, start + count))
+    prefix, _, _, _, suffix = format_match.groups()
+    return [f"{prefix}{value:{format_spec}}{suffix}" for value in range(start, start + count)]
 
 
 class _Frozen(BaseModel):
@@ -148,6 +201,8 @@ class Node(_Frozen):
     when: WhenCondition | None = None
     item: _ItemScalar | dict[str, _ItemScalar] | None = None
     with_param_from: str | None = None
+    with_sequence_spec: dict[str, Any] | None = None
+    with_sequence_count_from: str | None = None
 
 
 class GraphTemplate(_Frozen):
@@ -224,53 +279,12 @@ class _Checker:
 
     def sequence_items(self, value: Any, location: str) -> list[int | str] | None:
         sequence = self.keys(value, {"count", "end", "format", "start"}, location)
-        format_match = None
-        format_spec = None
-        if "format" in sequence:
-            format_value = sequence["format"]
-            format_match = _SEQUENCE_FORMAT.fullmatch(format_value) if isinstance(format_value, str) else None
-            if format_match is None:
-                self.issue(location + ".format", "only one integer %d or %X directive with literal text is supported")
-                return None
-            zero_pad, width, kind = format_match.group(2, 3, 4)
-            if (zero_pad and width is None) or (
-                width is not None and (len(width) > 2 or int(width) > _MAX_SEQUENCE_FORMAT_WIDTH)
-            ):
-                self.issue(location + ".format", f"format width must be between 1 and {_MAX_SEQUENCE_FORMAT_WIDTH}")
-                return None
-            format_spec = f"{zero_pad}{width or ''}{kind}"
-
-        has_count = "count" in sequence
-        has_end = "end" in sequence
-        if has_count == has_end:
-            self.issue(location, "specify exactly one of count or end")
+        try:
+            return _sequence_items(sequence)
+        except _SequenceError as error:
+            error_location = f"{location}.{error.field}" if error.field is not None else location
+            self.issue(error_location, str(error))
             return None
-
-        start = _sequence_integer(sequence.get("start", "0"))
-        limit_name = "count" if has_count else "end"
-        limit = _sequence_integer(sequence.get(limit_name))
-        if start is None or limit is None:
-            self.issue(location, "start and count/end must be non-negative 64-bit integers")
-            return None
-
-        if has_count:
-            count = limit
-        else:
-            if limit < start:
-                self.issue(location, "end must be greater than or equal to start")
-                return None
-            count = limit - start + 1
-
-        if count > _MAX_STATIC_SEQUENCE_ITEMS:
-            self.issue(location, f"static withSequence cannot expand more than {_MAX_STATIC_SEQUENCE_ITEMS:,} items")
-            return None
-        if count and start + count - 1 > _MAX_SEQUENCE_INTEGER:
-            self.issue(location, "sequence values must fit in a non-negative 64-bit integer")
-            return None
-        if format_match is None:
-            return list(range(start, start + count))
-        prefix, _, _, _, suffix = format_match.groups()
-        return [f"{prefix}{value:{format_spec}}{suffix}" for value in range(start, start + count)]
 
     def literal_items(self, value: Any, location: str) -> list[Any] | None:
         try:
@@ -475,12 +489,21 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                     item=node.item,
-                    allow_dynamic_item=node.with_param_from is not None,
+                    allow_dynamic_item=(node.with_param_from is not None or node.with_sequence_count_from is not None),
                 )
             if node.with_param_from is not None:
                 self.check_references(
                     f"{{{{tasks.{node.with_param_from}.outputs.result}}}}",
                     f"{node_location}.withParam",
+                    inputs=input_names,
+                    prefix=prefix,
+                    results=ancestors[node.name],
+                    graph_nodes=graph_nodes,
+                )
+            if node.with_sequence_count_from is not None:
+                self.check_references(
+                    f"{{{{tasks.{node.with_sequence_count_from}.outputs.result}}}}",
+                    f"{node_location}.withSequence.count",
                     inputs=input_names,
                     prefix=prefix,
                     results=ancestors[node.name],
@@ -497,7 +520,7 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                     item=node.item,
-                    allow_dynamic_item=node.with_param_from is not None,
+                    allow_dynamic_item=(node.with_param_from is not None or node.with_sequence_count_from is not None),
                 )
 
         graph = GraphTemplate(
@@ -654,6 +677,8 @@ class _Checker:
         expanded_names = {name: [name] for name in raw}
         fanout_items: dict[str, list[Any]] = {}
         dynamic_fanout_sources: dict[str, str] = {}
+        dynamic_sequence_specs: dict[str, dict[str, Any]] = {}
+        dynamic_sequence_sources: dict[str, str] = {}
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
             fanout_fields = ("withItems", "withParam", "withSequence")
@@ -672,7 +697,7 @@ class _Checker:
                     continue
             elif "withParam" in task:
                 fanout_field = "withParam"
-                dynamic_source = _dynamic_with_param_source(task[fanout_field])
+                dynamic_source = _task_result_source(task[fanout_field])
                 if dynamic_source is not None:
                     dynamic_fanout_sources[name] = dynamic_source
                     continue
@@ -681,7 +706,17 @@ class _Checker:
                     continue
             elif "withSequence" in task:
                 fanout_field = "withSequence"
-                items = self.sequence_items(task[fanout_field], f"{task_location}.withSequence")
+                sequence = task[fanout_field]
+                dynamic_source = _dynamic_sequence_count_source(sequence)
+                if dynamic_source is not None:
+                    static_sequence = dict(sequence)
+                    static_sequence["count"] = "1"
+                    if self.sequence_items(static_sequence, f"{task_location}.withSequence") is None:
+                        continue
+                    dynamic_sequence_specs[name] = dict(sequence)
+                    dynamic_sequence_sources[name] = dynamic_source
+                    continue
+                items = self.sequence_items(sequence, f"{task_location}.withSequence")
                 if items is None:
                     continue
             else:
@@ -693,7 +728,7 @@ class _Checker:
             expanded_names[name] = [f"{name}[{index}]" for index in range(len(items))]
 
         fanout_names = set(fanout_items)
-        dynamic_fanout_names = set(dynamic_fanout_sources)
+        dynamic_fanout_names = set(dynamic_fanout_sources) | set(dynamic_sequence_sources)
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
             when = None
@@ -759,6 +794,8 @@ class _Checker:
                     depends=depends,
                     item=item,
                     with_param_from=dynamic_fanout_sources.get(name),
+                    with_sequence_spec=dynamic_sequence_specs.get(name),
+                    with_sequence_count_from=dynamic_sequence_sources.get(name),
                 )
         return nodes
 
@@ -984,11 +1021,17 @@ def _success_condition(dependencies: Any) -> tuple[DependsToken, ...]:
     return tuple(tokens)
 
 
-def _dynamic_with_param_source(value: Any) -> str | None:
+def _task_result_source(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
-    match = _DYNAMIC_WITH_PARAM.fullmatch(value)
+    match = _TASK_RESULT_REFERENCE.fullmatch(value)
     return None if match is None else match.group(1)
+
+
+def _dynamic_sequence_count_source(value: Any) -> str | None:
+    if not isinstance(value, Mapping):
+        return None
+    return _task_result_source(value.get("count"))
 
 
 def _parse_when(expression: Any) -> WhenCondition | None:
