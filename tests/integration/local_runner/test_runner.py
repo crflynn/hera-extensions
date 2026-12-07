@@ -417,6 +417,11 @@ def test_hera_dynamic_steps_with_sequence_uses_declared_input(executor):
 
     assert result.succeeded
     assert [result.tasks[f"sequence-param[{index}]"].result for index in range(3)] == ["200", "201", "202"]
+    assert [result.tasks[f"sequence-format[{index}]"].result for index in range(3)] == [
+        "item-02",
+        "item-03",
+        "item-04",
+    ]
     assert result.tasks["finish"].result == "done"
 
 

@@ -452,6 +452,20 @@ def test_steps_with_dynamic_sequence_count_uses_declared_input():
     assert node.with_sequence_spec == {"count": "{{inputs.parameters.count}}", "start": "{{inputs.parameters.start}}"}
 
 
+def test_steps_with_dynamic_sequence_format_uses_declared_input():
+    plan, issues = build_plan(load_spec(hera_dynamic_steps_with_sequence_input.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["sequence-format"]
+    assert node.with_sequence_format_input == "format"
+    assert node.with_sequence_spec == {
+        "count": "3",
+        "start": "2",
+        "format": "{{inputs.parameters.format}}",
+    }
+
+
 def test_dag_with_dynamic_sequence_rejects_multiple_parameter_bounds():
     manifest = hera_dynamic_dag_with_sequence_parameter.workflow.to_dict()
     dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")

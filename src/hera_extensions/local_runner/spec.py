@@ -1082,6 +1082,7 @@ class _Checker:
                 with_sequence_inputs: dict[Literal["count", "start", "end"], str] | None = None
                 with_sequence_format_parameter: str | None = None
                 with_sequence_format_source: str | None = None
+                with_sequence_format_input: str | None = None
                 with_param_from = None
                 with_param_input = None
                 with_param_parameter = None
@@ -1103,6 +1104,7 @@ class _Checker:
                     dynamic_inputs = _dynamic_sequence_inputs(sequence)
                     dynamic_format_parameter = _dynamic_workflow_parameter_source(sequence.get("format"))
                     dynamic_format_source = _step_result_source(sequence.get("format"))
+                    dynamic_format_input = _dynamic_input_source(sequence.get("format"))
                     if sum(source is not None for source in (dynamic_sources, dynamic_parameters, dynamic_inputs)) > 1:
                         self.issue(
                             f"{step_location}.withSequence",
@@ -1111,7 +1113,11 @@ class _Checker:
                         )
                         continue
                     dynamic_fields = set(dynamic_sources or dynamic_parameters or dynamic_inputs or ())
-                    if (dynamic_format_source is not None or dynamic_format_parameter is not None) and dynamic_fields:
+                    if (
+                        dynamic_format_source is not None
+                        or dynamic_format_parameter is not None
+                        or dynamic_format_input is not None
+                    ) and dynamic_fields:
                         self.issue(
                             f"{step_location}.withSequence",
                             "dynamic format sources cannot be combined with dynamic sequence bounds",
@@ -1123,7 +1129,12 @@ class _Checker:
                             "at most two dynamic sequence fields are supported from one source type",
                         )
                         continue
-                    if dynamic_fields or dynamic_format_source is not None or dynamic_format_parameter is not None:
+                    if (
+                        dynamic_fields
+                        or dynamic_format_source is not None
+                        or dynamic_format_parameter is not None
+                        or dynamic_format_input is not None
+                    ):
                         if dynamic_sources is not None:
                             with_sequence_sources = dynamic_sources
                         elif dynamic_parameters is not None:
@@ -1134,9 +1145,15 @@ class _Checker:
                             with_sequence_format_parameter = dynamic_format_parameter
                         if dynamic_format_source is not None:
                             with_sequence_format_source = dynamic_format_source
+                        if dynamic_format_input is not None:
+                            with_sequence_format_input = dynamic_format_input
                         with_sequence_spec = dict(sequence)
                         static_sequence = dict(sequence)
-                        if dynamic_format_source is not None or dynamic_format_parameter is not None:
+                        if (
+                            dynamic_format_source is not None
+                            or dynamic_format_parameter is not None
+                            or dynamic_format_input is not None
+                        ):
                             static_sequence["format"] = "%d"
                         for field in dynamic_fields:
                             if field == "count":
@@ -1194,6 +1211,7 @@ class _Checker:
                         with_sequence_inputs=with_sequence_inputs,
                         with_sequence_format_parameter=with_sequence_format_parameter,
                         with_sequence_format_source=with_sequence_format_source,
+                        with_sequence_format_input=with_sequence_format_input,
                     )
                     current.add(expanded_name)
             previous = frozenset(current) if current else previous
