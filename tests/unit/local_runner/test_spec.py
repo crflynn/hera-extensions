@@ -128,6 +128,7 @@ def test_when_rejects_undeclared_workflow_parameters():
 
     assert "spec.templates[branch].dag.tasks[workflow-side].when" in [issue.location for issue in issues]
 
+
 def test_when_rejects_undeclared_input_parameters():
     manifest = hera_when.workflow.to_dict()
     branch = next(template for template in manifest["spec"]["templates"] if template["name"] == "branch")
@@ -188,7 +189,7 @@ def test_steps_with_sequence_limits_expansion_size():
     ("field", "value", "message"),
     [
         ("end", "{{tasks.gen-num.outputs.result}}", "non-negative 64-bit integers"),
-        ("format", "2020-%02X", "withSequence.format is unsupported"),
+        ("format", "%s", "only one integer %d or %X directive"),
     ],
 )
 def test_steps_with_sequence_rejects_dynamic_bounds_and_format(field, value, message):

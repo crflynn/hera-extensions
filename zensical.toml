@@ -66,6 +66,10 @@ heading_level = 2
 [project.theme]
 variant = "classic"
 features = ["navigation.tabs", "navigation.sections", "navigation.indexes"]
+favicon = "images/favicon.svg"
+
+[project.theme.icon]
+logo = "lucide/diagram-flow-horizontal"
 
 [[project.theme.palette]]
 scheme = "default"

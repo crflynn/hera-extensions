@@ -60,6 +60,11 @@ with Workflow(generate_name="hera-static-fanout-", entrypoint="loop-example") as
             arguments={"message": "{{item}}"},
             with_sequence=Sequence(start="4", count="2"),
         )
+        print_message(
+            name="print-message-loop-with-sequence-format",
+            arguments={"message": "{{item}}"},
+            with_sequence=Sequence(start="1", end="3", format="2020-05-%02X"),
+        )
 # Hera's builder rejects mixed dictionary/scalar lists; adapt a generated manifest to cover Argo's item shape.
 mixed_items_workflow = workflow.to_dict()
 loop_template = next(

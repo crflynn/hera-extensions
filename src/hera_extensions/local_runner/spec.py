@@ -60,6 +60,8 @@ _ItemScalar = str | int | bool | float
 _MAX_STATIC_SEQUENCE_ITEMS = 10_000
 _MAX_SEQUENCE_INTEGER = 2**63 - 1
 _SEQUENCE_INTEGER = re.compile(r"[0-9]+\Z")
+_MAX_SEQUENCE_FORMAT_WIDTH = 64
+_SEQUENCE_FORMAT = re.compile(r"([^%]*)%(0?)([1-9][0-9]*)?([dX])([^%]*)\Z")
 
 
 def _is_supported_item_scalar(value: Any) -> bool:
@@ -196,11 +198,23 @@ class _Checker:
                 self.issue(f"{location}.{key}", "field is not supported by the local runner")
         return dict(value)
 
-    def sequence_items(self, value: Any, location: str) -> list[int] | None:
+    def sequence_items(self, value: Any, location: str) -> list[int | str] | None:
         sequence = self.keys(value, {"count", "end", "format", "start"}, location)
+        format_match = None
+        format_spec = None
         if "format" in sequence:
-            self.issue(f"{location}.format", "withSequence.format is unsupported")
-            return None
+            format_value = sequence["format"]
+            format_match = _SEQUENCE_FORMAT.fullmatch(format_value) if isinstance(format_value, str) else None
+            if format_match is None:
+                self.issue(location + ".format", "only one integer %d or %X directive with literal text is supported")
+                return None
+            zero_pad, width, kind = format_match.group(2, 3, 4)
+            if (zero_pad and width is None) or (
+                width is not None and (len(width) > 2 or int(width) > _MAX_SEQUENCE_FORMAT_WIDTH)
+            ):
+                self.issue(location + ".format", f"format width must be between 1 and {_MAX_SEQUENCE_FORMAT_WIDTH}")
+                return None
+            format_spec = f"{zero_pad}{width or ''}{kind}"
 
         has_count = "count" in sequence
         has_end = "end" in sequence
@@ -229,7 +243,10 @@ class _Checker:
         if count and start + count - 1 > _MAX_SEQUENCE_INTEGER:
             self.issue(location, "sequence values must fit in a non-negative 64-bit integer")
             return None
-        return list(range(start, start + count))
+        if format_match is None:
+            return list(range(start, start + count))
+        prefix, _, _, _, suffix = format_match.groups()
+        return [f"{prefix}{value:{format_spec}}{suffix}" for value in range(start, start + count)]
 
     def check(self, manifest: Mapping[str, Any]) -> Plan | None:
         manifest = self.keys(manifest, _WORKFLOW_KEYS, "workflow")

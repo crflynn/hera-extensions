@@ -104,7 +104,8 @@ Static Steps `withItems` lists may mix supported scalar values and objects with 
 The runner expands each item into a separate task and substitutes `{{item}}` in its arguments.
 The supported `withSequence` subset expands `start` through `end` inclusively, or emits `count` items beginning at `start` (default `0`).
 Each sequence expands to at most 10,000 items.
-Formatting and templated bounds are unsupported.
+Formatting supports one `%d` or `%X` directive, with optional width and zero-padding, in text that contains no other `%` characters.
+Other formats and templated bounds are unsupported.
 The result keys use `<step-name>[<zero-based-index>]`.
 
 ## Nested templates
