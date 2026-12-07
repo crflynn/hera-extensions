@@ -450,6 +450,7 @@ class _Run:
                     changed = True
                 elif (
                     node.with_param_from is not None
+                    or node.with_param_input is not None
                     or node.with_sequence_sources is not None
                     or node.with_sequence_parameters is not None
                 ):
@@ -522,12 +523,18 @@ class _Run:
             scope.expand_dynamic_fanout(node, items)
             return True
 
-        assert node.with_param_from is not None
-        source = scope.results[node.with_param_from]
-        if source.result is None:
-            return fail(f"withParam source {node.with_param_from!r} has no result")
+        if node.with_param_input is not None:
+            result = scope.inputs.get(node.with_param_input)
+            if result is None:
+                return fail(f"withParam input parameter {node.with_param_input!r} has no value")
+        else:
+            assert node.with_param_from is not None
+            source = scope.results[node.with_param_from]
+            if source.result is None:
+                return fail(f"withParam source {node.with_param_from!r} has no result")
+            result = source.result
         try:
-            items = json.loads(source.result)
+            items = json.loads(result)
         except (ValueError, RecursionError) as error:
             return fail(f"withParam result is not valid JSON: {error}")
         if not _is_supported_item_list(items):

@@ -18,6 +18,7 @@ from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_dag_with_sequence_multiple_bounds
 from fixtures.workflows import hera_dynamic_steps_with_param
+from fixtures.workflows import hera_dynamic_steps_with_param_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_steps_with_sequence_parameter
@@ -347,6 +348,14 @@ def test_hera_dynamic_steps_with_param_uses_prior_step_result(executor):
     assert result.succeeded
     assert [result.tasks[f"consume[{index}]"].result for index in range(2)] == ["hello", "world"]
     assert result.tasks["finish"].result == "done"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_dynamic_steps_with_param_uses_declared_input_json_array(executor):
+    result = run(hera_dynamic_steps_with_param_input.workflow, executor=executor, max_parallel=2)
+
+    assert result.succeeded
+    assert [result.tasks[f"test-linux[{index}]"].result for index in range(2)] == ["debian:9.1", "alpine:3.6"]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

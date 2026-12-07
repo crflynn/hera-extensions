@@ -12,6 +12,7 @@ from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_dag_with_sequence_multiple_bounds
 from fixtures.workflows import hera_dynamic_steps_with_param
+from fixtures.workflows import hera_dynamic_steps_with_param_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_steps_with_sequence_parameter
@@ -315,6 +316,16 @@ def test_steps_with_dynamic_with_param_uses_prior_step_result():
     assert node.with_param_from == "generate"
     assert node.dependencies == {"generate"}
     assert node.item is None
+
+
+def test_steps_with_param_uses_declared_input_json_array():
+    plan, issues = build_plan(load_spec(hera_dynamic_steps_with_param_input.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["test-linux"]
+    assert node.with_param_input == "os-list"
+    assert node.dependencies == frozenset()
 
 
 def test_steps_with_dynamic_with_param_requires_a_prior_group_result():

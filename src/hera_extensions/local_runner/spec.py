@@ -68,6 +68,7 @@ _WHEN = re.compile(
 _TASK_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*tasks\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
 _STEP_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*steps\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
 _DYNAMIC_SEQUENCE_REFERENCE = re.compile(r"\s*\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}\s*\Z")
+_INPUT_PARAMETER_REFERENCE = re.compile(r"\s*\{\{\s*inputs\.parameters\.([A-Za-z0-9_][A-Za-z0-9_.-]*)\s*\}\}\s*\Z")
 _DEPENDS_TOKEN = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:AnySucceeded|AllFailed|Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
 )
@@ -218,6 +219,7 @@ class Node(_Frozen):
     when: WhenCondition | None = None
     item: _ItemScalar | dict[str, _ItemScalar] | None = None
     with_param_from: str | None = None
+    with_param_input: str | None = None
     with_sequence_spec: dict[str, Any] | None = None
     with_sequence_sources: dict[Literal["count", "start", "end"], str] | None = None
     with_sequence_parameters: dict[Literal["count", "start", "end"], str] | None = None
@@ -509,6 +511,7 @@ class _Checker:
                     item=node.item,
                     allow_dynamic_item=(
                         node.with_param_from is not None
+                        or node.with_param_input is not None
                         or node.with_sequence_sources is not None
                         or node.with_sequence_parameters is not None
                     ),
@@ -516,6 +519,15 @@ class _Checker:
             if node.with_param_from is not None:
                 self.check_references(
                     f"{{{{{prefix}.{node.with_param_from}.outputs.result}}}}",
+                    f"{node_location}.withParam",
+                    inputs=input_names,
+                    prefix=prefix,
+                    results=ancestors[node.name],
+                    graph_nodes=graph_nodes,
+                )
+            if node.with_param_input is not None:
+                self.check_references(
+                    f"{{{{inputs.parameters.{node.with_param_input}}}}}",
                     f"{node_location}.withParam",
                     inputs=input_names,
                     prefix=prefix,
@@ -555,6 +567,7 @@ class _Checker:
                     item=node.item,
                     allow_dynamic_item=(
                         node.with_param_from is not None
+                        or node.with_param_input is not None
                         or node.with_sequence_sources is not None
                         or node.with_sequence_parameters is not None
                     ),
@@ -908,6 +921,7 @@ class _Checker:
                 with_sequence_sources: dict[Literal["count", "start", "end"], str] | None = None
                 with_sequence_parameters: dict[Literal["count", "start", "end"], str] | None = None
                 with_param_from = None
+                with_param_input = None
                 if "withItems" in step:
                     items = step["withItems"]
                     supported_items = _is_supported_item_list(items)
@@ -960,8 +974,12 @@ class _Checker:
                         expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
                 elif "withParam" in step:
                     dynamic_source = _step_result_source(step["withParam"])
+                    dynamic_input = _dynamic_input_source(step["withParam"])
                     if dynamic_source is not None:
                         with_param_from = dynamic_source
+                        expanded = [(name, None)]
+                    elif dynamic_input is not None:
+                        with_param_input = dynamic_input
                         expanded = [(name, None)]
                     else:
                         items = self.literal_items(step["withParam"], f"{step_location}.withParam")
@@ -981,6 +999,7 @@ class _Checker:
                         with_sequence_spec=with_sequence_spec,
                         with_sequence_sources=with_sequence_sources,
                         with_param_from=with_param_from,
+                        with_param_input=with_param_input,
                         with_sequence_parameters=with_sequence_parameters,
                     )
                     current.add(expanded_name)
@@ -1164,6 +1183,13 @@ def _step_result_source(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     match = _STEP_RESULT_REFERENCE.fullmatch(value)
+    return None if match is None else match.group(1)
+
+
+def _dynamic_input_source(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = _INPUT_PARAMETER_REFERENCE.fullmatch(value)
     return None if match is None else match.group(1)
 
 
