@@ -220,6 +220,7 @@ class Node(_Frozen):
     item: _ItemScalar | dict[str, _ItemScalar] | None = None
     with_param_from: str | None = None
     with_param_input: str | None = None
+    with_param_parameter: str | None = None
     with_sequence_spec: dict[str, Any] | None = None
     with_sequence_sources: dict[Literal["count", "start", "end"], str] | None = None
     with_sequence_parameters: dict[Literal["count", "start", "end"], str] | None = None
@@ -546,6 +547,7 @@ class _Checker:
                     allow_dynamic_item=(
                         node.with_param_from is not None
                         or node.with_param_input is not None
+                        or node.with_param_parameter is not None
                         or node.with_sequence_sources is not None
                         or node.with_sequence_parameters is not None
                         or node.with_sequence_inputs is not None
@@ -563,6 +565,15 @@ class _Checker:
             if node.with_param_input is not None:
                 self.check_references(
                     f"{{{{inputs.parameters.{node.with_param_input}}}}}",
+                    f"{node_location}.withParam",
+                    inputs=input_names,
+                    prefix=prefix,
+                    results=ancestors[node.name],
+                    graph_nodes=graph_nodes,
+                )
+            if node.with_param_parameter is not None:
+                self.check_references(
+                    f"{{{{workflow.parameters.{node.with_param_parameter}}}}}",
                     f"{node_location}.withParam",
                     inputs=input_names,
                     prefix=prefix,
@@ -613,6 +624,7 @@ class _Checker:
                     allow_dynamic_item=(
                         node.with_param_from is not None
                         or node.with_param_input is not None
+                        or node.with_param_parameter is not None
                         or node.with_sequence_sources is not None
                         or node.with_sequence_parameters is not None
                         or node.with_sequence_inputs is not None
@@ -992,6 +1004,7 @@ class _Checker:
                 with_sequence_inputs: dict[Literal["count", "start", "end"], str] | None = None
                 with_param_from = None
                 with_param_input = None
+                with_param_parameter = None
                 if "withItems" in step:
                     items = step["withItems"]
                     supported_items = _is_supported_item_list(items)
@@ -1053,11 +1066,15 @@ class _Checker:
                 elif "withParam" in step:
                     dynamic_source = _step_result_source(step["withParam"])
                     dynamic_input = _dynamic_input_source(step["withParam"])
+                    dynamic_parameter = _dynamic_workflow_parameter_source(step["withParam"])
                     if dynamic_source is not None:
                         with_param_from = dynamic_source
                         expanded = [(name, None)]
                     elif dynamic_input is not None:
                         with_param_input = dynamic_input
+                        expanded = [(name, None)]
+                    elif dynamic_parameter is not None:
+                        with_param_parameter = dynamic_parameter
                         expanded = [(name, None)]
                     else:
                         items = self.literal_items(step["withParam"], f"{step_location}.withParam")
@@ -1078,6 +1095,7 @@ class _Checker:
                         with_sequence_sources=with_sequence_sources,
                         with_param_from=with_param_from,
                         with_param_input=with_param_input,
+                        with_param_parameter=with_param_parameter,
                         with_sequence_parameters=with_sequence_parameters,
                         with_sequence_inputs=with_sequence_inputs,
                     )
@@ -1274,6 +1292,16 @@ def _dynamic_input_source(value: Any) -> str | None:
         return None
     match = _INPUT_PARAMETER_REFERENCE.fullmatch(value)
     return None if match is None else match.group(1)
+
+
+def _dynamic_workflow_parameter_source(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = _DYNAMIC_SEQUENCE_REFERENCE.fullmatch(value)
+    if match is None:
+        return None
+    kind = templating.classify(match.group(1))
+    return kind[1] if kind is not None and kind[0] == "workflow" else None
 
 
 def _dynamic_sequence_sources(

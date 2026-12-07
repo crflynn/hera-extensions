@@ -410,6 +410,10 @@ def test_hera_dynamic_steps_with_param_uses_declared_input_json_array(executor):
 
     assert result.succeeded
     assert [result.tasks[f"test-linux[{index}]"].result for index in range(2)] == ["debian:9.1", "alpine:3.6"]
+    assert [result.tasks[f"test-linux-workflow-parameter[{index}]"].result for index in range(2)] == [
+        "debian:9.1",
+        "alpine:3.6",
+    ]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

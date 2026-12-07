@@ -473,6 +473,7 @@ class _Run:
                 elif (
                     node.with_param_from is not None
                     or node.with_param_input is not None
+                    or node.with_param_parameter is not None
                     or node.with_sequence_sources is not None
                     or node.with_sequence_parameters is not None
                     or node.with_sequence_inputs is not None
@@ -562,6 +563,10 @@ class _Run:
             result = scope.inputs.get(node.with_param_input)
             if result is None:
                 return fail(f"withParam input parameter {node.with_param_input!r} has no value")
+        elif node.with_param_parameter is not None:
+            result = self.parameters.get(node.with_param_parameter)
+            if result is None:
+                return fail(f"withParam workflow parameter {node.with_param_parameter!r} has no value")
         else:
             assert node.with_param_from is not None
             source = scope.results[node.with_param_from]

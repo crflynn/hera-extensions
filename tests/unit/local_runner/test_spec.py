@@ -399,6 +399,24 @@ def test_steps_with_param_uses_declared_input_json_array():
     node = plan.root.nodes["test-linux"]
     assert node.with_param_input == "os-list"
     assert node.dependencies == frozenset()
+    parameter_node = plan.root.nodes["test-linux-workflow-parameter"]
+    assert parameter_node.with_param_parameter == "os-list"
+    assert parameter_node.dependencies == {"test-linux"}
+
+
+def test_steps_with_param_requires_declared_workflow_parameter():
+    manifest = hera_dynamic_steps_with_param_input.workflow.to_dict()
+    steps = template(manifest, "loop-param-arg-example")
+    parameter_step = next(
+        step for group in steps["steps"] for step in group if step["name"] == "test-linux-workflow-parameter"
+    )
+    parameter_step["withParam"] = "{{workflow.parameters.missing-list}}"
+
+    issues = plan_issues(manifest)
+
+    assert any(
+        issue.location.endswith(".withParam") and "undeclared workflow parameter" in issue.message for issue in issues
+    )
 
 
 def test_steps_with_dynamic_with_param_requires_a_prior_group_result():

@@ -32,3 +32,8 @@ with Workflow(
             with_param="{{inputs.parameters.os-list}}",
             arguments={"image": "{{item.image}}", "tag": "{{item.tag}}"},
         )
+        consume(
+            name="test-linux-workflow-parameter",
+            with_param="{{workflow.parameters.os-list}}",
+            arguments={"image": "{{item.image}}", "tag": "{{item.tag}}"},
+        )
