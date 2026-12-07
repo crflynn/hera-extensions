@@ -205,7 +205,7 @@ wheels = [
 ]
 
 [[package]]
-name = "hera-local-runner"
+name = "hera-extensions"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

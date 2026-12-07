@@ -1,30 +1,35 @@
-# Hera Local Runner
+# Hera Extensions
 
-Hera Local Runner runs a documented subset of [Hera](https://github.com/argoproj-labs/hera) workflows on your machine, without an Argo server or a Kubernetes cluster.
-Use it to check task logic, task order, and the values that tasks pass to each other before you submit a workflow to Argo.
+Hera Extensions adds three tools for [Hera](https://github.com/argoproj-labs/hera) workflows:
+
+- [`hera_extensions.local_runner`](extensions/local-runner/) runs supported workflows without an Argo server or a Kubernetes cluster.
+- [`hera_extensions.validation`](extensions/validation/) checks Workflow manifests offline against selected Argo and Kubernetes rules.
+- [`hera_extensions.helm`](extensions/helm/) adds Helm expressions to Hera workflow definitions.
 
 The runner is not a local Argo installation.
-It accepts only the features listed in [Supported features](guide/supported-features.md), and it rejects every other feature before any task runs.
+It accepts only the features listed in [Supported features](extensions/local-runner/guides/supported-features.md), and it rejects every other feature before any task runs.
 A successful local run does not prove that the workflow behaves the same way in Argo.
 
 ## Status
 
-The project is an alpha that implements the start of Phase 1 in the [PRD](design/prd.md).
-It supports DAG and Steps workflows whose tasks are inline Python Script templates.
+The project is alpha.
+The [local runner PRD](design/prd.md) describes the execution scope.
 The API can change between releases.
 
 ## Install
 
+To use a local checkout from another uv project, run:
+
 ```sh
-uv add hera-local-runner
+uv add --editable /path/to/hera-extensions
 ```
 
-## Example
+## Local runner example
 
 ```python
 from hera.workflows import DAG, Workflow, script
 
-from hera_local_runner import run
+from hera_extensions.local_runner import run
 
 
 @script()
@@ -44,7 +49,6 @@ print(result.phase, result.tasks["second"].result)  # Succeeded 7
 
 ## Next steps
 
-- [Running workflows](guide/usage.md) explains arguments, results, executors, and errors.
-- [Supported features](guide/supported-features.md) lists the Argo fields and variables that the runner accepts.
-- [How it works](guide/how-it-works.md) describes how tasks run and how a local run differs from Argo.
-- [API reference](api/index.md) lists the public classes and functions.
+- [Local runner](extensions/local-runner/) documents local execution, supported features, and runner APIs.
+- [Validation](extensions/validation/) documents standalone Argo and Kubernetes checks.
+- [Helm](extensions/helm/) documents Helm expression support and its API.

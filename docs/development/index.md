@@ -24,7 +24,7 @@ The README lists every `just` command.
 | `executors.in_process` | `InProcessExecutor` |
 | `results` | `WorkflowResult`, `TaskResult`, and `Phase` |
 | `exceptions` | `Issue` and the exception classes |
-| `config`, `logging` | Settings and logging setup from the project template |
+| `hera_extensions.logging` | Logging settings, logger, and setup |
 
 Data models are frozen pydantic models, as in Hera.
 
@@ -39,8 +39,8 @@ The tests are in two suites:
   Run it with `just test-integration`.
   `mise install` installs the Helm version pinned in `mise.toml`.
 
-Unit test modules follow the source layout.
-For example, the tests for `src/hera_local_runner/executors/base.py` are in `tests/unit/executors/test_base.py`.
+Test directories group cases by extension: `local_runner`, `validation`, and `helm`.
+For example, the tests for `src/hera_extensions/local_runner/executors/base.py` are in `tests/unit/local_runner/executors/test_base.py`.
 Pytest uses `--import-mode=importlib`, so test files in different directories can have the same name.
 
 ### Dependency versions
@@ -83,10 +83,10 @@ The docs in `docs/` are built with Zensical.
 Run `just docs-serve` to preview them with live reload, and `just docs` to build them in strict mode.
 The preview reloads the open page when a file in `docs/`, `zensical.toml`, or a docstring in `src/` changes.
 
-The [API reference](../api/index.md) is generated from docstrings by mkdocstrings, which Zensical supports directly.
+The [Extensions overview](../extensions/index.md) links to each extension's API pages, which use mkdocstrings to render docstrings.
 Write Google-style docstrings, and document model fields with a docstring on the line after the field.
 A public function or method without a docstring does not appear in the reference.
-Link to an API object with a relative link to its page and its full path as the anchor, for example `` [`Executor`](../api/executors.md#hera_local_runner.executors.Executor) ``.
+Link to an API object with a relative link to its page and its full path as the anchor, for example `` [`Executor`](../extensions/local-runner/api/executors.md#hera_extensions.local_runner.executors.Executor) ``.
 Do not use the autorefs `[text][identifier]` form, because mdformat escapes its brackets and the link disappears without a build error.
 
 ## Design documents

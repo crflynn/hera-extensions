@@ -3,9 +3,9 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "hera-local-runner"
+name = "hera-extensions"
 version = "0.1.0"
-description = "Run a documented subset of Hera workflows locally without Argo or Kubernetes."
+description = "Local workflow execution, offline validation, and Helm templating for Hera."
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "Christopher Flynn", email = "crf204@gmail.com" }]

@@ -1,25 +1,39 @@
 [project]
-site_name = "Hera Local Runner"
-site_description = "Run a documented subset of Hera workflows locally without Argo or Kubernetes."
-repo_url = "https://github.com/crflynn/hera-local-runner"
+site_name = "Hera Extensions"
+site_description = "Local workflow execution, offline validation, and Helm templating for Hera."
 nav = [
   { "Home" = "index.md" },
-  { "Guide" = [
-    { "Running workflows" = "guide/usage.md" },
-    { "Supported features" = "guide/supported-features.md" },
-    { "How it works" = "guide/how-it-works.md" },
+  { "Extensions" = "extensions/index.md" },
+  { "Local runner" = [
+    "extensions/local-runner/index.md",
+    { "Guides" = [
+      "extensions/local-runner/guides/usage.md",
+      "extensions/local-runner/guides/supported-features.md",
+      "extensions/local-runner/guides/how-it-works.md",
+    ] },
+    { "API reference" = [
+      "extensions/local-runner/api/runner.md",
+      "extensions/local-runner/api/results.md",
+      "extensions/local-runner/api/exceptions.md",
+      "extensions/local-runner/api/executors.md",
+    ] },
   ] },
-  { "API reference" = [
-    "api/index.md",
-    { "Runner" = "api/runner.md" },
-    { "Results" = "api/results.md" },
-    { "Exceptions" = "api/exceptions.md" },
-    { "Executors" = "api/executors.md" },
-    { "Validation" = "api/validation.md" },
-    { "Helm" = "api/helm.md" },
+  { "Validation" = [
+    "extensions/validation/index.md",
+    { "API reference" = "extensions/validation/api/validation.md" },
+  ] },
+  { "Helm" = [
+    "extensions/helm/index.md",
+    { "API reference" = "extensions/helm/api/helm.md" },
   ] },
   { "Development" = "development/index.md" },
-  { "Design" = [{ "PRD" = "design/prd.md" }, { "Phase 0 notes" = "design/phase-0.md" }, { "Phase 1 notes" = "design/phase-1.md" }, { "Argo and Kubernetes validation" = "design/server-validation.md" }] },
+  { "Design" = [
+    { "PRD" = "design/prd.md" },
+    { "Phase 0 notes" = "design/phase-0.md" },
+    { "Phase 1 notes" = "design/phase-1.md" },
+    { "Templating extension" = "design/templating.md" },
+    { "Argo and Kubernetes validation" = "design/server-validation.md" },
+  ] },
 ]
 
 [project.plugins.mkdocstrings.handlers.python]

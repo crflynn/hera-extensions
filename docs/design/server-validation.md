@@ -3,7 +3,7 @@
 ## Status and purpose
 
 This document describes the offline Argo validator and its separate, common Kubernetes ObjectMeta checks.
-An initial static validator is implemented in `src/hera_local_runner/validation/`.
+An initial static validator is implemented in `src/hera_extensions/validation/`.
 The implementation is intentionally partial; it does not claim parity with an Argo release or cluster admission.
 The repository PRD remains a discovery draft, and the project has not selected a supported Argo version.
 The design and inventory remain the reference for expanding the validator.
@@ -16,7 +16,7 @@ The current CLI lint implementation parses manifests and sends `Workflow`, `Work
 On the server, workflow creation calls Argo's `validate.Workflow` before persisting the object, and server dry-run still passes through that validator ([server implementation](https://github.com/argoproj/argo-workflows/blob/main/server/workflow/workflow_server.go)).
 The CLI's client-side `--dry-run` is different: the CLI reference says it modifies the workflow on the client, while `--server-dry-run` sends a dry-run request to the server.
 
-Hera Local Runner already exposes `validate(workflow)` and calls `build_plan()` to check the runner's accepted feature subset ([runner](../../src/hera_local_runner/runner.py), [spec checker](../../src/hera_local_runner/spec.py)).
+The local runner exposes `validate(workflow)` and calls `build_plan()` to check the runner's accepted feature subset ([runner](../../src/hera_extensions/local_runner/runner.py), [spec checker](../../src/hera_extensions/local_runner/spec.py)).
 `run()` repeats that check before starting tasks, and does not contact Argo or Kubernetes.
 Those local capability checks are not a replacement for Argo's server validation.
 
@@ -113,7 +113,8 @@ The explicit per-call object avoids hidden mutable global behavior and permits d
 Users can share a configured instance:
 
 ```python
-from hera_local_runner import ValidationSettings, validate
+from hera_extensions.local_runner import validate
+from hera_extensions.validation import ValidationSettings
 
 validation = ValidationSettings(variables=False, metrics=False)
 issues = validate(workflow, validation=validation)
@@ -160,7 +161,7 @@ The result should expose findings with field-path locations using the existing `
 - [Argo lint implementation and lint service calls](https://github.com/argoproj/argo-workflows/blob/main/cmd/argo/lint/lint.go)
 - [Argo server workflow creation and semantic validation](https://github.com/argoproj/argo-workflows/blob/main/server/workflow/workflow_server.go)
 - [Argo workflow validation implementation](https://github.com/argoproj/argo-workflows/blob/main/workflow/validate/validate.go)
-- [Local Runner `validate()` and `run()`](../../src/hera_local_runner/runner.py)
+- [Local Runner `validate()` and `run()`](../../src/hera_extensions/local_runner/runner.py)
 - [Kubernetes object name constraints](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/)
 - [Kubernetes label key and value constraints](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/)
-- [Local Runner supported-feature checker](../../src/hera_local_runner/spec.py)
+- [Local Runner supported-feature checker](../../src/hera_extensions/local_runner/spec.py)

@@ -1,16 +1,22 @@
-# Hera Local Runner
+# Hera Extensions
 
-Run a documented subset of Hera workflows locally without Argo or Kubernetes.
+Three tools for [Hera](https://github.com/argoproj-labs/hera) workflows:
+
+- `hera_extensions.local_runner` runs supported Python workflows on your machine.
+- `hera_extensions.validation` checks Argo workflows and common Kubernetes metadata offline.
+- `hera_extensions.helm` prepares Hera workflows for Helm rendering.
+
+## Run a workflow locally
 
 ```python
-from hera_local_runner import run
+from hera_extensions.local_runner import run
 
 result = run(workflow)  # a hera.workflows.Workflow
 print(result.phase)
 ```
 
-The project is an alpha.
-See the documentation in `docs/` for usage, the supported feature list, and how a local run differs from Argo.
+The project is alpha.
+See the docs for [local runner](docs/extensions/local-runner/index.md), [validation](docs/extensions/validation/index.md), and [Helm](docs/extensions/helm/index.md).
 
 ## Requirements
 
@@ -57,17 +63,16 @@ Tool settings live in dedicated files: `ruff.toml`, `ty.toml`, `pytest.ini`, `.m
 just recipes are grouped into `justfiles/project.just`, `test.just`, `format.just`, and `docs.just`, then imported by the root `justfile`.
 Package metadata and development dependencies are in `pyproject.toml`.
 
-## Configuration
+## Logging settings
 
-`config.settings.Settings` composes the component settings, and the package-level `settings` instance exposes them as attributes.
-`LoggingSettings` and `OpenTelemetrySettings` are defined in separate modules under `config/`.
-They read `LOG_*` and `OTEL_*` variables from the environment and the project `.env` file.
+`hera_extensions.logging` exposes `LoggingSettings` and a package-level `settings` instance.
+The settings read `LOG_*` variables from the environment and the project `.env` file.
 
 ```python
-from hera_local_runner.config import settings
+from hera_extensions.logging import settings
 
-settings.logging.level
-settings.opentelemetry.enabled
+settings.level
+settings.format
 ```
 
 ## Logging
@@ -75,15 +80,15 @@ settings.opentelemetry.enabled
 The generated package exposes one project logger and an opt-in logging configuration:
 
 ```python
-from hera_local_runner.logging import logger
-from hera_local_runner.logging.config import configure_logging
+from hera_extensions.logging import configure_logging
+from hera_extensions.logging import logger
 
 configure_logging()
 logger.info("Application started")
 ```
 
 Call `configure_logging()` from an application entry point; importing the library does not configure the root logger.
-It uses `settings.logging.level` and `settings.logging.format` unless you pass an explicit numeric level.
+It uses `settings.level` and `settings.format` unless you pass an explicit numeric level.
 
 ## Releases and repository automation
 

@@ -1,7 +1,7 @@
 # Templating extension plan
 
 This page records the design and implementation of the Helm-compatible Argo templating extension.
-The public API is in the [`hera_local_runner.helm` reference](../api/helm.md).
+The public API is in the [`hera_extensions.helm` reference](../extensions/helm/api/helm.md).
 
 ## Problem
 
@@ -61,11 +61,11 @@ The Python composition avoids asking users to maintain two independent workflow 
 ## Implementation plan
 
 1. Confirm Hera's supported WorkflowTemplate and CronWorkflow constructors, build methods, YAML serializers, and parameter models with the pinned dependency range.
-2. Define the expression base class and dialect-specific child classes, including their exact string rendering contract.
-3. Use the expression values directly in Hera fields and preserve Hera's YAML structure and quoting; do not perform blanket brace replacement.
-4. Implement `CronWorkflowTemplate` as a Hera `WorkflowTemplate` subclass with a `CronWorkflow` field; validate the reference and emit both resources with `to_yaml()`.
-5. Add examples showing Argo-only expressions, Helm-only expressions, both expression types in one manifest, and a UI-parameterizable CronWorkflowTemplate.
-6. Document that generated YAML contains two resources and that CronWorkflow parameters are set through the WorkflowTemplate in the UI, not through the CronWorkflow editor.
+1. Define the expression base class and dialect-specific child classes, including their exact string rendering contract.
+1. Use the expression values directly in Hera fields and preserve Hera's YAML structure and quoting; do not perform blanket brace replacement.
+1. Implement `CronWorkflowTemplate` as a Hera `WorkflowTemplate` subclass with a `CronWorkflow` field; validate the reference and emit both resources with `to_yaml()`.
+1. Add examples showing Argo-only expressions, Helm-only expressions, both expression types in one manifest, and a UI-parameterizable CronWorkflowTemplate.
+1. Document that generated YAML contains two resources and that CronWorkflow parameters are set through the WorkflowTemplate in the UI, not through the CronWorkflow editor.
 
 ## Acceptance criteria
 

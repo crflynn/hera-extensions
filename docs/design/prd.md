@@ -1,4 +1,4 @@
-# Hera Local Runner PRD
+# Hera Extensions: local runner PRD
 
 ## Status
 
