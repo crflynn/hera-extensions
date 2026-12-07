@@ -4,6 +4,7 @@ import json
 import socket
 
 import pytest
+from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
@@ -174,6 +175,17 @@ def test_hera_on_exit_runs_after_success(executor):
     assert result.tasks["onExit.notify"].result == "cleanup"
     assert result.tasks["onExit.celebrate"].phase is Phase.SUCCEEDED
     assert result.tasks["onExit.cry"].phase is Phase.SKIPPED
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_argo_dag_exit_handler_branches_on_workflow_status(executor):
+    result = run(argo_exit_handler_dag.workflow, executor=executor)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["fail"].phase is Phase.FAILED
+    assert result.tasks["onExit.notify"].result == "cleanup"
+    assert result.tasks["onExit.celebrate"].phase is Phase.SKIPPED
+    assert result.tasks["onExit.cry"].result == "boohoo"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

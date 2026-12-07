@@ -530,7 +530,7 @@ class _Checker:
             else:
                 try:
                     on_exit_kind = self.template_kind(on_exit_name)
-                    self.allow_workflow_status = on_exit_kind == "steps"
+                    self.allow_workflow_status = on_exit_kind in {"dag", "steps"}
                     if on_exit_kind == "script":
                         on_exit_script = self.script(on_exit_name)
                         if on_exit_script is not None:
@@ -1089,13 +1089,15 @@ class _Checker:
             task_location = f"{location}.tasks[{name}]"
             when = None
             if "when" in task:
-                when = _parse_when(task["when"])
+                when = _parse_when(
+                    task["when"],
+                    workflow_status_values=("Succeeded", "Failed") if self.allow_workflow_status else ("Running",),
+                )
                 if when is None:
                     self.issue(
                         f"{task_location}.when",
-                        "only task outputs.result, declared workflow/input parameters,"
-                        " or item values in static DAG fan-outs"
-                        " compared with a string literal using == or != are supported",
+                        "task outputs, workflow/input parameters, item values, and workflow.status in allowed contexts"
+                        " with == or != comparisons against a string literal are supported",
                     )
 
             raw_dependencies: set[str] = set()
@@ -1384,8 +1386,8 @@ class _Checker:
                 self.issue(location, f"expression tag {{{{{reference}}}}} is not supported yet")
                 continue
             if reference == "workflow.status":
-                if prefix != "steps" or not location.endswith(".when"):
-                    self.issue(location, "{{workflow.status}} is supported only in Steps when conditions")
+                if prefix not in {"steps", "tasks"} or not location.endswith(".when"):
+                    self.issue(location, "{{workflow.status}} is supported only in DAG or Steps when conditions")
                 continue
             kind = templating.classify(reference)
             if kind is None:

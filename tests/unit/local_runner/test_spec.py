@@ -2,6 +2,7 @@ import pkgutil
 
 import pytest
 from fixtures import workflows
+from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
@@ -498,6 +499,18 @@ def test_workflow_on_exit_uses_steps_template():
     assert set(plan.on_exit.nodes) == {"notify", "celebrate", "cry"}
     assert plan.on_exit.nodes["celebrate"].when is not None
     assert plan.on_exit.nodes["celebrate"].when.reference == "workflow.status"
+
+
+def test_argo_workflow_on_exit_dag_conditions_use_workflow_status():
+    plan, issues = build_plan(load_spec(argo_exit_handler_dag.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.on_exit is not None
+    assert plan.on_exit.kind == "dag"
+    assert plan.on_exit.nodes["celebrate"].when.reference == "workflow.status"
+    assert plan.on_exit.nodes["cry"].when.value == "Failed"
+    assert plan.root.nodes["fail"].when.reference == "workflow.status"
 
 
 def test_steps_with_dynamic_sequence_count_uses_workflow_parameter():
