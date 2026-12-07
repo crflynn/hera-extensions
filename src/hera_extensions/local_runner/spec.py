@@ -527,22 +527,22 @@ class _Checker:
                 arguments = self.arguments(step.get("arguments", {}), f"{step_location}.arguments")
                 if "withItems" in step:
                     items = step["withItems"]
-                    string_items = isinstance(items, list) and all(isinstance(item, str) for item in items)
-                    integer_items = isinstance(items, list) and all(type(item) is int for item in items)
-                    boolean_items = isinstance(items, list) and all(type(item) is bool for item in items)
-                    float_items = isinstance(items, list) and all(
-                        type(item) is float and math.isfinite(item) for item in items
+                    scalar_items = isinstance(items, list) and all(
+                        isinstance(item, str)
+                        or type(item) in (int, bool)
+                        or (type(item) is float and math.isfinite(item))
+                        for item in items
                     )
                     object_items = isinstance(items, list) and all(
                         isinstance(item, Mapping)
                         and all(isinstance(key, str) and isinstance(value, str) for key, value in item.items())
                         for item in items
                     )
-                    if not (string_items or integer_items or boolean_items or float_items or object_items):
+                    if not (scalar_items or object_items):
                         self.issue(
                             f"{step_location}.withItems",
-                            "only a static list of strings, integers, booleans, finite floats, or "
-                            "string-valued objects is supported",
+                            "only static lists of strings, integers, booleans, finite floats, or "
+                            "string-valued objects are supported",
                         )
                         continue
                     expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]

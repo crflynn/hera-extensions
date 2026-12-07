@@ -42,3 +42,8 @@ with Workflow(generate_name="hera-static-fanout-", entrypoint="loop-example") as
             arguments={"message": "{{item}}"},
             with_items=[1.5, 2.25],
         )
+        print_message(
+            name="print-message-loop-with-items-mixed-scalars",
+            arguments={"message": "{{item}}"},
+            with_items=["hello", 3, True, 1.5],
+        )
