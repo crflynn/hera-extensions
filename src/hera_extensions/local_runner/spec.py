@@ -1467,17 +1467,15 @@ class _Checker:
     ) -> None:
         for reference in templating.references(text):
             if reference.startswith("="):
-                direct_reference = templating.direct_expression_reference(reference)
-                if direct_reference is None or not (
-                    location.endswith(".source") or "arguments.parameters[" in location
-                ):
+                variable = templating.expression_reference(reference)
+                if variable is None or not (location.endswith(".source") or "arguments.parameters[" in location):
                     self.issue(
                         location,
-                        "only direct variable-reference expression tags in inline Script sources and "
-                        "graph task arguments are supported",
+                        "only direct variable references and string parameter comparisons are supported "
+                        "in inline Script sources and graph task arguments",
                     )
                     continue
-                reference = direct_reference
+                reference = variable
             if (item is not None or allow_dynamic_item) and reference == "item":
                 continue
             if reference.startswith("item."):

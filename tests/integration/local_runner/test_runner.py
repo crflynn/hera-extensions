@@ -6,6 +6,7 @@ import socket
 import pytest
 from fixtures.workflows import argo_continue_on
 from fixtures.workflows import argo_exit_handler_dag
+from fixtures.workflows import argo_expression_string_comparison
 from fixtures.workflows import argo_expression_variable_reference
 from fixtures.workflows import argo_pending_timeout
 from fixtures.workflows import argo_retry_backoff
@@ -246,6 +247,18 @@ def test_argo_direct_expression_variable_reference_runs(executor):
 
     assert result.succeeded
     assert result.tasks["emit"].result == "hello"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+@pytest.mark.parametrize(
+    ("message", "argument", "output"), [("hello", "true", "false"), ("she's here", "false", "true")]
+)
+def test_argo_expression_string_comparison_runs(executor, message, argument, output):
+    result = run(argo_expression_string_comparison.workflow, {"message": message}, executor=executor)
+
+    assert result.succeeded
+    assert result.tasks["emit"].inputs == {"message": argument}
+    assert result.tasks["emit"].result == output
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

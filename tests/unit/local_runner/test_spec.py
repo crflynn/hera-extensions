@@ -735,7 +735,10 @@ def test_computed_expression_tags_are_rejected():
         templates.append(template)
     manifest = {**original, "spec": {**spec, "templates": templates}}
 
-    assert any("only direct variable-reference expression tags" in issue.message for issue in plan_issues(manifest))
+    assert any(
+        "only direct variable references and string parameter comparisons" in issue.message
+        for issue in plan_issues(manifest)
+    )
 
 
 def test_steps_with_dynamic_sequence_count_uses_workflow_parameter():

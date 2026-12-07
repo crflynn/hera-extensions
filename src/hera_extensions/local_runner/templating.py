@@ -7,6 +7,7 @@
 - `steps.<name>.outputs.result` in Steps templates
 - `workflow.status` in inline Script sources, DAG/Steps `when` conditions, and graph task arguments
 - direct variable-reference expression tags in inline Script sources and graph task arguments
+- expression tags comparing a string parameter to a literal in those same fields
 - direct task/step status expression references in graph task arguments
 - `tasks.<name>.status` and `steps.<name>.status` in `when` conditions and graph task arguments
 
@@ -27,12 +28,11 @@ _RESULT = re.compile(rf"(tasks|steps)\.({_NAME})\.outputs\.result")
 _STATUS = re.compile(rf"(tasks|steps)\.({_NAME})\.status")
 
 _EXPRESSION_IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
-_DIRECT_EXPRESSION_REFERENCE = re.compile(
-    rf"(?:inputs\.parameters\.{_EXPRESSION_IDENTIFIER}|"
-    rf"workflow\.parameters\.{_EXPRESSION_IDENTIFIER}|workflow\.status|"
-    rf"(?:tasks|steps)\.{_EXPRESSION_IDENTIFIER}\.outputs\.result|"
-    rf"(?:tasks|steps)\.{_EXPRESSION_IDENTIFIER}\.status|"
+_EXPRESSION = re.compile(
+    rf"(?P<reference>(?P<parameter>(?:inputs|workflow)\.parameters\.{_EXPRESSION_IDENTIFIER})|"
+    rf"workflow\.status|(?:tasks|steps)\.{_EXPRESSION_IDENTIFIER}\.(?:outputs\.result|status)|"
     rf"item(?:\.{_EXPRESSION_IDENTIFIER})?)"
+    r"""(?:\s*(?P<operator>==|!=)\s*(?P<literal>'[^'\r\n\\]*'|"[^"\r\n\\]*"))?"""
 )
 
 
@@ -50,12 +50,17 @@ def references(text: str) -> list[str]:
     return [match.group(1).strip() for match in _TAG.finditer(text)]
 
 
-def direct_expression_reference(reference: str) -> str | None:
-    """Return a directly referenced variable in a supported expression tag."""
-    if not reference.startswith("="):
+def _parse_expression(reference: str) -> re.Match[str] | None:
+    match = _EXPRESSION.fullmatch(reference[1:].strip())
+    if match is not None and match["operator"] is not None and match["parameter"] is None:
         return None
-    expression = reference[1:].strip()
-    return expression if _DIRECT_EXPRESSION_REFERENCE.fullmatch(expression) else None
+    return match
+
+
+def expression_reference(reference: str) -> str | None:
+    """Return the variable reference in a supported expression tag."""
+    match = _parse_expression(reference) if reference.startswith("=") else None
+    return match["reference"] if match is not None else None
 
 
 def classify(reference: str) -> tuple[str, str] | tuple[str, str, str] | None:
@@ -76,14 +81,19 @@ def substitute(text: str, values: Mapping[str, str]) -> str:
 
     def replace(match: re.Match[str]) -> str:
         reference = match.group(1).strip()
+        expression = None
         if reference.startswith("="):
-            direct_reference = direct_expression_reference(reference)
-            if direct_reference is None:
+            expression = _parse_expression(reference)
+            if expression is None:
                 raise TemplateError(f"unsupported expression tag {{{{{reference}}}}}")
-            reference = direct_reference
+            reference = expression["reference"]
         try:
-            return values[reference]
+            value = values[reference]
         except KeyError:
             raise TemplateError(f"unresolved reference {{{{{reference}}}}}") from None
+        if expression is not None and (operator := expression["operator"]) is not None:
+            equal = value == expression["literal"][1:-1]
+            return "true" if equal == (operator == "==") else "false"
+        return value
 
     return _TAG.sub(replace, text)
