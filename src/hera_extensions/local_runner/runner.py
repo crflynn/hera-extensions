@@ -515,7 +515,7 @@ class _Run:
         assert node.with_param_from is not None
         source = scope.results[node.with_param_from]
         if source.result is None:
-            return fail(f"withParam source task {node.with_param_from!r} has no result")
+            return fail(f"withParam source {node.with_param_from!r} has no result")
         try:
             items = json.loads(source.result)
         except (ValueError, RecursionError) as error:

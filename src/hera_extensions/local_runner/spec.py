@@ -495,7 +495,7 @@ class _Checker:
                 )
             if node.with_param_from is not None:
                 self.check_references(
-                    f"{{{{tasks.{node.with_param_from}.outputs.result}}}}",
+                    f"{{{{{prefix}.{node.with_param_from}.outputs.result}}}}",
                     f"{node_location}.withParam",
                     inputs=input_names,
                     prefix=prefix,
@@ -836,6 +836,7 @@ class _Checker:
                 with_sequence_spec = None
                 with_sequence_source = None
                 with_sequence_source_field = None
+                with_param_from = None
                 if "withItems" in step:
                     items = step["withItems"]
                     supported_items = _is_supported_item_list(items)
@@ -869,10 +870,15 @@ class _Checker:
                             continue
                         expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
                 elif "withParam" in step:
-                    items = self.literal_items(step["withParam"], f"{step_location}.withParam")
-                    if items is None:
-                        continue
-                    expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
+                    dynamic_source = _step_result_source(step["withParam"])
+                    if dynamic_source is not None:
+                        with_param_from = dynamic_source
+                        expanded = [(name, None)]
+                    else:
+                        items = self.literal_items(step["withParam"], f"{step_location}.withParam")
+                        if items is None:
+                            continue
+                        expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
                 else:
                     expanded = [(name, None)]
                 for expanded_name, item in expanded:
@@ -885,6 +891,7 @@ class _Checker:
                         with_sequence_spec=with_sequence_spec,
                         with_sequence_source=with_sequence_source,
                         with_sequence_source_field=with_sequence_source_field,
+                        with_param_from=with_param_from,
                     )
                     current.add(expanded_name)
             previous = frozenset(current) if current else previous

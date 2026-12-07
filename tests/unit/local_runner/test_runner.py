@@ -16,6 +16,7 @@ from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
+from fixtures.workflows import hera_dynamic_steps_with_param
 from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
 from fixtures.workflows import inline_script_return
@@ -317,6 +318,39 @@ def test_steps_with_dynamic_sequence_end_respects_fanout_limit():
     assert task.message is not None
     assert "dynamic withSequence cannot expand more than 10,000 items" in task.message
     assert not any(name.startswith("end-range[") for name in result.tasks)
+
+
+@pytest.mark.parametrize(
+    ("output", "message"),
+    [
+        ("not-json", "withParam result is not valid JSON"),
+        ('[{"message": null}]', "withParam result must be a JSON array"),
+    ],
+)
+def test_steps_with_dynamic_with_param_rejects_invalid_results(output, message):
+    result = run(
+        hera_dynamic_steps_with_param.workflow,
+        executor=OutputExecutor({"generate": output}),
+        max_parallel=1,
+    )
+
+    task = result.tasks["consume"]
+    assert task.phase is Phase.ERROR
+    assert task.message is not None
+    assert message in task.message
+    assert not any(name.startswith("consume[") for name in result.tasks)
+
+
+def test_steps_with_dynamic_with_param_empty_array_runs_next_group():
+    result = run(
+        hera_dynamic_steps_with_param.workflow,
+        executor=OutputExecutor({"generate": "[]"}),
+        max_parallel=1,
+    )
+
+    assert result.succeeded
+    assert result.tasks["consume"].phase is Phase.SUCCEEDED
+    assert result.tasks["finish"].result == "finish-out"
 
 
 def test_steps_failure_finishes_the_group_and_omits_later_groups():
