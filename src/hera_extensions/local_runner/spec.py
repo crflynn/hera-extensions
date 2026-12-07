@@ -1438,14 +1438,19 @@ class _Checker:
                 self.issue(location, f"expression tag {{{{{reference}}}}} is not supported yet")
                 continue
             if reference == "workflow.status":
+                graph_argument = "arguments.parameters[" in location
                 if not location.endswith(".source") and (
                     prefix not in {"steps", "tasks"}
-                    or (not location.endswith(".when") and not self.allow_workflow_status)
+                    or (
+                        not location.endswith(".when")
+                        and not graph_argument
+                        and not self.allow_workflow_status
+                    )
                 ):
                     self.issue(
                         location,
                         "{{workflow.status}} is supported in inline Script sources, DAG/Steps when conditions, "
-                        "and onExit graph task arguments",
+                        "and graph task arguments",
                     )
                 continue
             kind = templating.classify(reference)

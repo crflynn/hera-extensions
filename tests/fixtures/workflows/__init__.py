@@ -8,6 +8,7 @@ from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import argo_template_timeout_duration
+from fixtures.workflows import argo_workflow_status_arguments
 from fixtures.workflows import argo_workflow_timeout
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
@@ -68,6 +69,7 @@ SUPPORTED = [
     argo_retry_backoff,
     argo_template_timeout,
     argo_template_timeout_duration,
+    argo_workflow_status_arguments,
     argo_workflow_timeout,
     dag_dependencies_list,
     dag_fail_fast_disabled,

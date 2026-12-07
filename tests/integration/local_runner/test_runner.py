@@ -8,6 +8,7 @@ from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import argo_template_timeout_duration
+from fixtures.workflows import argo_workflow_status_arguments
 from fixtures.workflows import argo_workflow_timeout
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
@@ -189,6 +190,16 @@ def test_argo_dag_exit_handler_branches_on_workflow_status(executor):
     assert result.tasks["onExit.notify"].result == "Failed Failed"
     assert result.tasks["onExit.celebrate"].phase is Phase.SKIPPED
     assert result.tasks["onExit.cry"].result == "boohoo"
+
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_argo_workflow_status_is_interpolated_in_entrypoint_task_arguments(executor):
+    result = run(argo_workflow_status_arguments.workflow, executor=executor)
+
+    assert result.succeeded
+    assert result.tasks["dag-status"].result == "Running"
+    assert result.tasks["steps-status.step-status"].result == "Running"
 
 
 

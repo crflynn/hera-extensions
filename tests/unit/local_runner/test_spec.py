@@ -6,6 +6,7 @@ from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import argo_template_timeout_duration
+from fixtures.workflows import argo_workflow_status_arguments
 from fixtures.workflows import argo_workflow_timeout
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
@@ -603,6 +604,15 @@ def test_argo_workflow_on_exit_dag_conditions_use_workflow_status():
     assert plan.root.nodes["fail"].when.reference == "workflow.status"
     assert plan.on_exit.nodes["notify"].arguments["status"] == "{{workflow.status}}"
     assert "{{workflow.status}}" in plan.scripts["notify"].source
+
+
+def test_argo_workflow_status_is_allowed_in_entrypoint_task_arguments():
+    plan, issues = build_plan(load_spec(argo_workflow_status_arguments.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.root.nodes["dag-status"].arguments["status"] == "{{workflow.status}}"
+    assert plan.graphs["nested-steps"].nodes["step-status"].arguments["status"] == "{{workflow.status}}"
 
 
 def test_steps_with_dynamic_sequence_count_uses_workflow_parameter():
