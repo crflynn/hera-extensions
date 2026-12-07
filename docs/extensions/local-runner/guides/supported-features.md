@@ -74,9 +74,9 @@ Spaces inside the braces are allowed.
 | `{{workflow.parameters.<name>}}` | Script source and task arguments, or a DAG `when` condition | The workflow parameter value |
 | `{{tasks.<name>.outputs.result}}` | DAG task arguments, `withParam`, or a task-result `when` comparison | The stdout of an earlier task |
 | `{{steps.<name>.outputs.result}}` | Step arguments | The stdout of a step in an earlier group |
-| `{{item}}` or `{{item.<field>}}` | Arguments in static DAG/Steps fan-outs or dynamic DAG `withParam`; `when` on static DAG fan-outs | The scalar item or its supported object field |
+| `{{item}}` or `{{item.<field>}}` | Arguments in static DAG/Steps fan-outs or dynamic DAG `withParam`; `when` on static DAG fan-outs or dynamic DAG `withParam` | The scalar item or its supported object field |
 
-The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `!= value`, `{{workflow.parameters.<name>}} == value` or `!= value`, `{{inputs.parameters.<name>}} == value` or `!= value`, and `{{item}}` or `{{item.<field>}}` comparisons using `==` or `!=` in `when` on static DAG fan-out tasks.
+The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `!= value`, `{{workflow.parameters.<name>}} == value` or `!= value`, `{{inputs.parameters.<name>}} == value` or `!= value`, and `{{item}}` or `{{item.<field>}}` comparisons using `==` or `!=` in `when` on static DAG fan-out tasks or dynamic DAG `withParam` tasks.
 The value can be an unquoted token or a single- or double-quoted string.
 The task result must come from a dependency of the conditional task; workflow and DAG input parameters do not need a task dependency.
 

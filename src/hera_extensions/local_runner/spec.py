@@ -497,6 +497,7 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                     item=node.item,
+                    allow_dynamic_item=node.with_param_from is not None,
                 )
 
         graph = GraphTemplate(

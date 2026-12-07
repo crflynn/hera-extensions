@@ -222,6 +222,11 @@ def test_hera_dynamic_dag_with_param_uses_results_and_group_statuses(executor):
     assert result.tasks["all-fail[0]"].phase is Phase.FAILED
     assert result.tasks["all-fail[1]"].phase is Phase.FAILED
     assert result.tasks["after-all-failed"].result == "all failed"
+    assert result.tasks["conditional"].phase is Phase.SUCCEEDED
+    assert result.tasks["conditional[0]"].result == "hello"
+    assert result.tasks["conditional[1]"].phase is Phase.SKIPPED
+    assert result.tasks["conditional[2]"].phase is Phase.SKIPPED
+    assert result.tasks["after-conditional-succeeded"].result == "conditional succeeded"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

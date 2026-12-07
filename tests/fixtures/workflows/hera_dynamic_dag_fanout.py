@@ -39,11 +39,22 @@ with Workflow(generate_name="hera-dynamic-dag-fanout-", entrypoint="d") as workf
         generated = generate(name="generate")
         consumed = consume(name="consume", arguments={"message": "{{item.message}}"}, with_param=generated.result)
         all_failed_generated = generate_all_fail(name="generate-all-fail")
+        conditional = consume(
+            name="conditional",
+            arguments={"message": "{{item.message}}"},
+            with_param=generated.result,
+            when="{{item.message}} == hello",
+        )
         all_failed = consume(
             name="all-fail", arguments={"message": "{{item.message}}"}, with_param=all_failed_generated.result
         )
         report(name="after-any-succeeded", arguments={"message": "any succeeded"}, depends="consume.AnySucceeded")
         report(name="after-mixed-all-failed", arguments={"message": "all failed"}, depends="consume.AllFailed")
         report(name="after-all-failed", arguments={"message": "all failed"}, depends="all-fail.AllFailed")
-        generated >> consumed
+        report(
+            name="after-conditional-succeeded",
+            arguments={"message": "conditional succeeded"},
+            depends="conditional.Succeeded",
+        )
+        generated >> [consumed, conditional]
         all_failed_generated >> all_failed
