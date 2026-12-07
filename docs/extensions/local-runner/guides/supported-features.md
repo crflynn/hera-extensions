@@ -11,7 +11,7 @@ It never ignores a field without telling you.
 | DAG, Steps, or Script entrypoint | Supported |
 | Inline Python Script templates | Supported |
 | Hera runner-constructor scripts (`@script(constructor="runner")`) with parameter inputs and return values | Supported |
-| DAG `depends` with task names, `.Succeeded`/`.Failed`, `&&`, `||`, and parentheses | Supported subset |
+| DAG `depends` with task names, `.Succeeded`/`.Failed`/`.Skipped`/`.Omitted`, `&&`, `||`, and parentheses | Supported subset |
 | `dependencies` list | Supported |
 | DAG `failFast` | Supported |
 | Workflow arguments, input parameters, and input defaults | Supported |
@@ -20,7 +20,7 @@ It never ignores a field without telling you.
 | `outputs.result` of a task that runs a DAG or Steps template | Not available in Argo; output parameters are Phase 3 |
 | DAG Script task `when` comparing a previous task's `outputs.result` to a string literal with `==` | Supported subset |
 | Steps `withItems` over a static list of strings | Supported subset |
-| DAG `withItems`, non-string or dynamic Steps `withItems`, `withParam`, expression tags (`{{=...}}`), other `when` forms | Phase 2 |
+| `depends` with `!` or other statuses, DAG `withItems`, non-string or dynamic Steps `withItems`, `withParam`, expression tags (`{{=...}}`), other `when` forms | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
@@ -74,7 +74,7 @@ The runner rejects other references, such as `{{workflow.name}}` or `{{item}}`, 
 
 In a DAG, the runner waits until every task named by `depends` has finished, then evaluates the condition.
 Bare task names mean `.Succeeded`.
-The runner supports `.Succeeded` and `.Failed`, joined by `&&`, `||`, and parentheses; `&&` has higher precedence than `||`.
+The runner supports `.Succeeded`, `.Failed`, `.Skipped`, and `.Omitted`, joined by `&&`, `||`, and parentheses; `&&` has higher precedence than `||`.
 `dependencies: [a, b]` means `a && b`.
 
 When a DAG task fails, the next behavior depends on `failFast`:
@@ -91,8 +91,8 @@ The runner can start unstarted prerequisites needed to evaluate a matching `||` 
 This exception is a narrow local rule and does not claim Argo-version equivalence.
 
 When a DAG task's `when` condition is false, it is `Skipped` and does not run.
-A task that depends on a skipped task is `Omitted`.
-Skipped and omitted tasks do not fail the workflow unless a task also fails or has an error.
+A task whose `depends` condition does not match is `Omitted`; this includes a default dependency on a skipped task.
+Explicit `.Skipped` and `.Omitted` terms can match those phases.
 
 A Steps template runs its groups in order.
 The steps in one group can run at the same time.

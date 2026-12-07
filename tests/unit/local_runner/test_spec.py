@@ -117,6 +117,17 @@ def test_when_conditions_require_a_task_result_and_literal():
     assert "spec.templates[branch].dag.tasks[heads].when" in [issue.location for issue in issues]
 
 
+def test_depends_rejects_unimplemented_status_qualifiers():
+    manifest = hera_when.workflow.to_dict()
+    main = next(template for template in manifest["spec"]["templates"] if template["name"] == "branch")
+    handler = next(task for task in main["dag"]["tasks"] if task["name"] == "after-skipped")
+    handler["depends"] = "tails.Errored"
+
+    issues = plan_issues(manifest)
+
+    assert "spec.templates[branch].dag.tasks[after-skipped].depends" in [issue.location for issue in issues]
+
+
 def test_steps_with_items_requires_a_static_string_list():
     manifest = hera_static_fanout.workflow.to_dict()
     template = next(template for template in manifest["spec"]["templates"] if template["name"] == "loop-example")

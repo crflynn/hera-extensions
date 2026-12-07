@@ -1,4 +1,7 @@
-"""A deterministic conditional branch on a preceding task's result."""
+"""Deterministic conditional branch adapted from Hera's pinned DAG example.
+
+Source: https://github.com/argoproj-labs/hera/blob/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows/dags/conditional_dag_parameter_output.py
+"""
 
 from hera.workflows import DAG
 from hera.workflows import Workflow
@@ -28,5 +31,7 @@ with Workflow(generate_name="when-branch-", entrypoint="main") as workflow:
         flip >> [heads, tails]
         after_tails = heads_branch(name="after-tails")
         tails >> after_tails
+        heads_branch(name="after-skipped", depends="tails.Skipped")
+        heads_branch(name="after-omitted", depends="after-tails.Omitted")
     with DAG(name="main"):
         branch(name="choose")

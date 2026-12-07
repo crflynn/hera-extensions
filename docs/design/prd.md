@@ -4,7 +4,7 @@
 
 Phase 0 (the local-runner contract and execution-model spike) is complete; see [Phase 0 closeout](phase-0.md#phase-0-closeout).
 Phase 1 implementation is complete based on the [acceptance audit](phase-1.md#phase-1-implementation-closeout), with representative Hera upstream examples now exercised by the integration suite.
-The runner supports narrow Phase 2 subsets: DAG Script tasks can compare an earlier task's `outputs.result` with a literal using `when` equality; DAG `depends` can express `.Succeeded`/`.Failed` conditions joined with `&&`/`||` and parentheses; Steps can expand a static list of string items with `withItems`.
+The runner supports narrow Phase 2 subsets: DAG Script tasks can compare an earlier task's `outputs.result` with a literal using `when` equality; DAG `depends` can express `.Succeeded`/`.Failed`/`.Skipped`/`.Omitted` conditions joined with `&&`/`||` and parentheses; Steps can expand a static list of string items with `withItems`.
 Broader Phase 2 capabilities remain proposals, not commitments.
 Actual user-workflow validation remains deferred because no user-owned examples are available; upstream examples do not establish user adoption.
 This PRD remains a discovery draft for package-name availability and ownership, user-workflow validation, and success targets.
@@ -104,7 +104,7 @@ Phase 1 intentionally starts with Python-backed tasks, not every Argo container 
 | Script templates | Phase 1, constrained | Only source/constructor forms validated in Phase 0. Image, package, environment, and filesystem differences must be visible; other forms are rejected. |
 | Container templates | Phase 3 candidate | Require a supported OCI runtime or explicit command execution policy; do not silently run declared image commands on the host. |
 | Parameters and results | Phase 1 basic; fuller serialization later | Define type conversion, missing/default values, output capture and Argo variable interpolation limits. |
-| `when`, `depends`, expressions, loops | Phase 2, except for the supported subsets | The runner supports only a DAG task-result/string-literal equality `when`, `.Succeeded`/`.Failed` `depends` terms with `&&`, `||`, and parentheses, and static string-list Steps `withItems`, as described in the [feature guide](../extensions/local-runner/guides/supported-features.md). Other forms are rejected; Argo expression behavior must not be approximated with Python truthiness. |
+| `when`, `depends`, expressions, loops | Phase 2, except for the supported subsets | The runner supports only a DAG task-result/string-literal equality `when`, `.Succeeded`/`.Failed`/`.Skipped`/`.Omitted` `depends` terms with `&&`, `||`, and parentheses, and static string-list Steps `withItems`, as described in the [feature guide](../extensions/local-runner/guides/supported-features.md). Other forms are rejected; Argo expression behavior must not be approximated with Python truthiness. |
 | Artifacts and volumes | Phase 3 candidate | Local file mapping does not reproduce artifact repositories or Kubernetes volume semantics. |
 | Retries, timeouts, exit handlers | Phase 2 | Define cancellation, idempotency risk, retry policy, and final status behavior. |
 | HTTP and Data templates | Phase 4 evaluation | Network access creates external side effects and needs explicit policy and timeout behavior. |

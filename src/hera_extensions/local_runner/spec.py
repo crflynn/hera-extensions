@@ -52,7 +52,7 @@ _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
     r"""\s*\{\{\s*(tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result)\s*\}\}\s*==\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
-_DEPENDS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed))?|&&|\|\||[()]")
+_DEPENDS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted))?|&&|\|\||[()]")
 
 
 class _Frozen(BaseModel):
@@ -85,7 +85,7 @@ class DependsToken(_Frozen):
 
     kind: Literal["status", "and", "or"]
     task: str | None = None
-    phase: Literal["Succeeded", "Failed"] | None = None
+    phase: Literal["Succeeded", "Failed", "Skipped", "Omitted"] | None = None
 
 
 class Node(_Frozen):
@@ -481,7 +481,7 @@ class _Checker:
                     self.issue(
                         f"{task_location}.depends",
                         f"unsupported depends expression {task['depends']!r};"
-                        " supported terms are task names, .Succeeded, and .Failed,"
+                        " supported terms are task names, .Succeeded, .Failed, .Skipped, and .Omitted,"
                         " joined with &&, ||, and parentheses",
                     )
                 else:

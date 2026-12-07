@@ -96,6 +96,8 @@ def test_when_runs_only_the_matching_branch(executor):
     assert result.tasks["choose.tails"].exit_code is None
     assert result.failed_tasks == []
     assert result.tasks["choose.after-tails"].phase is Phase.OMITTED
+    assert result.tasks["choose.after-skipped"].phase is Phase.SUCCEEDED
+    assert result.tasks["choose.after-omitted"].phase is Phase.SUCCEEDED
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
