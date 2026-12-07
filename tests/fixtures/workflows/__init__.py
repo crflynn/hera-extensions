@@ -6,6 +6,7 @@ Each module defines `workflow` and documents the behavior that tests expect from
 
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_retry_backoff
+from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
@@ -63,6 +64,7 @@ from fixtures.workflows import workflow_parameters
 SUPPORTED = [
     argo_exit_handler_dag,
     argo_retry_backoff,
+    argo_template_timeout,
     dag_dependencies_list,
     dag_fail_fast_disabled,
     dag_fan_in,

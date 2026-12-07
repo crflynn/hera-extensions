@@ -4,6 +4,7 @@ import pytest
 from fixtures import workflows
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_retry_backoff
+from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
@@ -63,6 +64,42 @@ def test_every_fixture_workflow_is_classified():
 @pytest.mark.parametrize("fixture", workflows.SUPPORTED, ids=lambda module: module.__name__.rsplit(".", 1)[-1])
 def test_supported_workflows_have_no_issues(fixture):
     assert plan_issues(fixture.workflow) == []
+
+
+def test_script_active_deadline_seconds_is_in_plan():
+    plan, issues = build_plan(load_spec(argo_template_timeout.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.scripts["sleep"].active_deadline_seconds == 1
+
+
+@pytest.mark.parametrize("value", [0, -1, True, "1", 1.5])
+def test_script_active_deadline_seconds_requires_a_positive_integer(value):
+    original = argo_template_timeout.workflow
+    manifest = {
+        **original,
+        "spec": {
+            **original["spec"],
+            "templates": [
+                {**template, "activeDeadlineSeconds": value} for template in original["spec"]["templates"]
+            ],
+        },
+    }
+
+    assert "spec.templates[sleep].activeDeadlineSeconds" in [
+        issue.location for issue in plan_issues(manifest)
+    ]
+
+
+def test_graph_active_deadline_seconds_is_rejected():
+    manifest = dag_fan_in.workflow.to_dict()
+    main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
+    main["activeDeadlineSeconds"] = 1
+
+    assert "spec.templates[main].activeDeadlineSeconds" in [
+        issue.location for issue in plan_issues(manifest)
+    ]
 
 
 @pytest.mark.parametrize("fixture", workflows.UNSUPPORTED, ids=lambda module: module.__name__.rsplit(".", 1)[-1])

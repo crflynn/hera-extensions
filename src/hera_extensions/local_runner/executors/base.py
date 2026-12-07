@@ -24,6 +24,8 @@ class ProcessOutcome(BaseModel):
 
     stderr: str
     """Captured stderr."""
+    timed_out: bool = False
+    """Whether the executor stopped the task after its configured timeout."""
 
 
 class Executor(Protocol):

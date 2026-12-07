@@ -39,7 +39,7 @@ _TEMPLATE_TYPES = {
     "suspend",
 }
 _SUPPORTED_TYPES = {"dag", "script", "steps"}
-_TEMPLATE_KEYS = {"name", "inputs"}
+_TEMPLATE_KEYS = {"name", "inputs", "activeDeadlineSeconds"}
 _SCRIPT_KEYS = {"image", "command", "source", "args"}
 _RETRY_STRATEGY_KEYS = {"limit", "backoff", "retryPolicy"}
 _RETRY_POLICY_VALUES = {"Always", "OnError", "OnFailure"}
@@ -254,6 +254,7 @@ class ScriptTemplate(_Frozen):
     image: str | None
     source: str
     inputs: tuple[InputParameter, ...]
+    active_deadline_seconds: int | None = None
     retry_backoff: RetryBackoff | None = None
     retry_limit: int = 0
     retry_policy: _RetryPolicy = "OnFailure"
@@ -559,6 +560,11 @@ class _Checker:
         template = self.templates[name]
         kind = self.kinds[name]
         location = f"spec.templates[{name}]"
+        if "activeDeadlineSeconds" in template:
+            self.issue(
+                f"{location}.activeDeadlineSeconds",
+                "activeDeadlineSeconds is supported only on script templates",
+            )
         inputs = self.inputs(template, location)
         stack = [*stack, name]
         if kind == "dag":
@@ -809,6 +815,13 @@ class _Checker:
     def check_script(self, name: str) -> ScriptTemplate | None:
         template = self.templates[name]
         location = f"spec.templates[{name}]"
+        active_deadline_seconds = None
+        if "activeDeadlineSeconds" in template:
+            value = template["activeDeadlineSeconds"]
+            if type(value) is not int or value <= 0:
+                self.issue(f"{location}.activeDeadlineSeconds", "expected a positive integer number of seconds")
+            else:
+                active_deadline_seconds = value
         retry_limit = 0
         retry_backoff = None
         retry_policy: _RetryPolicy = "OnFailure"
@@ -869,7 +882,16 @@ class _Checker:
             self.issue(f"{location}.script.source", "script has no source")
             return None
         if "args" in script:
-            return self.runner_script(name, script, source, inputs, retry_limit, retry_backoff, retry_policy)
+            return self.runner_script(
+                name,
+                script,
+                source,
+                inputs,
+                active_deadline_seconds,
+                retry_limit,
+                retry_backoff,
+                retry_policy,
+            )
         try:
             compile(source, f"<template {name}>", "exec")
         except SyntaxError as error:
@@ -893,6 +915,7 @@ class _Checker:
             image=script.get("image"),
             source=source,
             inputs=inputs,
+            active_deadline_seconds=active_deadline_seconds,
             retry_limit=retry_limit,
             retry_backoff=retry_backoff,
             retry_policy=retry_policy,
@@ -904,6 +927,7 @@ class _Checker:
         script: dict[str, Any],
         source: str,
         inputs: tuple[InputParameter, ...],
+        active_deadline_seconds: int | None,
         retry_limit: int,
         retry_backoff: RetryBackoff | None,
         retry_policy: _RetryPolicy,
@@ -927,6 +951,7 @@ class _Checker:
             source=source,
             inputs=inputs,
             entrypoint=entrypoint,
+            active_deadline_seconds=active_deadline_seconds,
             retry_limit=retry_limit,
             retry_backoff=retry_backoff,
             retry_policy=retry_policy,

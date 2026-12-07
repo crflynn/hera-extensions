@@ -6,6 +6,7 @@ import socket
 import pytest
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_retry_backoff
+from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
@@ -187,6 +188,22 @@ def test_argo_dag_exit_handler_branches_on_workflow_status(executor):
     assert result.tasks["onExit.celebrate"].phase is Phase.SKIPPED
     assert result.tasks["onExit.cry"].result == "boohoo"
 
+
+
+def test_argo_template_timeout_terminates_subprocess():
+    result = run(argo_template_timeout.workflow, executor="subprocess")
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["sleep"].phase is Phase.FAILED
+    assert result.tasks["sleep"].message == "activeDeadlineSeconds 1 exceeded"
+    assert result.tasks["sleep"].result is None
+
+
+def test_in_process_executor_rejects_template_timeout():
+    result = run(argo_template_timeout.workflow, executor="in-process")
+
+    assert result.tasks["sleep"].phase is Phase.ERROR
+    assert "executor does not support activeDeadlineSeconds" in result.tasks["sleep"].message
 
 @pytest.mark.parametrize("executor", EXECUTORS)
 def test_hera_static_fanout_runs_each_item(executor):

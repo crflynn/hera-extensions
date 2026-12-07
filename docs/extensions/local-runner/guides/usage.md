@@ -116,6 +116,10 @@ It writes each script to a file, so tracebacks and debuggers show the script lin
 
 You can also pass your own executor object; see [`Executor`](../api/executors.md#hera_extensions.local_runner.executors.Executor).
 
+The subprocess executor also enforces Script template `activeDeadlineSeconds`.
+The in-process executor cannot enforce that field.
+A custom executor must implement `run_with_timeout(...)`; see [Executors](../api/executors.md).
+
 ## Limit parallel tasks
 
 `max_parallel` sets the largest number of tasks that run at the same time.

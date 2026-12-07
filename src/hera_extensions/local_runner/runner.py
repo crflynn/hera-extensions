@@ -95,6 +95,7 @@ def run(
         executor: `"subprocess"` (default) runs each task in its own host Python process.
             `"in-process"` runs tasks one at a time in this interpreter for debugging.
             An object that implements `Executor` runs tasks your own way.
+            For `activeDeadlineSeconds`, it must also implement `run_with_timeout(source, task_dir, timeout_seconds)`.
         max_parallel: The most tasks that run at the same time. Ready tasks start in name order.
         workdir: A directory to keep task files in. Each run gets a new subdirectory.
             When omitted, a temporary directory is used and deleted after the run.
@@ -703,18 +704,29 @@ class _Run:
                 source_values = {f"inputs.parameters.{name}": value for name, value in inputs.items()}
                 source_values.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})
                 source = templating.substitute(script.source, source_values)
+            timeout_seconds = script.active_deadline_seconds
+            run_with_timeout = getattr(self.executor, "run_with_timeout", None)
+            if timeout_seconds is not None and not callable(run_with_timeout):
+                raise RuntimeError("executor does not support activeDeadlineSeconds; use SubprocessExecutor")
             retry_started = time.monotonic()
             for attempt in range(script.retry_limit + 1):
                 retry_error = None
                 try:
-                    outcome = self.executor.run(source, self.run_dir.joinpath(*scope.path, node.name))
+                    if timeout_seconds is None:
+                        outcome = self.executor.run(source, self.run_dir.joinpath(*scope.path, node.name))
+                    else:
+                        outcome = run_with_timeout(
+                            source,
+                            self.run_dir.joinpath(*scope.path, node.name),
+                            timeout_seconds,
+                        )
                 except Exception as error:
                     retry_error = error
                     if script.retry_policy not in {"Always", "OnError"} or attempt == script.retry_limit:
                         raise
                 else:
                     if (
-                        outcome.exit_code == 0
+                        (outcome.exit_code == 0 and not outcome.timed_out)
                         or attempt == script.retry_limit
                         or script.retry_policy == "OnError"
                     ):
@@ -741,7 +753,12 @@ class _Run:
                 message=f"{type(error).__name__}: {error}",
                 duration_seconds=time.monotonic() - started,
             )
-        succeeded = outcome.exit_code == 0
+        succeeded = outcome.exit_code == 0 and not outcome.timed_out
+        message = (
+            f"activeDeadlineSeconds {script.active_deadline_seconds} exceeded"
+            if outcome.timed_out
+            else None if succeeded else f"exit code {outcome.exit_code}"
+        )
         return TaskResult(
             name=task_name,
             template=node.template,
@@ -751,7 +768,7 @@ class _Run:
             stdout=outcome.stdout,
             stderr=outcome.stderr,
             exit_code=outcome.exit_code,
-            message=None if succeeded else f"exit code {outcome.exit_code}",
+            message=message,
             duration_seconds=time.monotonic() - started,
         )
 

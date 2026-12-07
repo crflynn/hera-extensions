@@ -38,6 +38,13 @@ class SubprocessExecutor:
 
         After `cancel()`, this returns exit code -1 without starting a process.
         """
+        return self._run(source, task_dir, timeout_seconds=None)
+
+    def run_with_timeout(self, source: str, task_dir: Path, timeout_seconds: int) -> ProcessOutcome:
+        """Run one script and terminate it if it exceeds `timeout_seconds`."""
+        return self._run(source, task_dir, timeout_seconds=timeout_seconds)
+
+    def _run(self, source: str, task_dir: Path, *, timeout_seconds: int | None) -> ProcessOutcome:
         script = write_script(source, task_dir)
         with self._lock:
             if self._cancelled:
@@ -51,12 +58,22 @@ class SubprocessExecutor:
                 text=True,
             )
             self._processes.add(process)
+        timed_out = False
         try:
-            stdout, stderr = process.communicate()
+            try:
+                stdout, stderr = process.communicate(timeout=timeout_seconds)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                process.terminate()
+                try:
+                    stdout, stderr = process.communicate(timeout=_TERMINATE_GRACE_SECONDS)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    stdout, stderr = process.communicate()
         finally:
             with self._lock:
                 self._processes.discard(process)
-        return ProcessOutcome(exit_code=process.returncode, stdout=stdout, stderr=stderr)
+        return ProcessOutcome(exit_code=process.returncode, stdout=stdout, stderr=stderr, timed_out=timed_out)
 
     def cancel(self) -> None:
         """Terminate running processes and refuse to start new ones."""
