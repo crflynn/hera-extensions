@@ -197,6 +197,48 @@ def test_script_retry_backoff_max_duration_stops_retrying_before_deadline(monkey
     assert not [delay for delay in delays if delay > 0]
 
 
+@pytest.mark.parametrize("retry_policy", ["Always", "OnError"])
+def test_error_retry_policies_retry_executor_errors(retry_policy, monkeypatch):
+    delays = []
+    monkeypatch.setattr("hera_extensions.local_runner.runner.time.sleep", delays.append)
+    manifest = argo_retry_backoff.workflow.to_dict()
+    script_template = next(
+        template for template in manifest["spec"]["templates"] if template.get("name") == "retry-script"
+    )
+    script_template["retryStrategy"]["retryPolicy"] = retry_policy
+
+    class ErrorOnceExecutor(FakeExecutor):
+        def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+            self.started.append(task_dir.name)
+            if len(self.started) == 1:
+                raise RuntimeError("temporary executor error")
+            return ProcessOutcome(exit_code=0, stdout="recovered\n", stderr="")
+
+    executor = ErrorOnceExecutor()
+    result = run(manifest, executor=executor)
+
+    assert result.succeeded
+    assert executor.started == ["retry-script", "retry-script"]
+    assert result.tasks["retry-script"].result == "recovered"
+
+
+def test_on_error_retry_policy_does_not_retry_failed_processes(monkeypatch):
+    delays = []
+    monkeypatch.setattr("hera_extensions.local_runner.runner.time.sleep", delays.append)
+    manifest = argo_retry_backoff.workflow.to_dict()
+    script_template = next(
+        template for template in manifest["spec"]["templates"] if template.get("name") == "retry-script"
+    )
+    script_template["retryStrategy"]["retryPolicy"] = "OnError"
+    executor = RetryExecutor([1, 0])
+
+    result = run(manifest, executor=executor)
+
+    assert result.tasks["retry-script"].phase is Phase.FAILED
+    assert executor.started == ["retry-script"]
+    assert not [delay for delay in delays if delay > 0]
+
+
 def test_script_retry_limit_does_not_retry_executor_errors():
     class ErrorExecutor(FakeExecutor):
         def run(self, source: str, task_dir: Path) -> ProcessOutcome:

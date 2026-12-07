@@ -41,7 +41,8 @@ _TEMPLATE_TYPES = {
 _SUPPORTED_TYPES = {"dag", "script", "steps"}
 _TEMPLATE_KEYS = {"name", "inputs"}
 _SCRIPT_KEYS = {"image", "command", "source", "args"}
-_RETRY_STRATEGY_KEYS = {"limit", "backoff"}
+_RETRY_STRATEGY_KEYS = {"limit", "backoff", "retryPolicy"}
+_RETRY_POLICY_VALUES = {"Always", "OnError", "OnFailure"}
 _RETRY_BACKOFF_KEYS = {"duration", "factor", "cap", "maxDuration"}
 _MAX_RETRY_LIMIT = 10
 _MAX_RETRY_FACTOR = 2**31 - 1
@@ -88,6 +89,7 @@ _DEPENDS_TOKEN = re.compile(
 )
 _ItemScalar = str | int | bool | float
 _DependsPhase = Literal["Succeeded", "Failed", "Skipped", "Omitted", "Errored", "AnySucceeded", "AllFailed"]
+_RetryPolicy = Literal["Always", "OnError", "OnFailure"]
 _MAX_SEQUENCE_ITEMS = 10_000
 _MAX_SEQUENCE_INTEGER = 2**63 - 1
 _SEQUENCE_INTEGER = re.compile(r"[0-9]+\Z")
@@ -145,6 +147,10 @@ def _retry_factor(value: Any) -> int | None:
     else:
         return None
     return parsed if 0 <= parsed <= _MAX_RETRY_FACTOR else None
+
+
+def _retry_policy(value: Any) -> _RetryPolicy | None:
+    return value if isinstance(value, str) and value in _RETRY_POLICY_VALUES else None
 
 
 def _retry_duration_seconds(value: Any) -> float | None:
@@ -250,6 +256,7 @@ class ScriptTemplate(_Frozen):
     inputs: tuple[InputParameter, ...]
     retry_backoff: RetryBackoff | None = None
     retry_limit: int = 0
+    retry_policy: _RetryPolicy = "OnFailure"
     entrypoint: str | None = None
     """`<module>:<function>` for a Hera runner-constructor script; `None` for an inline script."""
 
@@ -804,8 +811,11 @@ class _Checker:
         location = f"spec.templates[{name}]"
         retry_limit = 0
         retry_backoff = None
+        retry_policy: _RetryPolicy = "OnFailure"
         if "retryStrategy" in template:
             retry_strategy = self.keys(template["retryStrategy"], _RETRY_STRATEGY_KEYS, f"{location}.retryStrategy")
+            if "limit" not in retry_strategy:
+                self.issue(f"{location}.retryStrategy.limit", "an explicit limit is required for bounded local retries")
             parsed_retry_limit = _retry_limit(retry_strategy.get("limit", 0))
             if parsed_retry_limit is None:
                 self.issue(
@@ -814,6 +824,15 @@ class _Checker:
                 )
             else:
                 retry_limit = parsed_retry_limit
+            if "retryPolicy" in retry_strategy:
+                parsed_retry_policy = _retry_policy(retry_strategy["retryPolicy"])
+                if parsed_retry_policy is None:
+                    self.issue(
+                        f"{location}.retryStrategy.retryPolicy",
+                        "expected Always, OnError, or OnFailure; OnTransientError is not supported",
+                    )
+                else:
+                    retry_policy = parsed_retry_policy
             if "backoff" in retry_strategy:
                 backoff_location = f"{location}.retryStrategy.backoff"
                 raw_backoff = self.keys(retry_strategy["backoff"], _RETRY_BACKOFF_KEYS, backoff_location)
@@ -850,7 +869,7 @@ class _Checker:
             self.issue(f"{location}.script.source", "script has no source")
             return None
         if "args" in script:
-            return self.runner_script(name, script, source, inputs, retry_limit, retry_backoff)
+            return self.runner_script(name, script, source, inputs, retry_limit, retry_backoff, retry_policy)
         try:
             compile(source, f"<template {name}>", "exec")
         except SyntaxError as error:
@@ -876,6 +895,7 @@ class _Checker:
             inputs=inputs,
             retry_limit=retry_limit,
             retry_backoff=retry_backoff,
+            retry_policy=retry_policy,
         )
 
     def runner_script(
@@ -886,6 +906,7 @@ class _Checker:
         inputs: tuple[InputParameter, ...],
         retry_limit: int,
         retry_backoff: RetryBackoff | None,
+        retry_policy: _RetryPolicy,
     ) -> ScriptTemplate | None:
         """Check a script made by Hera's runner constructor, the only form with `args` that can run locally."""
         location = f"spec.templates[{name}].script"
@@ -908,6 +929,7 @@ class _Checker:
             entrypoint=entrypoint,
             retry_limit=retry_limit,
             retry_backoff=retry_backoff,
+            retry_policy=retry_policy,
         )
 
     def arguments(self, value: Any, location: str) -> dict[str, str]:

@@ -13,6 +13,7 @@ from hera.workflows.models import Backoff
 
 @script(
     retry_strategy=RetryStrategy(
+        retry_policy="Always",
         limit="2",
         backoff=Backoff(duration="1ms", factor="2", max_duration="10m", cap="1500us"),
     )

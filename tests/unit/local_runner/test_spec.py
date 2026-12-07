@@ -197,6 +197,7 @@ def test_script_retry_strategy_backoff_parses_argo_duration_fields():
     assert backoff.factor == 2
     assert backoff.cap_seconds == pytest.approx(0.0015)
     assert backoff.max_duration_seconds == pytest.approx(600)
+    assert plan.scripts["retry-script"].retry_policy == "Always"
 
 
 def test_script_retry_strategy_requires_a_valid_bounded_backoff():
@@ -212,6 +213,19 @@ def test_script_retry_strategy_requires_a_valid_bounded_backoff():
 
     assert any(location.endswith(".retryStrategy.backoff.duration") for location in locations)
     assert any(location.endswith(".retryStrategy.backoff") for location in locations)
+
+
+def test_script_retry_strategy_requires_a_bounded_limit_and_supported_policy():
+    manifest = hera_retry_strategy.workflow.to_dict()
+    script_template = template(manifest, "retry-script")
+    script_template["retryStrategy"].pop("limit")
+    script_template["retryStrategy"]["retryPolicy"] = "OnTransientError"
+
+    issues = plan_issues(manifest)
+    locations = [issue.location for issue in issues]
+
+    assert any(location.endswith(".retryStrategy.limit") for location in locations)
+    assert any(location.endswith(".retryStrategy.retryPolicy") for location in locations)
 
 
 def test_steps_when_supports_prior_step_results_inputs_workflow_parameters_and_items():

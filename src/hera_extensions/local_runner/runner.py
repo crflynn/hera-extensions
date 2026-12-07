@@ -705,9 +705,20 @@ class _Run:
                 source = templating.substitute(script.source, source_values)
             retry_started = time.monotonic()
             for attempt in range(script.retry_limit + 1):
-                outcome = self.executor.run(source, self.run_dir.joinpath(*scope.path, node.name))
-                if outcome.exit_code == 0 or attempt == script.retry_limit:
-                    break
+                retry_error = None
+                try:
+                    outcome = self.executor.run(source, self.run_dir.joinpath(*scope.path, node.name))
+                except Exception as error:
+                    retry_error = error
+                    if script.retry_policy not in {"Always", "OnError"} or attempt == script.retry_limit:
+                        raise
+                else:
+                    if (
+                        outcome.exit_code == 0
+                        or attempt == script.retry_limit
+                        or script.retry_policy == "OnError"
+                    ):
+                        break
                 backoff = script.retry_backoff
                 if backoff is None:
                     continue
@@ -716,6 +727,8 @@ class _Run:
                     backoff.max_duration_seconds is not None
                     and time.monotonic() - retry_started + delay >= backoff.max_duration_seconds
                 ):
+                    if retry_error is not None:
+                        raise retry_error
                     break
                 if delay > 0:
                     time.sleep(delay)
