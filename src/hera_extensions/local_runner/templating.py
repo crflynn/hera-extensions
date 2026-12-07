@@ -1,7 +1,6 @@
 """The subset of Argo `{{...}}` variable substitution that the runner supports.
 
-Supported references:
-
+- `item` in the arguments of a Steps task expanded by static `withItems` (strings as-is, objects as JSON)
 - `inputs.parameters.<name>`
 - `workflow.parameters.<name>`
 - `tasks.<name>.outputs.result` in DAG templates

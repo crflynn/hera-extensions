@@ -454,7 +454,7 @@ class _Run:
         try:
             context = scope.context(self.parameters)
             if node.item is not None:
-                context["item"] = node.item
+                context["item"] = templating.parameter_value(node.item)
             if node.when is not None:
                 result = context[node.when.reference]
                 matches = result == node.when.value

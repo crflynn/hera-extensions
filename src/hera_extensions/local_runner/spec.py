@@ -98,7 +98,7 @@ class Node(_Frozen):
     dependencies: frozenset[str]
     depends: tuple[DependsToken, ...] | None = None
     when: WhenCondition | None = None
-    item: str | None = None
+    item: str | dict[str, str] | None = None
 
 
 class GraphTemplate(_Frozen):
@@ -523,8 +523,17 @@ class _Checker:
                 arguments = self.arguments(step.get("arguments", {}), f"{step_location}.arguments")
                 if "withItems" in step:
                     items = step["withItems"]
-                    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
-                        self.issue(f"{step_location}.withItems", "only a static list of strings is supported")
+                    string_items = isinstance(items, list) and all(isinstance(item, str) for item in items)
+                    object_items = isinstance(items, list) and all(
+                        isinstance(item, Mapping)
+                        and all(isinstance(key, str) and isinstance(value, str) for key, value in item.items())
+                        for item in items
+                    )
+                    if not (string_items or object_items):
+                        self.issue(
+                            f"{step_location}.withItems",
+                            "only a static list of strings or string-valued objects is supported",
+                        )
                         continue
                     expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
                 else:

@@ -123,13 +123,16 @@ def test_hera_status_callbacks_run_for_matching_task_result(workflow, phase, sel
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
-def test_hera_static_string_fanout_runs_each_item(executor):
+def test_hera_static_fanout_runs_each_item(executor):
     result = run(hera_static_fanout.workflow, executor=executor, max_parallel=1)
 
     assert result.succeeded
     assert result.tasks["print-message-loop-with-items-list[0]"].result == "hello world"
     assert result.tasks["print-message-loop-with-items-list[1]"].result == "goodbye world"
     assert result.tasks["print-message-loop-with-items-list[0]"].inputs == {"message": "hello world"}
+    assert result.tasks["print-message-loop-with-items-dict[0]"].result == "{'message': 'hello world'}"
+    assert result.tasks["print-message-loop-with-items-dict[1]"].result == "{'message': 'goodbye world'}"
+    assert result.tasks["print-message-loop-with-items-dict[0]"].inputs == {"message": '{"message": "hello world"}'}
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
