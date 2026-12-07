@@ -21,19 +21,21 @@ It never ignores a field without telling you.
 | DAG Script task `when` comparing a task result, DAG input, or declared workflow parameter to a string literal with `==` or `!=` | Supported subset |
 | Steps `withItems` over static lists that may mix supported scalar values and objects with supported scalar fields | Supported subset |
 | Steps `withSequence` with static integer bounds and at most 10,000 items | Supported subset |
-| DAG `withItems` over non-empty static lists of supported values; dependent `.Succeeded`, `.AnySucceeded`, and `.AllFailed` conditions aggregate across items | Supported subset |
-| DAG `withSequence` with non-empty static bounds, supported integer formatting, and at most 10,000 items; dependent `.Succeeded`, `.AnySucceeded`, and `.AllFailed` conditions aggregate across items | Supported subset |
-| DAG `withParam` over non-empty literal JSON arrays of supported values; dependent `.Succeeded`, `.AnySucceeded`, and `.AllFailed` conditions aggregate across items | Supported subset |
+| DAG `withItems` over non-empty static lists of supported values; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
+| DAG `withSequence` with non-empty static bounds, supported integer formatting, and at most 10,000 items; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
+| DAG `withParam` over non-empty literal JSON arrays of supported values; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
 | Steps `withParam` over literal JSON arrays of supported values | Supported subset |
-| DAG fan-out `depends` for `.AnySucceeded` or `.AllFailed` | Supported subset |
-| `depends` statuses other than `.Succeeded`, `.AnySucceeded`, and `.AllFailed` on DAG fan-outs, dynamic DAG `withParam`/`withSequence`, unsupported or dynamic Steps `withItems`/`withSequence`/`withParam`, expression tags (`{{=...}}`), other `when` sources or forms | Phase 2 |
+| DAG fan-out `depends` for `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, or `.Errored` | Supported subset |
+| `depends` statuses other than `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` on DAG fan-outs, dynamic DAG `withParam`/`withSequence`, unsupported or dynamic Steps `withItems`/`withSequence`/`withParam`, expression tags (`{{=...}}`), other `when` sources or forms | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | Not supported |
 | WorkflowTemplate, ClusterWorkflowTemplate, CronWorkflow | Not supported |
 
-For a DAG fan-out, `.AnySucceeded` matches if at least one item succeeds; `.AllFailed` matches only if every item fails.
-Other aggregate statuses remain unsupported.
+For a DAG fan-out, `.Succeeded` matches when no item fails or errors; skipped and omitted items do not make the group fail.
+`.Failed` matches when at least one item fails and no item errors; `.Errored` matches when at least one item errors.
+`.AnySucceeded` matches if at least one item succeeds; `.AllFailed` matches only if every item fails.
+Argo gives `Error` precedence over `Failed` for a mixed group, so `.Errored` is true and `.Failed` is false.
 
 The phases refer to the feature phases in the [PRD](../../../design/prd.md).
 

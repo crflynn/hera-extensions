@@ -233,16 +233,17 @@ def test_dag_with_param_rejects_dynamic_values():
     assert any(issue.location.endswith(".withParam") for issue in issues)
 
 
-def test_dag_fanout_rejects_non_success_status_dependencies():
+def test_dag_fanout_rejects_unsupported_status_dependencies():
     manifest = hera_static_dag_with_items.workflow.to_dict()
     dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
     task = next(task for task in dag["dag"]["tasks"] if task["name"] == "finish")
-    task["depends"] = "scalar-items.Failed"
+    task["depends"] = "scalar-items.Skipped"
 
     issues = plan_issues(manifest)
 
     assert any(
-        "DAG fan-out dependencies support only .Succeeded, .AnySucceeded, or .AllFailed" in issue.message
+        "DAG fan-out dependencies support only .Succeeded, .AnySucceeded, .AllFailed, .Failed, or .Errored"
+        in issue.message
         for issue in issues
     )
 

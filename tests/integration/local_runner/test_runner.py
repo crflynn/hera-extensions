@@ -233,7 +233,7 @@ def test_hera_static_dag_with_sequence_expands_bounds_and_format(executor):
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
-def test_hera_dag_fanout_any_succeeded_and_all_failed(executor):
+def test_hera_dag_fanout_aggregate_statuses(executor):
     result = run(hera_dag_fanout_statuses.workflow, executor=executor, max_parallel=1)
 
     assert result.phase is Phase.FAILED
@@ -241,8 +241,21 @@ def test_hera_dag_fanout_any_succeeded_and_all_failed(executor):
     assert result.tasks["some-succeed[1]"].phase is Phase.SUCCEEDED
     assert result.tasks["all-fail[0]"].phase is Phase.FAILED
     assert result.tasks["all-fail[1]"].phase is Phase.FAILED
+    assert result.tasks["failed-items[0]"].phase is Phase.FAILED
+    assert result.tasks["failed-items[1]"].phase is Phase.SUCCEEDED
+    assert result.tasks["errored-items[0]"].phase is Phase.SUCCEEDED
+    assert result.tasks["errored-items[1]"].phase is Phase.SUCCEEDED
+    assert result.tasks["mixed-items[0]"].phase is Phase.FAILED
+    assert result.tasks["mixed-items[1]"].phase is Phase.SUCCEEDED
+    assert result.tasks["skipped-items[0]"].phase is Phase.SKIPPED
+    assert result.tasks["skipped-items[1]"].phase is Phase.SKIPPED
     assert result.tasks["any-succeeded"].result == "any succeeded"
     assert result.tasks["all-failed"].result == "all failed"
+    assert result.tasks["failed"].result == "failed"
+    assert result.tasks["errored"].phase is Phase.OMITTED
+    assert result.tasks["mixed-errored"].phase is Phase.OMITTED
+    assert result.tasks["mixed-failed"].result == "mixed failed"
+    assert result.tasks["skipped-succeeded"].result == "skipped succeeded"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

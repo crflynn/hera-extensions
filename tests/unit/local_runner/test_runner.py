@@ -11,6 +11,7 @@ from fixtures.workflows import dag_parallel_tasks
 from fixtures.workflows import dag_task_failure
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_complex_deps
+from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import inline_script_return
 from fixtures.workflows import nested_dag
 from fixtures.workflows import nested_failure
@@ -117,12 +118,31 @@ class ErrorOnTaskExecutor(FakeExecutor):
         return super().run(source, task_dir)
 
 
+class ErrorOnFanoutItemsExecutor(FakeExecutor):
+    def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+        if task_dir.name in {"errored-items[0]", "mixed-items[1]"}:
+            raise OSError("executor could not start task")
+        return super().run(source, task_dir)
+
+
 def test_errored_dependency_runs_recovery_task():
     result = run(hera_complex_deps.workflow, executor=ErrorOnTaskExecutor(), max_parallel=1)
 
     assert result.phase is Phase.FAILED
     assert result.tasks["b"].phase is Phase.ERROR
     assert result.tasks["after-errored"].phase is Phase.SUCCEEDED
+
+
+def test_dag_fanout_errored_statuses_and_mixed_failure_precedence():
+    executor = ErrorOnFanoutItemsExecutor(exit_codes={"mixed-items[0]": 1})
+    result = run(hera_dag_fanout_statuses.workflow, executor=executor, max_parallel=1)
+
+    assert result.tasks["errored-items[0]"].phase is Phase.ERROR
+    assert result.tasks["errored"].phase is Phase.SUCCEEDED
+    assert result.tasks["mixed-items[0]"].phase is Phase.FAILED
+    assert result.tasks["mixed-items[1]"].phase is Phase.ERROR
+    assert result.tasks["mixed-errored"].phase is Phase.SUCCEEDED
+    assert result.tasks["mixed-failed"].phase is Phase.OMITTED
 
 
 def test_steps_failure_finishes_the_group_and_omits_later_groups():

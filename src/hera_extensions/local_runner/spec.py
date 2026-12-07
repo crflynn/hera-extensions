@@ -303,13 +303,39 @@ class _Checker:
                 expanded.append(token)
                 continue
             if token.phase == "Succeeded":
-                phase, operator = "Succeeded", "and"
-            elif token.phase == "AnySucceeded":
+                # Argo group phases treat skipped and omitted items as non-failures.
+                for index, name in enumerate(expanded_names[token.task]):
+                    expanded.append(DependsToken(kind="status", task=name, phase="Failed"))
+                    expanded.append(DependsToken(kind="not"))
+                    expanded.append(DependsToken(kind="status", task=name, phase="Errored"))
+                    expanded.append(DependsToken(kind="not"))
+                    expanded.append(DependsToken(kind="and"))
+                    if index:
+                        expanded.append(DependsToken(kind="and"))
+                continue
+            if token.phase == "Failed":
+                for index, name in enumerate(expanded_names[token.task]):
+                    expanded.append(DependsToken(kind="status", task=name, phase="Failed"))
+                    if index:
+                        expanded.append(DependsToken(kind="or"))
+                for index, name in enumerate(expanded_names[token.task]):
+                    expanded.append(DependsToken(kind="status", task=name, phase="Errored"))
+                    if index:
+                        expanded.append(DependsToken(kind="or"))
+                expanded.append(DependsToken(kind="not"))
+                expanded.append(DependsToken(kind="and"))
+                continue
+            if token.phase == "AnySucceeded":
                 phase, operator = "Succeeded", "or"
             elif token.phase == "AllFailed":
                 phase, operator = "Failed", "and"
+            elif token.phase == "Errored":
+                phase, operator = "Errored", "or"
             else:
-                self.issue(location, "DAG fan-out dependencies support only .Succeeded, .AnySucceeded, or .AllFailed")
+                self.issue(
+                    location,
+                    "DAG fan-out dependencies support only .Succeeded, .AnySucceeded, .AllFailed, .Failed, or .Errored",
+                )
                 return None
             for index, name in enumerate(expanded_names[token.task]):
                 expanded.append(DependsToken(kind="status", task=name, phase=phase))
