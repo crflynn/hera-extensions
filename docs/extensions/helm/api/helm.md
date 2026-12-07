@@ -4,38 +4,27 @@
 You can concatenate either expression with ordinary strings; Python returns a plain `str` that retains the template source.
 
 ```python
-from hera.workflows import CronWorkflow, Parameter, Workflow, WorkflowTemplate
-from hera.workflows.models.io.argoproj.workflow.v1alpha1 import WorkflowTemplateRef
+from hera.workflows import Parameter, Workflow
 
 from hera_extensions.helm import ArgoExpression, CronWorkflowTemplate, HelmExpression
 
 workflow = Workflow(name="manual")
 workflow_source = workflow.to_yaml()
 
-workflow_template = WorkflowTemplate(
+cron_template = CronWorkflowTemplate(
     name="hello",
+    schedules=["0 * * * *"],
+    entrypoint="main",
     arguments=[
         Parameter(name="image", value=HelmExpression(".Values.image")),
         Parameter(name="message", value=ArgoExpression("workflow.parameters.message")),
     ],
 )
-template_source = workflow_template.to_yaml()
-
-cron_workflow = CronWorkflow(
-    name="hello-schedule",
-    schedules=["0 * * * *"],
-    workflow_template_ref=WorkflowTemplateRef(name="hello"),
-)
-cron_template = CronWorkflowTemplate(
-    name=workflow_template.name,
-    arguments=workflow_template.arguments,
-    cron_workflow=cron_workflow,
-)
 combined_source = cron_template.to_yaml()
 ```
 
-`HelmExpression(".Values.image").to_helm()` returns `{{ .Values.image }}`.
-`ArgoExpression("workflow.parameters.message").to_helm()` returns:
+`HelmExpression(".Values.image")` stores `{{ .Values.image }}` as its string value.
+`ArgoExpression("workflow.parameters.message")` stores:
 
 ```text
 {{ `{{workflow.parameters.message}}` }}
@@ -46,9 +35,9 @@ Helm emits that Argo expression as the literal `{{workflow.parameters.message}}`
 ## Why `CronWorkflowTemplate` exists
 
 The Argo UI lets users submit a WorkflowTemplate and set its parameters, but it does not let users set CronWorkflow parameters in the same way.
-`CronWorkflowTemplate` subclasses Hera's `WorkflowTemplate` and adds a `CronWorkflow` that references it.
-Its `to_yaml()` method emits both resources as separate YAML documents, so the UI-facing template and scheduled workflow stay together in one file.
-Use the inherited WorkflowTemplate fields to define the template and `cron_workflow` to set its schedule.
+`CronWorkflowTemplate` subclasses Hera's `CronWorkflow` and builds a `WorkflowTemplate` from its workflow fields when `to_yaml()` runs.
+The object's `name` sets both resource names and the generated `workflowTemplateRef.name`; use `schedules` and the workflow fields to define the schedule and template.
+The YAML contains the WorkflowTemplate and its referencing CronWorkflow as separate documents.
 
 ::: hera_extensions.helm.Expression
 

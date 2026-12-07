@@ -1,36 +1,45 @@
-"""A WorkflowTemplate subclass that also emits a scheduled CronWorkflow."""
+"""A CronWorkflow subclass that also emits its referenced WorkflowTemplate."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import fields
 
 from hera.workflows import CronWorkflow
 from hera.workflows import WorkflowTemplate
+from hera.workflows.models.io.argoproj.workflow.v1alpha1 import WorkflowTemplateRef
+from hera.workflows.models.io.k8s.apimachinery.pkg.apis.meta.v1 import ObjectMeta
 
 
-@dataclass(kw_only=True)
-class CronWorkflowTemplate(WorkflowTemplate):
-    """A Hera WorkflowTemplate that serializes with its referencing CronWorkflow."""
-
-    cron_workflow: CronWorkflow
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        self.kind = "WorkflowTemplate"
+class CronWorkflowTemplate(CronWorkflow):
+    """A Hera CronWorkflow that also renders its referenced WorkflowTemplate."""
 
     def to_yaml(self) -> str:
-        """Render this WorkflowTemplate and its CronWorkflow as separate YAML documents."""
+        """Render the referenced WorkflowTemplate and this CronWorkflow as YAML documents."""
         template_name = self.name
-        template_ref = self.cron_workflow.workflow_template_ref
-        reference_name = (
-            template_ref.get("name") if isinstance(template_ref, dict) else getattr(template_ref, "name", None)
-        )
-        if not template_name or reference_name != template_name:
-            raise ValueError(
-                "cron_workflow.workflow_template_ref.name must match workflow_template.name "
-                f"(expected {template_name!r}, got {reference_name!r})"
-            )
+        if not template_name:
+            raise ValueError("name is required to render a WorkflowTemplate")
 
-        workflow_template_yaml = super().to_yaml().rstrip()
-        cron_workflow_yaml = self.cron_workflow.to_yaml().lstrip()
+        template_fields = fields(WorkflowTemplate)
+        workflow_template_kwargs = {
+            field.name: getattr(self, field.name)
+            for field in template_fields
+            if field.name not in {"name", "status", "workflow_template_ref"}
+        }
+        workflow_template_kwargs["kind"] = "WorkflowTemplate"
+        workflow_template = WorkflowTemplate(name=template_name, **workflow_template_kwargs)
+
+        template_field_names = {field.name for field in template_fields}
+        cron_field_names = {field.name for field in fields(CronWorkflow)} - template_field_names
+        cron_metadata_fields = set(ObjectMeta.model_fields) | {"api_version", "kind"}
+        cron_workflow_kwargs = {
+            field.name: getattr(self, field.name)
+            for field in fields(CronWorkflow)
+            if field.name in cron_metadata_fields | cron_field_names
+        }
+        cron_workflow_kwargs["workflow_template_ref"] = WorkflowTemplateRef(name=template_name)
+        cron_workflow_kwargs["kind"] = "CronWorkflow"
+        cron_workflow = CronWorkflow(**cron_workflow_kwargs)
+
+        workflow_template_yaml = workflow_template.to_yaml().rstrip()
+        cron_workflow_yaml = cron_workflow.to_yaml().lstrip()
         return f"{workflow_template_yaml}\n---\n{cron_workflow_yaml}"

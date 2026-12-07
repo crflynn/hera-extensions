@@ -2,16 +2,9 @@
 
 from __future__ import annotations
 
-from abc import ABC
-from abc import abstractmethod
 
-
-class Expression(str, ABC):
+class Expression(str):
     """A template expression represented as Helm chart source."""
-
-    @abstractmethod
-    def to_helm(self) -> str:
-        """Return the expression as source for a Helm chart."""
 
     def __copy__(self) -> Expression:
         """Return this immutable expression unchanged when copied."""
@@ -30,10 +23,6 @@ class HelmExpression(Expression):
         body = expression.strip()
         return super().__new__(cls, f"{{{{ {body} }}}}")
 
-    def to_helm(self) -> str:
-        """Return this Helm expression in chart source."""
-        return str(self)
-
 
 class ArgoExpression(Expression):
     """An Argo expression escaped from Helm evaluation."""
@@ -41,7 +30,3 @@ class ArgoExpression(Expression):
     def __new__(cls, expression: str) -> ArgoExpression:
         body = expression.strip()
         return super().__new__(cls, "{{ `" + "{{" + body + "}}" + "` }}")
-
-    def to_helm(self) -> str:
-        """Return Helm source that renders the Argo expression as literal text."""
-        return str(self)

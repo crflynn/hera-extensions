@@ -8,10 +8,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from hera.workflows import CronWorkflow
 from hera.workflows import Parameter
 from hera.workflows import WorkflowTemplate
-from hera.workflows.models.io.argoproj.workflow.v1alpha1 import WorkflowTemplateRef
 
 from hera_extensions.helm import ArgoExpression
 from hera_extensions.helm import CronWorkflowTemplate
@@ -61,25 +59,22 @@ def test_helm_resolves_helm_expression_and_preserves_argo_expression(tmp_path):
 
 
 def test_helm_renders_cron_workflow_template_as_two_resources(tmp_path):
-    cron_workflow = CronWorkflow(
-        name="expression-check-schedule",
-        schedules=["0 * * * *"],
-        workflow_template_ref=WorkflowTemplateRef(name="expression-check"),
-    )
     workflow_template = CronWorkflowTemplate(
         name="expression-check",
+        schedules=["0 * * * *"],
         arguments=[
             Parameter(name="helm-image", value=HelmExpression(".Values.image")),
             Parameter(name="argo-image", value=ArgoExpression("workflow.parameters.image")),
         ],
-        cron_workflow=cron_workflow,
     )
 
     rendered = render_chart(tmp_path, workflow_template.to_yaml())
     resources = {document["kind"]: document for document in rendered}
 
     assert set(resources) == {"WorkflowTemplate", "CronWorkflow"}
-    assert resources["CronWorkflow"]["spec"]["workflowSpec"]["workflowTemplateRef"]["name"] == "expression-check"
+    assert resources["WorkflowTemplate"]["metadata"]["name"] == "expression-check"
+    assert resources["CronWorkflow"]["metadata"]["name"] == "expression-check"
+    assert resources["CronWorkflow"]["spec"]["workflowSpec"] == {"workflowTemplateRef": {"name": "expression-check"}}
     assert parameter_values(resources["WorkflowTemplate"]) == {
         "helm-image": "example/image:1.0",
         "argo-image": "{{workflow.parameters.image}}",

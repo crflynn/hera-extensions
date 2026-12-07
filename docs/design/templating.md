@@ -32,8 +32,8 @@ The extension therefore emits a WorkflowTemplate for UI submissions and a CronWo
 ## Proposed API and rendering
 
 Define an `Expression` base type and child types named `HelmExpression` and `ArgoExpression`.
-`HelmExpression.to_helm()` adds the required whitespace around its Helm expression.
-`ArgoExpression.to_helm()` must emit Helm template syntax that outputs the Argo expression as literal text, so Helm does not evaluate the Argo expression as a Helm action.
+`HelmExpression` stores a Helm expression with the required whitespace around its body.
+`ArgoExpression` stores Helm template syntax that emits the Argo expression as literal text, so Helm does not evaluate the Argo expression as a Helm action.
 For example, Helm source can use `{{ `{{workflow.parameters.image}}` }}` to produce the literal Argo expression `{{workflow.parameters.image}}`.
 The Helm delimiters in that escape syntax have exactly one space on the inside, while the resulting Argo delimiters have no inner whitespace.
 
@@ -43,16 +43,14 @@ The renderer must not normalize whitespace within either expression body.
 Use child classes at the boundary where values enter Hera's manifest fields, rather than rewriting a completed YAML string with regular expressions.
 That keeps the expression's dialect explicit until serialization and avoids treating arbitrary braces in scripts or strings as templates.
 
-`HelmExpression` and `ArgoExpression` are string subclasses whose rendered Helm source can be passed directly to Hera fields.
-Hera's `to_yaml()` method serializes those values; `CronWorkflowTemplate` subclasses Hera's `WorkflowTemplate` and adds a `CronWorkflow` field.
+`HelmExpression` and `ArgoExpression` are string subclasses whose values contain the complete Helm chart source.
 
 ## `CronWorkflowTemplate` composition
 
-`CronWorkflowTemplate` subclasses Hera's `WorkflowTemplate` and adds a `CronWorkflow` field.
-This keeps the UI-facing template definition on the same object as the schedule that references it.
-Its `to_yaml()` method renders the inherited WorkflowTemplate as the first YAML document and the referenced CronWorkflow as the second.
-The two Kubernetes resources must have a valid `workflowSpec.workflowTemplateRef` relationship.
-The method fails clearly if the CronWorkflow does not reference this template's name.
+`CronWorkflowTemplate` subclasses Hera's `CronWorkflow` and builds a `WorkflowTemplate` from its workflow fields when `to_yaml()` runs.
+The object's `name` sets both resource names and the generated `workflowTemplateRef.name`.
+Its `to_yaml()` method renders the WorkflowTemplate first and the CronWorkflow second; the latter references the generated template.
+The method fails clearly if `name` is missing.
 
 The WorkflowTemplate is the UI-facing resource: users can submit it from the Argo UI and set its parameters there.
 The CronWorkflow provides scheduled runs and references the same template.
@@ -63,7 +61,7 @@ The Python composition avoids asking users to maintain two independent workflow 
 1. Confirm Hera's supported WorkflowTemplate and CronWorkflow constructors, build methods, YAML serializers, and parameter models with the pinned dependency range.
 1. Define the expression base class and dialect-specific child classes, including their exact string rendering contract.
 1. Use the expression values directly in Hera fields and preserve Hera's YAML structure and quoting; do not perform blanket brace replacement.
-1. Implement `CronWorkflowTemplate` as a Hera `WorkflowTemplate` subclass with a `CronWorkflow` field; validate the reference and emit both resources with `to_yaml()`.
+1. Implement `CronWorkflowTemplate` as a Hera `CronWorkflow` subclass that creates the referenced WorkflowTemplate during serialization; validate the reference and emit both resources with `to_yaml()`.
 1. Add examples showing Argo-only expressions, Helm-only expressions, both expression types in one manifest, and a UI-parameterizable CronWorkflowTemplate.
 1. Document that generated YAML contains two resources and that CronWorkflow parameters are set through the WorkflowTemplate in the UI, not through the CronWorkflow editor.
 
@@ -75,7 +73,7 @@ The Python composition avoids asking users to maintain two independent workflow 
 - Ordinary text containing braces is not rewritten as a template expression.
 - `CronWorkflowTemplate` emits exactly two YAML documents: the referenced WorkflowTemplate followed by its CronWorkflow.
 - The generated CronWorkflow refers to the emitted WorkflowTemplate, and the WorkflowTemplate exposes the intended input parameters.
-- Invalid or mismatched resource references produce a clear error before serialization.
+- A missing `CronWorkflowTemplate.name` produces a clear error before serialization.
 - Tests parse the emitted YAML as two documents and verify the resource kinds, names, reference, parameters, and exact expression strings.
 
 ## Risks and decisions to resolve
