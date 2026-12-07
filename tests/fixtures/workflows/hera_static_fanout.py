@@ -47,3 +47,15 @@ with Workflow(generate_name="hera-static-fanout-", entrypoint="loop-example") as
             arguments={"message": "{{item}}"},
             with_items=["hello", 3, True, 1.5],
         )
+# Hera's builder rejects mixed dictionary/scalar lists; adapt a generated manifest to cover Argo's item shape.
+mixed_items_workflow = workflow.to_dict()
+loop_template = next(
+    template for template in mixed_items_workflow["spec"]["templates"] if template["name"] == "loop-example"
+)
+mixed_scalar_step = next(
+    step
+    for group in loop_template["steps"]
+    for step in group
+    if step["name"] == "print-message-loop-with-items-mixed-scalars"
+)
+mixed_scalar_step["withItems"] = ["hello", 3, True, 1.5, {"message": "world"}, 2]

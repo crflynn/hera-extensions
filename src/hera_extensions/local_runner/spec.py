@@ -532,15 +532,17 @@ class _Checker:
                 arguments = self.arguments(step.get("arguments", {}), f"{step_location}.arguments")
                 if "withItems" in step:
                     items = step["withItems"]
-                    scalar_items = isinstance(items, list) and all(_is_supported_item_scalar(item) for item in items)
-                    object_items = isinstance(items, list) and all(
-                        isinstance(item, Mapping)
-                        and all(
-                            isinstance(key, str) and _is_supported_item_scalar(value) for key, value in item.items()
+                    supported_items = isinstance(items, list) and all(
+                        _is_supported_item_scalar(item)
+                        or (
+                            isinstance(item, Mapping)
+                            and all(
+                                isinstance(key, str) and _is_supported_item_scalar(value) for key, value in item.items()
+                            )
                         )
                         for item in items
                     )
-                    if not (scalar_items or object_items):
+                    if not supported_items:
                         self.issue(
                             f"{step_location}.withItems",
                             "only static lists of supported scalar values or objects with "

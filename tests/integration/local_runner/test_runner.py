@@ -162,6 +162,17 @@ def test_hera_static_fanout_runs_each_item(executor):
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_static_fanout_mixes_scalars_and_objects(executor):
+    result = run(hera_static_fanout.mixed_items_workflow, executor=executor, max_parallel=1)
+
+    assert result.succeeded
+    assert result.tasks["print-message-loop-with-items-mixed-scalars[4]"].inputs == {"message": '{"message": "world"}'}
+    assert result.tasks["print-message-loop-with-items-mixed-scalars[4]"].result == "{'message': 'world'}"
+    assert result.tasks["print-message-loop-with-items-mixed-scalars[5]"].inputs == {"message": "2"}
+    assert result.tasks["print-message-loop-with-items-mixed-scalars[5]"].result == "2"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
 def test_hera_maps_static_item_fields_to_script_arguments(executor):
     result = run(hera_item_field_mapping.workflow, executor=executor)
 
