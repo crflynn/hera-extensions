@@ -1,5 +1,6 @@
 """Runner behavior with a fake executor, so no task code runs."""
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -12,6 +13,7 @@ from fixtures.workflows import dag_task_failure
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import hera_dag_fanout_statuses
+from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import inline_script_return
 from fixtures.workflows import nested_dag
 from fixtures.workflows import nested_failure
@@ -66,6 +68,20 @@ class FakeExecutor:
         """Return the source of the task whose directory ends with `suffix`, such as `outer/inner`."""
         (source,) = [self.sources_in_order[i] for i, path in enumerate(self.dirs) if path.as_posix().endswith(suffix)]
         return source
+
+
+class OutputExecutor(FakeExecutor):
+    """Return explicit stdout for selected producer tasks."""
+
+    def __init__(self, outputs: dict[str, str]):
+        super().__init__()
+        self.outputs = outputs
+
+    def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+        outcome = super().run(source, task_dir)
+        if task_dir.name not in self.outputs:
+            return outcome
+        return ProcessOutcome(exit_code=outcome.exit_code, stdout=self.outputs[task_dir.name], stderr=outcome.stderr)
 
 
 def test_dependencies_start_after_prerequisites():
@@ -143,6 +159,37 @@ def test_dag_fanout_errored_statuses_and_mixed_failure_precedence():
     assert result.tasks["mixed-items[1]"].phase is Phase.ERROR
     assert result.tasks["mixed-errored"].phase is Phase.SUCCEEDED
     assert result.tasks["mixed-failed"].phase is Phase.OMITTED
+
+
+@pytest.mark.parametrize(
+    ("output", "message"),
+    [
+        ("not-json", "not valid JSON"),
+        (json.dumps([0] * 10_001), "cannot contain more than 10,000 items"),
+    ],
+)
+def test_dynamic_with_param_rejects_invalid_or_oversized_results(output, message):
+    executor = OutputExecutor({"generate": output, "generate-all-fail": "[]"})
+
+    result = run(hera_dynamic_dag_fanout.workflow, executor=executor, max_parallel=1)
+
+    task = result.tasks["consume"]
+    assert task.phase is Phase.ERROR
+    assert task.message is not None
+    assert message in task.message
+    assert not any(name.startswith("consume[") for name in result.tasks)
+
+
+def test_dynamic_with_param_empty_result_succeeds_without_matching_item_statuses():
+    executor = OutputExecutor({"generate": "[]", "generate-all-fail": "[]"})
+
+    result = run(hera_dynamic_dag_fanout.workflow, executor=executor, max_parallel=1)
+
+    assert result.succeeded
+    assert result.tasks["consume"].phase is Phase.SUCCEEDED
+    assert result.tasks["all-fail"].phase is Phase.SUCCEEDED
+    assert result.tasks["after-any-succeeded"].phase is Phase.OMITTED
+    assert result.tasks["after-all-failed"].phase is Phase.OMITTED
 
 
 def test_steps_failure_finishes_the_group_and_omits_later_groups():

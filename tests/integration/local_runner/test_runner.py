@@ -13,6 +13,7 @@ from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_diamond
+from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
@@ -204,6 +205,23 @@ def test_hera_static_dag_with_param_fans_out_and_joins_success(executor):
         assert task.inputs == {"value": str(value)}
         assert task.result == f"Received value: {value}!"
     assert result.tasks["finish"].result == "done"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_dynamic_dag_with_param_uses_results_and_group_statuses(executor):
+    result = run(hera_dynamic_dag_fanout.workflow, executor=executor, max_parallel=2)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["consume"].phase is Phase.FAILED
+    assert result.tasks["consume[0]"].result == "hello"
+    assert result.tasks["consume[1]"].result == "world"
+    assert result.tasks["consume[2]"].phase is Phase.FAILED
+    assert result.tasks["after-any-succeeded"].result == "any succeeded"
+    assert result.tasks["after-mixed-all-failed"].phase is Phase.OMITTED
+    assert result.tasks["all-fail"].phase is Phase.FAILED
+    assert result.tasks["all-fail[0]"].phase is Phase.FAILED
+    assert result.tasks["all-fail[1]"].phase is Phase.FAILED
+    assert result.tasks["after-all-failed"].result == "all failed"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

@@ -13,6 +13,7 @@ from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_diamond
+from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
@@ -53,6 +54,7 @@ SUPPORTED = [
     hera_complex_deps,
     hera_item_field_mapping,
     hera_dag_fanout_statuses,
+    hera_dynamic_dag_fanout,
     hera_diamond,
     hera_nested_dag,
     hera_nested_steps,

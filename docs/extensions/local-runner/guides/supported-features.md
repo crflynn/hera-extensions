@@ -23,11 +23,11 @@ It never ignores a field without telling you.
 | Steps `withSequence` with static integer bounds and at most 10,000 items | Supported subset |
 | DAG `withItems` over non-empty static lists of supported values; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
 | DAG `withSequence` with non-empty static bounds, supported integer formatting, and at most 10,000 items; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
-| DAG `withParam` over non-empty literal JSON arrays of supported values; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
+| DAG `withParam` over non-empty literal JSON arrays of supported values or a prior task's JSON-array result with at most 10,000 items; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
 | Steps `withParam` over literal JSON arrays of supported values | Supported subset |
 | DAG fan-out `depends` for `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, or `.Errored` | Supported subset |
 | DAG fan-out `when` comparisons on `{{item}}` or `{{item.<field>}}` using `==` or `!=` | Supported subset |
-| DAG fan-out `depends` statuses other than `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored`; dynamic DAG `withParam`/`withSequence`; unsupported or dynamic Steps `withItems`/`withSequence`/`withParam`; expression tags (`{{=...}}`); other `when` sources or forms | Phase 2 |
+| DAG `depends` statuses other than `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored`; dynamic DAG `withSequence`; unsupported or dynamic Steps `withItems`/`withSequence`/`withParam`; expression tags (`{{=...}}`); other `when` sources or forms | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | Not supported |
@@ -37,6 +37,10 @@ For a DAG fan-out, `.Succeeded` matches when no item fails or errors; skipped an
 `.Failed` matches when at least one item fails and no item errors; `.Errored` matches when at least one item errors.
 `.AnySucceeded` matches if at least one item succeeds; `.AllFailed` matches only if every item fails.
 Argo gives `Error` precedence over `Failed` for a mixed group, so `.Errored` is true and `.Failed` is false.
+
+Dynamic DAG `withParam` accepts only an exact `{{tasks.<name>.outputs.result}}` reference to an ancestor Script task.
+The result must be a JSON array of supported scalar values or flat objects with supported scalar fields, with at most 10,000 items; malformed JSON, unsupported values, or larger arrays produce an `Error` before item tasks start.
+An empty dynamic array creates a successful group; neither `.AnySucceeded` nor `.AllFailed` matches.
 
 The phases refer to the feature phases in the [PRD](../../../design/prd.md).
 
@@ -52,8 +56,8 @@ The phases refer to the feature phases in the [PRD](../../../design/prd.md).
 | `inputs.parameters[]` | `name`, `default`, `description` |
 | `script` | `image`, `command` (`["python"]` or `["python3"]`), `source`, and `args` for runner-constructor scripts only |
 | `dag` | `tasks`, `failFast` |
-| DAG task | `name`, `template`, `arguments`, `depends`, `dependencies`, `when` |
-| Step | `name`, `template`, `arguments`, `withItems` |
+| DAG task | `name`, `template`, `arguments`, `depends`, `dependencies`, `when`, `withItems`, `withParam`, `withSequence` |
+| Step | `name`, `template`, `arguments`, `withItems`, `withParam`, `withSequence` |
 | `arguments.parameters[]` | `name`, `value`, `description` |
 
 A task must pass a value for each input that has no default.
@@ -68,9 +72,9 @@ Spaces inside the braces are allowed.
 | --- | --- | --- |
 | `{{inputs.parameters.<name>}}` | Script source, task arguments in a DAG or Steps template, or a DAG `when` condition | The input value of the template that holds the reference |
 | `{{workflow.parameters.<name>}}` | Script source and task arguments, or a DAG `when` condition | The workflow parameter value |
-| `{{tasks.<name>.outputs.result}}` | DAG task arguments or a task-result `when` comparison | The stdout of an earlier task |
+| `{{tasks.<name>.outputs.result}}` | DAG task arguments, `withParam`, or a task-result `when` comparison | The stdout of an earlier task |
 | `{{steps.<name>.outputs.result}}` | Step arguments | The stdout of a step in an earlier group |
-| `{{item}}` or `{{item.<field>}}` | Task arguments in static fan-outs or `when` on a static DAG fan-out task | The scalar item or its supported object field |
+| `{{item}}` or `{{item.<field>}}` | Arguments in static DAG/Steps fan-outs or dynamic DAG `withParam`; `when` on static DAG fan-outs | The scalar item or its supported object field |
 
 The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `!= value`, `{{workflow.parameters.<name>}} == value` or `!= value`, `{{inputs.parameters.<name>}} == value` or `!= value`, and `{{item}}` or `{{item.<field>}}` comparisons using `==` or `!=` in `when` on static DAG fan-out tasks.
 The value can be an unquoted token or a single- or double-quoted string.
@@ -80,7 +84,7 @@ A task can refer only to the result of a task that it depends on, directly or th
 A step can refer only to a step in an earlier group.
 A reference to a task or step means the one in the same template.
 A task that runs a DAG or Steps template has no `outputs.result`, as in Argo, so the runner rejects a reference to it.
-The runner supports `{{item}}` in arguments to script tasks or steps expanded by static DAG `withItems`, `withParam`, or `withSequence` and Steps `withItems`, `withParam`, or `withSequence`; strings are substituted as-is, while integers, booleans, finite floats, and objects are JSON-encoded.
+The runner supports `{{item}}` in arguments to script tasks or steps expanded by static DAG `withItems`, `withParam`, or `withSequence`, dynamic DAG `withParam`, and Steps `withItems`, `withParam`, or `withSequence`; strings are substituted as-is, while integers, booleans, finite floats, and objects are JSON-encoded.
 For object items, `{{item.<key>}}` maps a matching field to a script argument; string fields pass as-is, while numeric and boolean fields are JSON-encoded.
 
 ## Dependencies and failures

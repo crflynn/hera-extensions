@@ -7,6 +7,7 @@ from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_dag_fanout_statuses
+from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
@@ -255,15 +256,35 @@ def test_steps_with_param_rejects_dynamic_values():
     assert any(issue.location.endswith(".withParam") for issue in issues)
 
 
-def test_dag_with_param_rejects_dynamic_values():
+def test_dag_with_param_accepts_prior_task_result():
     manifest = hera_static_dag_fanout.workflow.to_dict()
     dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
     task = next(task for task in dag["dag"]["tasks"] if task["name"] == "consume")
     task["withParam"] = "{{tasks.generate.outputs.result}}"
 
+    plan, issues = build_plan(load_spec(manifest))
+
+    assert issues == []
+    assert plan.root.nodes["consume"].with_param_from == "generate"
+
+
+def test_dynamic_dag_with_param_uses_prior_task_result():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_fanout.workflow))
+
+    assert issues == []
+    assert plan.root.nodes["consume"].with_param_from == "generate"
+    assert plan.root.nodes["consume"].dependencies == {"generate"}
+
+
+def test_dynamic_dag_with_param_requires_an_ancestor_result():
+    manifest = hera_dynamic_dag_fanout.workflow.to_dict()
+    task = next(task for task in template(manifest, "d")["dag"]["tasks"] if task["name"] == "consume")
+    task.pop("dependencies", None)
+    task.pop("depends", None)
+
     issues = plan_issues(manifest)
 
-    assert any(issue.location.endswith(".withParam") for issue in issues)
+    assert any(issue.location.endswith(".withParam") and "has not run before" in issue.message for issue in issues)
 
 
 def test_dag_fanout_rejects_unsupported_status_dependencies():

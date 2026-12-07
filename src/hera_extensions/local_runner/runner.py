@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import platform
 import sys
 import tempfile
@@ -28,6 +29,7 @@ from hera_extensions.local_runner.results import WorkflowResult
 from hera_extensions.local_runner.spec import GraphTemplate
 from hera_extensions.local_runner.spec import Node
 from hera_extensions.local_runner.spec import Plan
+from hera_extensions.local_runner.spec import _is_supported_item_list
 from hera_extensions.local_runner.spec import build_plan
 from hera_extensions.local_runner.spec import load_spec
 from hera_extensions.logging import logger
@@ -38,6 +40,7 @@ from hera_extensions.validation import validate as validate_static
 DEFAULT_MAX_PARALLEL = 4
 MAX_RESULT_BYTES = 256 * 1024
 """Argo keeps at most the last 256 kB of a script's stdout as `outputs.result`."""
+MAX_DYNAMIC_FANOUT_ITEMS = 10_000
 
 
 def validate(workflow: Any, *, validation: ValidationSettings | None = None) -> list[Issue]:
@@ -186,6 +189,7 @@ class _Scope:
         self.running: set[str] = set()
         self.results: dict[str, TaskResult] = {}
         self.children: dict[str, _Scope] = {}
+        self.dynamic_fanouts: dict[str, tuple[Node, tuple[str, ...]]] = {}
         self.stop_scheduling = False
         self.started = time.monotonic()
 
@@ -202,6 +206,43 @@ class _Scope:
         logger.info("task %r %s", result.name, result.phase.value.lower())
         if result.phase in (Phase.FAILED, Phase.ERROR) and self.graph.fail_fast:
             self.stop_scheduling = True
+        self._complete_dynamic_fanouts()
+
+    def expand_dynamic_fanout(self, node: Node, items: list[Any]) -> None:
+        item_names = tuple(f"{node.name}[{index}]" for index in range(len(items)))
+        self.dynamic_fanouts[node.name] = (node, item_names)
+        for item_name, item in zip(item_names, items, strict=True):
+            self.pending[item_name] = Node(
+                name=item_name,
+                template=node.template,
+                arguments=node.arguments,
+                dependencies=frozenset(),
+                when=node.when,
+                item=item,
+            )
+        self._complete_dynamic_fanouts()
+
+    def _complete_dynamic_fanouts(self) -> None:
+        for name, (node, item_names) in self.dynamic_fanouts.items():
+            if name in self.results or not all(item_name in self.results for item_name in item_names):
+                continue
+            item_results = [self.results[item_name] for item_name in item_names]
+            if any(result.phase is Phase.ERROR for result in item_results):
+                phase = Phase.ERROR
+            elif any(result.phase is Phase.FAILED for result in item_results):
+                phase = Phase.FAILED
+            else:
+                phase = Phase.SUCCEEDED
+            failed_names = [
+                item_name for item_name in item_names if self.results[item_name].phase in (Phase.FAILED, Phase.ERROR)
+            ]
+            self.results[name] = TaskResult(
+                name=self.qualified(name),
+                template=node.template,
+                phase=phase,
+                message=f"fan-out items did not succeed: {', '.join(failed_names)}" if failed_names else None,
+            )
+            logger.info("task %r %s", self.qualified(name), phase.value.lower())
 
     def _dependency_satisfied(self, node: Node) -> bool:
         if node.depends is None:
@@ -210,8 +251,19 @@ class _Scope:
         for token in node.depends:
             if token.kind == "status":
                 assert token.task is not None and token.phase is not None
-                actual_phase = self.results[token.task].phase
-                matches = actual_phase is Phase.ERROR if token.phase == "Errored" else actual_phase.value == token.phase
+                if token.task in self.dynamic_fanouts and token.phase in ("AnySucceeded", "AllFailed"):
+                    item_names = self.dynamic_fanouts[token.task][1]
+                    if token.phase == "AnySucceeded":
+                        matches = any(self.results[item_name].phase is Phase.SUCCEEDED for item_name in item_names)
+                    else:
+                        matches = bool(item_names) and all(
+                            self.results[item_name].phase is Phase.FAILED for item_name in item_names
+                        )
+                else:
+                    actual_phase = self.results[token.task].phase
+                    matches = (
+                        actual_phase is Phase.ERROR if token.phase == "Errored" else actual_phase.value == token.phase
+                    )
                 values.append(matches)
             elif token.kind == "not":
                 values.append(not values.pop())
@@ -226,7 +278,8 @@ class _Scope:
         if node.depends is None:
             return False
         has_recovery_operator = any(
-            token.kind in ("or", "not") or (token.kind == "status" and token.phase in ("Failed", "Errored"))
+            token.kind in ("or", "not")
+            or (token.kind == "status" and token.phase in ("Failed", "Errored", "AnySucceeded", "AllFailed"))
             for token in node.depends
         )
         return has_recovery_operator and any(
@@ -287,6 +340,7 @@ class _Scope:
                 name=self.qualified(name), template=self.pending[name].template, phase=Phase.OMITTED, message=reason
             )
         self.pending.clear()
+        self._complete_dynamic_fanouts()
 
     def context(self, parameters: Mapping[str, str]) -> dict[str, str]:
         context = {f"inputs.parameters.{k}": v for k, v in self.inputs.items()}
@@ -303,6 +357,9 @@ class _Scope:
             ordered[self.qualified(name)] = self.results[name]
             if name in self.children:
                 ordered.update(self.children[name].ordered_results())
+            if name in self.dynamic_fanouts:
+                for item_name in self.dynamic_fanouts[name][1]:
+                    ordered[self.qualified(item_name)] = self.results[item_name]
         return ordered
 
 
@@ -387,6 +444,14 @@ class _Run:
                     scope.running.add(node.name)
                     self._open_child(scope, node)
                     changed = True
+                elif node.with_param_from is not None:
+                    del scope.pending[node.name]
+                    if not self._expand_dynamic_fanout(scope, node):
+                        changed = True
+                        if scope.stop_scheduling:
+                            break
+                    else:
+                        changed = True
                 elif len(running) < self.max_parallel:
                     del scope.pending[node.name]
                     scope.running.add(node.name)
@@ -419,6 +484,49 @@ class _Run:
             current = current.children[name]
         return parent
 
+    def _expand_dynamic_fanout(self, scope: _Scope, node: Node) -> bool:
+        assert node.with_param_from is not None
+        source = scope.results[node.with_param_from]
+        if source.result is None:
+            scope.record(
+                node.name,
+                TaskResult(
+                    name=scope.qualified(node.name),
+                    template=node.template,
+                    phase=Phase.ERROR,
+                    message=f"withParam source task {node.with_param_from!r} has no result",
+                ),
+            )
+            return False
+        try:
+            items = json.loads(source.result)
+        except (ValueError, RecursionError) as error:
+            scope.record(
+                node.name,
+                TaskResult(
+                    name=scope.qualified(node.name),
+                    template=node.template,
+                    phase=Phase.ERROR,
+                    message=f"withParam result is not valid JSON: {error}",
+                ),
+            )
+            return False
+        if not _is_supported_item_list(items):
+            message = (
+                "withParam result must be a JSON array of supported scalar values "
+                "or objects with supported scalar fields"
+            )
+        elif len(items) > MAX_DYNAMIC_FANOUT_ITEMS:
+            message = f"withParam result cannot contain more than {MAX_DYNAMIC_FANOUT_ITEMS:,} items"
+        else:
+            scope.expand_dynamic_fanout(node, items)
+            return True
+        scope.record(
+            node.name,
+            TaskResult(name=scope.qualified(node.name), template=node.template, phase=Phase.ERROR, message=message),
+        )
+        return False
+
     def _open_child(self, scope: _Scope, node: Node) -> None:
         graph = self.plan.graphs[node.template]
         path = (*scope.path, node.name)
@@ -442,8 +550,16 @@ class _Run:
         scope.children[node.name] = _Scope(graph, path, inputs)
 
     def _scope_result(self, scope: _Scope) -> TaskResult:
-        not_succeeded = [name for name, result in scope.results.items() if result.phase is not Phase.SUCCEEDED]
-        failures = [name for name, result in scope.results.items() if result.phase in (Phase.FAILED, Phase.ERROR)]
+        not_succeeded = [
+            name
+            for name, result in scope.results.items()
+            if name not in scope.dynamic_fanouts and result.phase is not Phase.SUCCEEDED
+        ]
+        failures = [
+            name
+            for name, result in scope.results.items()
+            if name not in scope.dynamic_fanouts and result.phase in (Phase.FAILED, Phase.ERROR)
+        ]
         return TaskResult(
             name=".".join(scope.path),
             template=scope.graph.name,

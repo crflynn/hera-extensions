@@ -63,6 +63,7 @@ _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
     r"""\s*\{\{\s*((?:item(?:\.[A-Za-z_][A-Za-z0-9_.-]*)?|tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
+_DYNAMIC_WITH_PARAM = re.compile(r"\s*\{\{\s*tasks\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
 _DEPENDS_TOKEN = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:AnySucceeded|AllFailed|Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
 )
@@ -146,6 +147,7 @@ class Node(_Frozen):
     depends: tuple[DependsToken, ...] | None = None
     when: WhenCondition | None = None
     item: _ItemScalar | dict[str, _ItemScalar] | None = None
+    with_param_from: str | None = None
 
 
 class GraphTemplate(_Frozen):
@@ -288,12 +290,16 @@ class _Checker:
         self,
         tokens: tuple[DependsToken, ...],
         fanout_names: set[str],
+        dynamic_fanout_names: set[str],
         expanded_names: dict[str, list[str]],
         location: str,
     ) -> tuple[DependsToken, ...] | None:
         expanded: list[DependsToken] = []
         for token in tokens:
             if token.kind != "status" or token.task is None:
+                expanded.append(token)
+                continue
+            if token.task in dynamic_fanout_names:
                 expanded.append(token)
                 continue
             if token.task not in fanout_names:
@@ -469,6 +475,16 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                     item=node.item,
+                    allow_dynamic_item=node.with_param_from is not None,
+                )
+            if node.with_param_from is not None:
+                self.check_references(
+                    f"{{{{tasks.{node.with_param_from}.outputs.result}}}}",
+                    f"{node_location}.withParam",
+                    inputs=input_names,
+                    prefix=prefix,
+                    results=ancestors[node.name],
+                    graph_nodes=graph_nodes,
                 )
             if node.when is not None:
                 if callee_kind != "script":
@@ -636,6 +652,7 @@ class _Checker:
 
         expanded_names = {name: [name] for name in raw}
         fanout_items: dict[str, list[Any]] = {}
+        dynamic_fanout_sources: dict[str, str] = {}
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
             fanout_fields = ("withItems", "withParam", "withSequence")
@@ -654,6 +671,10 @@ class _Checker:
                     continue
             elif "withParam" in task:
                 fanout_field = "withParam"
+                dynamic_source = _dynamic_with_param_source(task[fanout_field])
+                if dynamic_source is not None:
+                    dynamic_fanout_sources[name] = dynamic_source
+                    continue
                 items = self.literal_items(task[fanout_field], f"{task_location}.withParam")
                 if items is None:
                     continue
@@ -671,6 +692,7 @@ class _Checker:
             expanded_names[name] = [f"{name}[{index}]" for index in range(len(items))]
 
         fanout_names = set(fanout_items)
+        dynamic_fanout_names = set(dynamic_fanout_sources)
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
             when = None
@@ -704,6 +726,7 @@ class _Checker:
                     depends = self.expand_fanout_depends(
                         parsed_depends,
                         fanout_names,
+                        dynamic_fanout_names,
                         expanded_names,
                         f"{task_location}.depends",
                     )
@@ -734,6 +757,7 @@ class _Checker:
                     when=when,
                     depends=depends,
                     item=item,
+                    with_param_from=dynamic_fanout_sources.get(name),
                 )
         return nodes
 
@@ -835,11 +859,14 @@ class _Checker:
         results: set[str],
         graph_nodes: set[str],
         item: _ItemScalar | dict[str, _ItemScalar] | None = None,
+        allow_dynamic_item: bool = False,
     ) -> None:
         for reference in templating.references(text):
-            if item is not None and reference == "item":
+            if (item is not None or allow_dynamic_item) and reference == "item":
                 continue
             if reference.startswith("item."):
+                if allow_dynamic_item:
+                    continue
                 if isinstance(item, dict):
                     field = reference[len("item.") :]
                     if field in item:
@@ -954,6 +981,13 @@ def _success_condition(dependencies: Any) -> tuple[DependsToken, ...]:
         if index:
             tokens.append(DependsToken(kind="and"))
     return tuple(tokens)
+
+
+def _dynamic_with_param_source(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = _DYNAMIC_WITH_PARAM.fullmatch(value)
+    return None if match is None else match.group(1)
 
 
 def _parse_when(expression: Any) -> WhenCondition | None:
