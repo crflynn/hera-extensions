@@ -321,7 +321,7 @@ def test_steps_with_dynamic_sequence_rejects_invalid_or_oversized_counts(output,
 def test_steps_with_dynamic_sequence_zero_count_runs_next_group():
     result = run(
         hera_dynamic_steps_with_sequence.workflow,
-        executor=OutputExecutor({"t1": "0"}),
+        executor=OutputExecutor({"t1": "0", "format-source": "item-%02d"}),
         max_parallel=1,
     )
 

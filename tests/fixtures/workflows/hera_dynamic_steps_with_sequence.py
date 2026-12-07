@@ -1,7 +1,7 @@
 """Dynamic Steps sequence adapted from Hera's pinned with_sequence example.
 
-The sequence count comes from a script in the preceding Steps group, and the format
-comes from a declared workflow parameter.
+The sequence count comes from a script in the preceding Steps group; its format
+comes from a workflow parameter or a prior step result.
 Source: https://github.com/argoproj-labs/hera/blob/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows/loops/with_sequence.py
 """
 
@@ -14,6 +14,11 @@ from hera.workflows.models import Sequence
 @script()
 def gen_num():
     print("3")
+
+
+@script()
+def gen_format():
+    print("item-%02d")
 
 
 @script()
@@ -44,6 +49,16 @@ with Workflow(
                 count="3",
                 start="2",
                 format="{{workflow.parameters.format}}",
+            ),
+            arguments={"message": "{{item}}"},
+        )
+        generated_format = gen_format(name="format-source")
+        say(
+            name="format-result",
+            with_sequence=Sequence(
+                count="3",
+                start="2",
+                format=generated_format.result,
             ),
             arguments={"message": "{{item}}"},
         )

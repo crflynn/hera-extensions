@@ -416,6 +416,20 @@ def test_steps_with_dynamic_sequence_format_uses_workflow_parameter():
     }
 
 
+def test_steps_with_dynamic_sequence_format_uses_prior_step_result():
+    plan, issues = build_plan(load_spec(hera_dynamic_steps_with_sequence.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["format-result"]
+    assert node.with_sequence_format_source == "format-source"
+    assert node.with_sequence_spec == {
+        "count": "3",
+        "start": "2",
+        "format": "{{steps.format-source.outputs.result}}",
+    }
+
+
 def test_steps_with_dynamic_sequence_workflow_parameter_must_be_declared():
     manifest = hera_dynamic_steps_with_sequence_parameter.workflow.to_dict()
     manifest["spec"]["arguments"]["parameters"] = []

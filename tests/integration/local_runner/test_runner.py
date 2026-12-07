@@ -375,6 +375,11 @@ def test_hera_dynamic_steps_with_sequence_uses_prior_step_result(executor):
         "item-03",
         "item-04",
     ]
+    assert [result.tasks[f"format-result[{index}]"].result for index in range(3)] == [
+        "item-02",
+        "item-03",
+        "item-04",
+    ]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
