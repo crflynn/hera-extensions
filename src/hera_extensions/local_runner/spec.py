@@ -1473,8 +1473,13 @@ class _Checker:
                 if kind[0] != prefix:
                     self.issue(location, f"{{{{{reference}}}}} is not available here")
                 elif kind[2] == "status":
-                    if not location.endswith(".when"):
-                        self.issue(location, "task and step status references are supported only in when conditions")
+                    graph_argument = "arguments.parameters[" in location
+                    if not location.endswith(".when") and not graph_argument:
+                        self.issue(
+                            location,
+                            "task and step status references are supported only in when conditions "
+                            "and graph task arguments",
+                        )
                     elif kind[1] not in results:
                         self.issue(
                             location,

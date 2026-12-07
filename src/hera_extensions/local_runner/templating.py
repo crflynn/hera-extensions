@@ -7,7 +7,7 @@
 - `steps.<name>.outputs.result` in Steps templates
 - `workflow.status` in inline Script sources, DAG/Steps `when` conditions, and graph task arguments
 - direct variable-reference expression tags in inline Script sources and graph task arguments
-- `tasks.<name>.status` and `steps.<name>.status` in `when` conditions
+- `tasks.<name>.status` and `steps.<name>.status` in `when` conditions and graph task arguments
 
 Other expression tags and all other variables are not supported.
 """

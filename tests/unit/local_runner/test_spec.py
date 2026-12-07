@@ -627,6 +627,27 @@ def test_argo_task_and_step_status_when_references_are_supported():
     assert plan.graphs["steps-template"].nodes["step-match"].when.reference == "steps.choose.status"
 
 
+def test_argo_task_and_step_status_arguments_are_supported():
+    plan, issues = build_plan(load_spec(argo_task_status_when.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.root.nodes["dag-status-argument"].arguments["status"] == "{{tasks.produce.status}}"
+    assert (
+        plan.graphs["steps-template"].nodes["step-status-argument"].arguments["status"]
+        == "{{steps.choose.status}}"
+    )
+
+
+def test_task_status_argument_requires_a_prior_task():
+    manifest = copy.deepcopy(argo_task_status_when.workflow)
+    main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
+    task = next(task for task in main["dag"]["tasks"] if task["name"] == "dag-status-argument")
+    task["arguments"]["parameters"][0]["value"] = "{{tasks.dag-skip.status}}"
+
+    assert any("has not run before this one" in issue.message for issue in plan_issues(manifest))
+
+
 def test_task_status_when_requires_a_prior_task():
     manifest = copy.deepcopy(argo_task_status_when.workflow)
     main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")

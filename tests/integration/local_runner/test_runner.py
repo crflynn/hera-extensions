@@ -213,6 +213,8 @@ def test_argo_task_and_step_status_when_conditions(executor):
     assert result.tasks["dag-skip"].phase is Phase.SKIPPED
     assert result.tasks["steps-container.step-match"].phase is Phase.SUCCEEDED
     assert result.tasks["steps-container.step-skip"].phase is Phase.SKIPPED
+    assert result.tasks["dag-status-argument"].result == "Succeeded"
+    assert result.tasks["steps-container.step-status-argument"].result == "Succeeded"
 
 
 

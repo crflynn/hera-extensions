@@ -16,6 +16,14 @@ workflow = {
                     "tasks": [
                         {"name": "produce", "template": "emit"},
                         {
+                            "name": "dag-status-argument",
+                            "template": "show-status",
+                            "depends": "produce.Succeeded",
+                            "arguments": {
+                                "parameters": [{"name": "status", "value": "{{tasks.produce.status}}"}]
+                            },
+                        },
+                        {
                             "name": "dag-match",
                             "template": "emit",
                             "depends": "produce.Succeeded",
@@ -46,12 +54,28 @@ workflow = {
                             "template": "emit",
                             "when": "{{steps.choose.status}} == Failed",
                         },
+                        {
+                            "name": "step-status-argument",
+                            "template": "show-status",
+                            "arguments": {
+                                "parameters": [{"name": "status", "value": "{{steps.choose.status}}"}]
+                            },
+                        },
                     ],
                 ],
             },
             {
                 "name": "emit",
                 "script": {"image": "python:3.11", "command": ["python"], "source": "print('matched')"},
+            },
+            {
+                "name": "show-status",
+                "inputs": {"parameters": [{"name": "status"}]},
+                "script": {
+                    "image": "python:3.11",
+                    "command": ["python"],
+                    "source": "print('{{inputs.parameters.status}}')",
+                },
             },
         ],
     },
