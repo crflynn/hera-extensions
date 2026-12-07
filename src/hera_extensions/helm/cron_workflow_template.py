@@ -36,6 +36,10 @@ class CronWorkflowTemplate(CronWorkflow):
             for field in fields(CronWorkflow)
             if field.name in cron_metadata_fields | cron_field_names
         }
+
+        schedules = cron_workflow_kwargs.get("schedules")
+        if schedules is not None and any(type(schedule) is not str for schedule in schedules):
+            cron_workflow_kwargs["schedules"] = [str(schedule) for schedule in schedules]
         cron_workflow_kwargs["workflow_template_ref"] = WorkflowTemplateRef(name=template_name)
         cron_workflow_kwargs["kind"] = "CronWorkflow"
         cron_workflow = CronWorkflow(**cron_workflow_kwargs)

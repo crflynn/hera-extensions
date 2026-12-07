@@ -1,6 +1,6 @@
 # Helm
 
-`hera_extensions.helm` provides expressions that Hera serializes as Helm chart source and `CronWorkflowTemplate` for rendering a WorkflowTemplate with its scheduled CronWorkflow.
+`hera_extensions.helm` provides expressions that Hera serializes as Helm chart source and `CronWorkflowTemplate`.
 
 `HelmExpression` and `ArgoExpression` are string subclasses.
 You can concatenate them with ordinary strings and pass the resulting string to Hera fields that accept strings.

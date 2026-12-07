@@ -1,10 +1,11 @@
 # Hera Extensions
 
-Hera Extensions adds three tools for [Hera](https://github.com/argoproj-labs/hera) workflows:
+Hera Extensions adds four tools for [Hera](https://github.com/argoproj-labs/hera) workflows:
 
 - [`hera_extensions.local_runner`](extensions/local-runner/) runs supported workflows without an Argo server or a Kubernetes cluster.
 - [`hera_extensions.validation`](extensions/validation/) checks Workflow manifests offline against selected Argo and Kubernetes rules.
 - [`hera_extensions.helm`](extensions/helm/) adds Helm expressions to Hera workflow definitions.
+- [`hera_extensions.schedules`](extensions/schedules/) provides reusable cron values and schedule validation.
 
 The runner is not a local Argo installation.
 It accepts only the features listed in [Supported features](extensions/local-runner/guides/supported-features.md), and it rejects every other feature before any task runs.
@@ -52,3 +53,4 @@ print(result.phase, result.tasks["second"].result)  # Succeeded 7
 - [Local runner](extensions/local-runner/) documents local execution, supported features, and runner APIs.
 - [Validation](extensions/validation/) documents standalone Argo and Kubernetes checks.
 - [Helm](extensions/helm/) documents Helm expression support and its API.
+- [Schedules](extensions/schedules/) documents reusable cron values and schedule validation.

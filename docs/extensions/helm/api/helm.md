@@ -6,14 +6,16 @@ You can concatenate either expression with ordinary strings; Python returns a pl
 ```python
 from hera.workflows import Parameter, Workflow
 
-from hera_extensions.helm import ArgoExpression, CronWorkflowTemplate, HelmExpression
+from hera_extensions.helm import ArgoExpression, CronWorkflowTemplate
+from hera_extensions.helm import HelmExpression
+from hera_extensions.schedules import DAILY
 
 workflow = Workflow(name="manual")
 workflow_source = workflow.to_yaml()
 
 cron_template = CronWorkflowTemplate(
     name="hello",
-    schedules=["0 * * * *"],
+    schedules=[DAILY],
     entrypoint="main",
     arguments=[
         Parameter(name="image", value=HelmExpression(".Values.image")),
@@ -38,6 +40,8 @@ The Argo UI lets users submit a WorkflowTemplate and set its parameters, but it 
 `CronWorkflowTemplate` subclasses Hera's `CronWorkflow` and builds a `WorkflowTemplate` from its workflow fields when `to_yaml()` runs.
 The object's `name` sets both resource names and the generated `workflowTemplateRef.name`; use `schedules` and the workflow fields to define the schedule and template.
 The YAML contains the WorkflowTemplate and its referencing CronWorkflow as separate documents.
+
+See the [schedule extension guide](../../schedules/) for schedule constants and cron validation.
 
 ::: hera_extensions.helm.Expression
 

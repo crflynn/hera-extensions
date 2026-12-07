@@ -7,6 +7,7 @@ from hera.workflows import WorkflowTemplate
 from hera_extensions.helm import ArgoExpression
 from hera_extensions.helm import CronWorkflowTemplate
 from hera_extensions.helm import HelmExpression
+from hera_extensions.schedules import CronStr
 
 
 def test_helm_expression_is_padded_with_one_inner_space():
@@ -39,7 +40,7 @@ def test_helm_workflow_template_renders_escaped_argo_and_helm_expressions():
 def test_cron_workflow_template_renders_two_yaml_documents():
     workflow_template = CronWorkflowTemplate(
         name="hello",
-        schedules=["0 * * * *"],
+        schedules=[CronStr("0 * * * *")],
         entrypoint="main",
     )
 
@@ -51,6 +52,7 @@ def test_cron_workflow_template_renders_two_yaml_documents():
     assert documents[0]["metadata"]["name"] == "hello"
     assert documents[1]["metadata"]["name"] == "hello"
     assert documents[1]["spec"]["workflowSpec"] == {"workflowTemplateRef": {"name": "hello"}}
+    assert documents[1]["spec"]["schedules"] == ["0 * * * *"]
 
 
 def test_cron_workflow_template_rejects_missing_name():
