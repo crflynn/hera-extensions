@@ -3,28 +3,38 @@ site_name = "Hera Extensions"
 site_description = "Workflow execution, offline validation, Helm templating, cron schedules, and Argo template tags for Hera."
 nav = [
   { "Home" = "index.md" },
-  { "Extensions" = "extensions/index.md" },
-  { "Local runner" = [
-    "extensions/local-runner/index.md",
-    { "Guides" = [
-      "extensions/local-runner/guides/usage.md",
-      "extensions/local-runner/guides/supported-features.md",
-      "extensions/local-runner/guides/how-it-works.md",
+  { "Extensions" = [
+    "extensions/index.md",
+    { "Local runner" = [
+      "extensions/local-runner/index.md",
+      { "Guides" = [
+        "extensions/local-runner/guides/usage.md",
+        "extensions/local-runner/guides/supported-features.md",
+        "extensions/local-runner/guides/how-it-works.md",
+      ] },
+      { "API reference" = [
+        "extensions/local-runner/api/runner.md",
+        "extensions/local-runner/api/results.md",
+        "extensions/local-runner/api/exceptions.md",
+        "extensions/local-runner/api/executors.md",
+      ] },
     ] },
-    { "API reference" = [
-      "extensions/local-runner/api/runner.md",
-      "extensions/local-runner/api/results.md",
-      "extensions/local-runner/api/exceptions.md",
-      "extensions/local-runner/api/executors.md",
+    { "Validation" = [
+      "extensions/validation/index.md",
+      { "API reference" = "extensions/validation/api/validation.md" },
     ] },
-  ] },
-  { "Validation" = [
-    "extensions/validation/index.md",
-    { "API reference" = "extensions/validation/api/validation.md" },
-  ] },
-  { "Helm" = [
-    "extensions/helm/index.md",
-    { "API reference" = "extensions/helm/api/helm.md" },
+    { "Helm" = [
+      "extensions/helm/index.md",
+      { "API reference" = "extensions/helm/api/helm.md" },
+    ] },
+    { "Schedules" = [
+      "extensions/schedules/index.md",
+      { "API reference" = "extensions/schedules/api/schedules.md" },
+    ] },
+    { "TemplateTag" = [
+      "extensions/template-tags/index.md",
+      { "API reference" = "extensions/template-tags/api/template-tags.md" },
+    ] },
   ] },
   { "Development" = "development/index.md" },
   { "Design" = [
@@ -33,10 +43,6 @@ nav = [
     { "Phase 1 notes" = "design/phase-1.md" },
     { "Templating extension" = "design/templating.md" },
     { "Argo and Kubernetes validation" = "design/server-validation.md" },
-  ] },
-  { "TemplateTag" = [
-    "extensions/template-tags/index.md",
-    { "API reference" = "extensions/template-tags/api/template-tags.md" },
   ] },
 ]
 
@@ -59,7 +65,7 @@ heading_level = 2
 
 [project.theme]
 variant = "classic"
-features = ["navigation.tabs", "navigation.indexes"]
+features = ["navigation.tabs", "navigation.sections", "navigation.indexes"]
 
 [[project.theme.palette]]
 scheme = "default"
