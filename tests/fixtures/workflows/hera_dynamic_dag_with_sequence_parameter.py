@@ -1,0 +1,33 @@
+"""Dynamic DAG sequence bounds adapted from Hera's pinned loops_sequence example.
+
+Source: https://github.com/argoproj-labs/hera/blob/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows/upstream/loops_sequence.py
+"""
+
+from hera.workflows import DAG
+from hera.workflows import Parameter
+from hera.workflows import Workflow
+from hera.workflows import script
+from hera.workflows.models import Sequence
+
+
+@script()
+def say(message: str):
+    print(message)
+
+
+with Workflow(
+    generate_name="hera-dynamic-dag-sequence-parameter-",
+    entrypoint="d",
+    arguments={"count": "3"},
+) as workflow:
+    with DAG(name="d", inputs=Parameter(name="count")):
+        say(
+            name="workflow-parameter",
+            with_sequence=Sequence(count="{{workflow.parameters.count}}", start="200"),
+            arguments={"message": "{{item}}"},
+        )
+        say(
+            name="dag-input",
+            with_sequence=Sequence(count="{{inputs.parameters.count}}", start="200"),
+            arguments={"message": "{{item}}"},
+        )

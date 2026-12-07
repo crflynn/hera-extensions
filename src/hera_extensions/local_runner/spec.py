@@ -764,6 +764,8 @@ class _Checker:
         dynamic_fanout_sources: dict[str, str] = {}
         dynamic_sequence_specs: dict[str, dict[str, Any]] = {}
         dynamic_sequence_sources: dict[str, dict[Literal["count", "start", "end"], str]] = {}
+        dynamic_sequence_parameters: dict[str, dict[Literal["count", "start", "end"], str]] = {}
+        dynamic_sequence_inputs: dict[str, dict[Literal["count", "start", "end"], str]] = {}
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
             fanout_fields = ("withItems", "withParam", "withSequence")
@@ -793,15 +795,24 @@ class _Checker:
                 fanout_field = "withSequence"
                 sequence = task[fanout_field]
                 dynamic_sources = _dynamic_sequence_sources(sequence)
-                if _dynamic_sequence_parameters(sequence) is not None or _dynamic_sequence_inputs(sequence) is not None:
+                dynamic_parameters = _dynamic_sequence_parameters(sequence)
+                dynamic_inputs = _dynamic_sequence_inputs(sequence)
+                if sum(source is not None for source in (dynamic_sources, dynamic_parameters, dynamic_inputs)) > 1:
                     self.issue(
                         f"{task_location}.withSequence",
-                        "DAG withSequence bounds from workflow or input parameters are not supported",
+                        "mixing task results, workflow parameters, and input parameters "
+                        "in dynamic sequence fields is not supported",
                     )
                     continue
-                if dynamic_sources is not None:
+                dynamic_fields = set(dynamic_sources or dynamic_parameters or dynamic_inputs or ())
+                if dynamic_fields:
+                    if (dynamic_parameters is not None or dynamic_inputs is not None) and len(dynamic_fields) > 1:
+                        self.issue(
+                            f"{task_location}.withSequence",
+                            "only one dynamic sequence field from workflow or input parameters is supported",
+                        )
+                        continue
                     static_sequence = dict(sequence)
-                    dynamic_fields = set(dynamic_sources)
                     if {"start", "end"} <= dynamic_fields:
                         static_sequence["start"] = "0"
                         static_sequence["end"] = "0"
@@ -814,7 +825,12 @@ class _Checker:
                     if self.sequence_items(static_sequence, f"{task_location}.withSequence") is None:
                         continue
                     dynamic_sequence_specs[name] = dict(sequence)
-                    dynamic_sequence_sources[name] = dynamic_sources
+                    if dynamic_sources is not None:
+                        dynamic_sequence_sources[name] = dynamic_sources
+                    elif dynamic_parameters is not None:
+                        dynamic_sequence_parameters[name] = dynamic_parameters
+                    else:
+                        dynamic_sequence_inputs[name] = dynamic_inputs
                     continue
                 items = self.sequence_items(sequence, f"{task_location}.withSequence")
                 if items is None:
@@ -828,7 +844,12 @@ class _Checker:
             expanded_names[name] = [f"{name}[{index}]" for index in range(len(items))]
 
         fanout_names = set(fanout_items)
-        dynamic_fanout_names = set(dynamic_fanout_sources) | set(dynamic_sequence_sources)
+        dynamic_fanout_names = (
+            set(dynamic_fanout_sources)
+            | set(dynamic_sequence_sources)
+            | set(dynamic_sequence_parameters)
+            | set(dynamic_sequence_inputs)
+        )
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
             when = None
@@ -896,6 +917,8 @@ class _Checker:
                     with_param_from=dynamic_fanout_sources.get(name),
                     with_sequence_spec=dynamic_sequence_specs.get(name),
                     with_sequence_sources=dynamic_sequence_sources.get(name),
+                    with_sequence_parameters=dynamic_sequence_parameters.get(name),
+                    with_sequence_inputs=dynamic_sequence_inputs.get(name),
                 )
         return nodes
 

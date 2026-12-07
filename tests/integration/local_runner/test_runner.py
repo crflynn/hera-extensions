@@ -17,6 +17,7 @@ from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_dag_with_sequence_multiple_bounds
+from fixtures.workflows import hera_dynamic_dag_with_sequence_parameter
 from fixtures.workflows import hera_dynamic_steps_with_param
 from fixtures.workflows import hera_dynamic_steps_with_param_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence
@@ -308,6 +309,15 @@ def test_hera_dynamic_dag_with_sequence_multiple_bounds_use_task_results(executo
         "item-03",
         "item-04",
     ]
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_dynamic_dag_with_sequence_uses_parameter_bounds(executor):
+    result = run(hera_dynamic_dag_with_sequence_parameter.workflow, executor=executor, max_parallel=2)
+
+    assert result.succeeded
+    assert [result.tasks[f"workflow-parameter[{index}]"].result for index in range(3)] == ["200", "201", "202"]
+    assert [result.tasks[f"dag-input[{index}]"].result for index in range(3)] == ["200", "201", "202"]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

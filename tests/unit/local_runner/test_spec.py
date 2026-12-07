@@ -11,6 +11,7 @@ from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_dag_with_sequence_multiple_bounds
+from fixtures.workflows import hera_dynamic_dag_with_sequence_parameter
 from fixtures.workflows import hera_dynamic_steps_with_param
 from fixtures.workflows import hera_dynamic_steps_with_param_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence
@@ -287,6 +288,26 @@ def test_steps_with_dynamic_sequence_count_uses_prior_step_result():
     assert node.with_sequence_spec == {"count": "{{steps.t1.outputs.result}}", "start": "0"}
 
 
+def test_dag_with_dynamic_sequence_uses_workflow_parameter():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_parameter.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["workflow-parameter"]
+    assert node.with_sequence_parameters == {"count": "count"}
+    assert node.with_sequence_spec == {"count": "{{workflow.parameters.count}}", "start": "200"}
+
+
+def test_dag_with_dynamic_sequence_uses_declared_input():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_parameter.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["dag-input"]
+    assert node.with_sequence_inputs == {"count": "count"}
+    assert node.with_sequence_spec == {"count": "{{inputs.parameters.count}}", "start": "200"}
+
+
 def test_steps_with_dynamic_sequence_count_uses_workflow_parameter():
     plan, issues = build_plan(load_spec(hera_dynamic_steps_with_sequence_parameter.workflow))
 
@@ -317,6 +338,17 @@ def test_steps_with_dynamic_sequence_count_uses_declared_input():
     node = plan.root.nodes["sequence-param"]
     assert node.with_sequence_inputs == {"count": "count"}
     assert node.with_sequence_spec == {"count": "{{inputs.parameters.count}}", "start": "200"}
+
+
+def test_dag_with_dynamic_sequence_rejects_multiple_parameter_bounds():
+    manifest = hera_dynamic_dag_with_sequence_parameter.workflow.to_dict()
+    dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
+    task = next(task for task in dag["dag"]["tasks"] if task["name"] == "dag-input")
+    task["withSequence"]["start"] = "{{inputs.parameters.count}}"
+
+    issues = plan_issues(manifest)
+
+    assert any("only one dynamic sequence field from workflow or input parameters" in issue.message for issue in issues)
 
 
 def test_steps_with_dynamic_with_param_uses_prior_step_result():
