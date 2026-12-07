@@ -448,7 +448,7 @@ class _Run:
                     scope.running.add(node.name)
                     self._open_child(scope, node)
                     changed = True
-                elif node.with_param_from is not None or node.with_sequence_source is not None:
+                elif node.with_param_from is not None or node.with_sequence_sources is not None:
                     del scope.pending[node.name]
                     if not self._expand_dynamic_fanout(scope, node):
                         changed = True
@@ -496,17 +496,14 @@ class _Run:
             )
             return False
 
-        if node.with_sequence_source is not None:
+        if node.with_sequence_sources is not None:
             assert node.with_sequence_spec is not None
-            assert node.with_sequence_source_field is not None
-            source = scope.results[node.with_sequence_source]
-            if source.result is None:
-                return fail(
-                    f"withSequence {node.with_sequence_source_field} source task "
-                    f"{node.with_sequence_source!r} has no result"
-                )
             sequence = dict(node.with_sequence_spec)
-            sequence[node.with_sequence_source_field] = source.result
+            for field, source_task in node.with_sequence_sources.items():
+                source = scope.results[source_task]
+                if source.result is None:
+                    return fail(f"withSequence {field} source task {source_task!r} has no result")
+                sequence[field] = source.result
             try:
                 items = _sequence_items(sequence, dynamic=True)
             except _SequenceError as error:

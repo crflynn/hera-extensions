@@ -10,6 +10,7 @@ from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
+from fixtures.workflows import hera_dynamic_dag_with_sequence_multiple_bounds
 from fixtures.workflows import hera_dynamic_steps_with_param
 from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
@@ -278,8 +279,7 @@ def test_steps_with_dynamic_sequence_count_uses_prior_step_result():
 
     assert issues == []
     node = plan.root.nodes["t2"]
-    assert node.with_sequence_source == "t1"
-    assert node.with_sequence_source_field == "count"
+    assert node.with_sequence_sources == {"count": "t1"}
     assert node.dependencies == {"t1"}
     assert node.with_sequence_spec == {"count": "{{steps.t1.outputs.result}}", "start": "0"}
 
@@ -313,12 +313,10 @@ def test_steps_with_dynamic_sequence_bounds_use_prior_step_results():
 
     assert issues == []
     start_range = plan.root.nodes["start-range"]
-    assert start_range.with_sequence_source == "t1"
-    assert start_range.with_sequence_source_field == "start"
+    assert start_range.with_sequence_sources == {"start": "t1"}
     assert start_range.dependencies == {"t1"}
     end_range = plan.root.nodes["end-range"]
-    assert end_range.with_sequence_source == "t2"
-    assert end_range.with_sequence_source_field == "end"
+    assert end_range.with_sequence_sources == {"end": "t2"}
     assert end_range.dependencies == {"t2"}
 
 
@@ -434,8 +432,7 @@ def test_dynamic_dag_with_sequence_count_uses_prior_task_result():
 
     assert issues == []
     node = plan.root.nodes["t2"]
-    assert node.with_sequence_source == "t1"
-    assert node.with_sequence_source_field == "count"
+    assert node.with_sequence_sources == {"count": "t1"}
     assert node.dependencies == {"t1"}
     assert node.with_sequence_spec == {"count": "{{tasks.t1.outputs.result}}", "start": "0"}
 
@@ -459,9 +456,36 @@ def test_dynamic_dag_with_sequence_bounds_use_task_results():
     assert issues == []
     for task_name, field in (("start-range", "start"), ("end-range", "end")):
         node = plan.root.nodes[task_name]
-        assert node.with_sequence_source == "t1"
-        assert node.with_sequence_source_field == field
+        assert node.with_sequence_sources == {field: "t1"}
         assert node.dependencies == {"t1"}
+
+
+def test_dynamic_dag_with_sequence_multiple_bounds_use_task_results():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_multiple_bounds.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.root.nodes["start-end-range"].with_sequence_sources == {"start": "start", "end": "end"}
+    assert plan.root.nodes["start-end-range"].dependencies == {"start", "end"}
+    assert plan.root.nodes["start-count-range"].with_sequence_sources == {"start": "start", "count": "count"}
+    assert plan.root.nodes["start-count-range"].dependencies == {"start", "count"}
+
+
+def test_dynamic_dag_with_sequence_multiple_bounds_require_ancestor_results():
+    manifest = hera_dynamic_dag_with_sequence_multiple_bounds.workflow.to_dict()
+    task = next(task for task in template(manifest, "d")["dag"]["tasks"] if task["name"] == "start-end-range")
+    task.pop("dependencies", None)
+    task.pop("depends", None)
+
+    issues = plan_issues(manifest)
+
+    assert all(
+        any(
+            issue.location.endswith(f".withSequence.{field}") and "has not run before" in issue.message
+            for issue in issues
+        )
+        for field in ("start", "end")
+    )
 
 
 @pytest.mark.parametrize(("task_name", "field"), [("start-range", "start"), ("end-range", "end")])

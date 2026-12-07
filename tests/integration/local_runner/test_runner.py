@@ -16,6 +16,7 @@ from fixtures.workflows import hera_diamond
 from fixtures.workflows import hera_dynamic_dag_fanout
 from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
+from fixtures.workflows import hera_dynamic_dag_with_sequence_multiple_bounds
 from fixtures.workflows import hera_dynamic_steps_with_param
 from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
@@ -287,6 +288,23 @@ def test_hera_dynamic_dag_with_sequence_bounds_use_task_results(executor):
     ]
     assert [result.tasks[f"end-range[{index}]"].result for index in range(3)] == ["0", "1", "2"]
     assert result.tasks["finish"].result == "done"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_dynamic_dag_with_sequence_multiple_bounds_use_task_results(executor):
+    result = run(hera_dynamic_dag_with_sequence_multiple_bounds.workflow, executor=executor, max_parallel=2)
+
+    assert result.succeeded
+    assert [result.tasks[f"start-end-range[{index}]"].result for index in range(3)] == [
+        "item-02",
+        "item-03",
+        "item-04",
+    ]
+    assert [result.tasks[f"start-count-range[{index}]"].result for index in range(3)] == [
+        "item-02",
+        "item-03",
+        "item-04",
+    ]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
