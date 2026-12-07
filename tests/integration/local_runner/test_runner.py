@@ -14,6 +14,7 @@ from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_diamond
 from fixtures.workflows import hera_dynamic_dag_fanout
+from fixtures.workflows import hera_dynamic_dag_with_param_input
 from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_dag_with_sequence_multiple_bounds
@@ -267,6 +268,15 @@ def test_hera_dynamic_dag_with_param_uses_results_and_group_statuses(executor):
     assert result.tasks["conditional[1]"].phase is Phase.SKIPPED
     assert result.tasks["conditional[2]"].phase is Phase.SKIPPED
     assert result.tasks["after-conditional-succeeded"].result == "conditional succeeded"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_dynamic_dag_with_param_uses_parameter_and_input(executor):
+    result = run(hera_dynamic_dag_with_param_input.workflow, executor=executor, max_parallel=2)
+
+    assert result.succeeded
+    for node_name in ("workflow-parameter", "dag-input"):
+        assert [result.tasks[f"{node_name}[{index}]"].result for index in range(2)] == ["debian:9.1", "alpine:3.6"]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

@@ -8,6 +8,7 @@ from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_dynamic_dag_fanout
+from fixtures.workflows import hera_dynamic_dag_with_param_input
 from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_dag_with_sequence_multiple_bounds
@@ -642,6 +643,22 @@ def test_dynamic_dag_with_param_uses_prior_task_result():
     assert issues == []
     assert plan.root.nodes["consume"].with_param_from == "generate"
     assert plan.root.nodes["consume"].dependencies == {"generate"}
+
+
+def test_dynamic_dag_with_param_uses_workflow_parameter():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_param_input.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.root.nodes["workflow-parameter"].with_param_parameter == "os-list"
+
+
+def test_dynamic_dag_with_param_uses_declared_input():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_param_input.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.root.nodes["dag-input"].with_param_input == "os-list"
 
 
 def test_dynamic_dag_with_param_requires_an_ancestor_result():

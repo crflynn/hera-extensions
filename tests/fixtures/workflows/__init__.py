@@ -14,6 +14,7 @@ from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_diamond
 from fixtures.workflows import hera_dynamic_dag_fanout
+from fixtures.workflows import hera_dynamic_dag_with_param_input
 from fixtures.workflows import hera_dynamic_dag_with_sequence
 from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_dag_with_sequence_multiple_bounds
@@ -68,6 +69,7 @@ SUPPORTED = [
     hera_item_field_mapping,
     hera_dag_fanout_statuses,
     hera_dynamic_dag_fanout,
+    hera_dynamic_dag_with_param_input,
     hera_dynamic_dag_with_sequence,
     hera_dynamic_dag_with_sequence_bounds,
     hera_dynamic_dag_with_sequence_parameter,

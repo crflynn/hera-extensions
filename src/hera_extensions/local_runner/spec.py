@@ -843,6 +843,8 @@ class _Checker:
         expanded_names = {name: [name] for name in raw}
         fanout_items: dict[str, list[Any]] = {}
         dynamic_fanout_sources: dict[str, str] = {}
+        dynamic_fanout_inputs: dict[str, str] = {}
+        dynamic_fanout_parameters: dict[str, str] = {}
         dynamic_sequence_specs: dict[str, dict[str, Any]] = {}
         dynamic_sequence_sources: dict[str, dict[Literal["count", "start", "end"], str]] = {}
         dynamic_sequence_parameters: dict[str, dict[Literal["count", "start", "end"], str]] = {}
@@ -869,8 +871,16 @@ class _Checker:
             elif "withParam" in task:
                 fanout_field = "withParam"
                 dynamic_source = _task_result_source(task[fanout_field])
+                dynamic_input = _dynamic_input_source(task[fanout_field])
+                dynamic_parameter = _dynamic_workflow_parameter_source(task[fanout_field])
                 if dynamic_source is not None:
                     dynamic_fanout_sources[name] = dynamic_source
+                    continue
+                if dynamic_input is not None:
+                    dynamic_fanout_inputs[name] = dynamic_input
+                    continue
+                if dynamic_parameter is not None:
+                    dynamic_fanout_parameters[name] = dynamic_parameter
                     continue
                 items = self.literal_items(task[fanout_field], f"{task_location}.withParam")
                 if items is None:
@@ -960,6 +970,8 @@ class _Checker:
         fanout_names = set(fanout_items)
         dynamic_fanout_names = (
             set(dynamic_fanout_sources)
+            | set(dynamic_fanout_inputs)
+            | set(dynamic_fanout_parameters)
             | set(dynamic_sequence_sources)
             | set(dynamic_sequence_parameters)
             | set(dynamic_sequence_inputs)
@@ -1032,6 +1044,8 @@ class _Checker:
                     depends=depends,
                     item=item,
                     with_param_from=dynamic_fanout_sources.get(name),
+                    with_param_input=dynamic_fanout_inputs.get(name),
+                    with_param_parameter=dynamic_fanout_parameters.get(name),
                     with_sequence_spec=dynamic_sequence_specs.get(name),
                     with_sequence_sources=dynamic_sequence_sources.get(name),
                     with_sequence_parameters=dynamic_sequence_parameters.get(name),
