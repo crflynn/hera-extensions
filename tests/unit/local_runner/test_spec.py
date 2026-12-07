@@ -403,6 +403,46 @@ def test_dag_with_dynamic_sequence_format_uses_declared_input():
     }
 
 
+def test_dag_with_dynamic_sequence_format_and_bounds_use_workflow_parameters():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_parameter.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["workflow-bounds-format"]
+    assert node.with_sequence_parameters == {"count": "count", "start": "start"}
+    assert node.with_sequence_format_parameter == "format"
+
+
+def test_dag_with_dynamic_sequence_format_and_bounds_use_declared_inputs():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_parameter.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["dag-input-bounds-format"]
+    assert node.with_sequence_inputs == {"count": "count", "start": "start"}
+    assert node.with_sequence_format_input == "format"
+
+
+def test_dag_with_dynamic_sequence_format_and_bounds_use_ancestor_results():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_multiple_bounds.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["start-end-range-format"]
+    assert node.with_sequence_sources == {"start": "start", "end": "end"}
+    assert node.with_sequence_format_source == "format"
+
+
+def test_dag_with_dynamic_sequence_format_and_bounds_reject_mixed_source_types():
+    manifest = hera_dynamic_dag_with_sequence_parameter.workflow.to_dict()
+    task = next(task for task in template(manifest, "d")["dag"]["tasks"] if task["name"] == "workflow-bounds")
+    task["withSequence"]["format"] = "{{inputs.parameters.format}}"
+
+    issues = plan_issues(manifest)
+
+    assert any("dynamic sequence bounds and format must use the same source type" in issue.message for issue in issues)
+
+
 def test_workflow_on_exit_uses_steps_template():
     plan, issues = build_plan(load_spec(hera_exit_handler.workflow))
 

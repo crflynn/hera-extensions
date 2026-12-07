@@ -902,14 +902,32 @@ class _Checker:
                     )
                     continue
                 dynamic_fields = set(dynamic_sources or dynamic_parameters or dynamic_inputs or ())
+                dynamic_format_source_type = (
+                    "task results"
+                    if dynamic_format_source is not None
+                    else "workflow parameters"
+                    if dynamic_format_parameter is not None
+                    else "input parameters"
+                    if dynamic_format_input is not None
+                    else None
+                )
+                dynamic_field_source_type = (
+                    "task results"
+                    if dynamic_sources is not None
+                    else "workflow parameters"
+                    if dynamic_parameters is not None
+                    else "input parameters"
+                    if dynamic_inputs is not None
+                    else None
+                )
                 if (
-                    dynamic_format_source is not None
-                    or dynamic_format_parameter is not None
-                    or dynamic_format_input is not None
-                ) and dynamic_fields:
+                    dynamic_fields
+                    and dynamic_format_source_type is not None
+                    and dynamic_format_source_type != dynamic_field_source_type
+                ):
                     self.issue(
                         f"{task_location}.withSequence",
-                        "dynamic format sources cannot be combined with dynamic sequence bounds",
+                        "dynamic sequence bounds and format must use the same source type",
                     )
                     continue
                 if (

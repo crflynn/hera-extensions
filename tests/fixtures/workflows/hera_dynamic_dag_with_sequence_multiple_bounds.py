@@ -27,6 +27,11 @@ def gen_count():
 
 
 @script()
+def gen_format():
+    print("item-%02d")
+
+
+@script()
 def say(message: str):
     print(message)
 
@@ -35,10 +40,20 @@ with Workflow(generate_name="hera-dynamic-dag-sequence-multiple-bounds-", entryp
     with DAG(name="d"):
         start = gen_start(name="start")
         end = gen_end(name="end")
+        format_source = gen_format(name="format")
         count = gen_count(name="count")
         start_end_range = say(
             name="start-end-range",
             with_sequence=Sequence(start=start.result, end=end.result, format="item-%02d"),
+            arguments={"message": "{{item}}"},
+        )
+        start_end_range_format = say(
+            name="start-end-range-format",
+            with_sequence=Sequence(
+                start=start.result,
+                end=end.result,
+                format=format_source.result,
+            ),
             arguments={"message": "{{item}}"},
         )
         start_count_range = say(
@@ -46,6 +61,7 @@ with Workflow(generate_name="hera-dynamic-dag-sequence-multiple-bounds-", entryp
             with_sequence=Sequence(start=start.result, count=count.result, format="item-%02d"),
             arguments={"message": "{{item}}"},
         )
-        start >> [end, count, start_end_range, start_count_range]
-        end >> start_end_range
+        start >> [end, count, start_end_range, start_count_range, start_end_range_format]
+        end >> [start_end_range, start_end_range_format]
         count >> start_count_range
+        format_source >> start_end_range_format

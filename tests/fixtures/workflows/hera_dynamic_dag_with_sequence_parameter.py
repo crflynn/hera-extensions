@@ -38,6 +38,15 @@ with Workflow(
             arguments={"message": "{{item}}"},
         )
         say(
+            name="workflow-bounds-format",
+            with_sequence=Sequence(
+                count="{{workflow.parameters.count}}",
+                start="{{workflow.parameters.start}}",
+                format="{{workflow.parameters.format}}",
+            ),
+            arguments={"message": "{{item}}"},
+        )
+        say(
             name="dag-input",
             with_sequence=Sequence(count="{{inputs.parameters.count}}", start="200"),
             arguments={"message": "{{item}}"},
@@ -47,6 +56,15 @@ with Workflow(
             with_sequence=Sequence(
                 count="{{inputs.parameters.count}}",
                 start="{{inputs.parameters.start}}",
+            ),
+            arguments={"message": "{{item}}"},
+        )
+        say(
+            name="dag-input-bounds-format",
+            with_sequence=Sequence(
+                count="{{inputs.parameters.count}}",
+                start="{{inputs.parameters.start}}",
+                format="{{inputs.parameters.format}}",
             ),
             arguments={"message": "{{item}}"},
         )
