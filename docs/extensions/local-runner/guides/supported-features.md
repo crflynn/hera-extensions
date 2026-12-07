@@ -19,6 +19,7 @@ It never ignores a field without telling you.
 | DAG or Steps templates called from a DAG or Steps template | Supported, without recursion |
 | `outputs.result` of a task that runs a DAG or Steps template | Not available in Argo; output parameters are Phase 3 |
 | DAG Script task `when` comparing a task result, DAG input, or declared workflow parameter to a string literal with `==` or `!=` | Supported subset |
+| Steps Script task `when` comparisons on a prior step result, Steps input, workflow parameter, or fan-out item using `==` or `!=` | Supported subset |
 | Steps `withItems` over static lists that may mix supported scalar values and objects with supported scalar fields | Supported subset |
 | Steps `withSequence` with static integer bounds or one bounded dynamic integer field (`count`, `start`, or `end`) from a prior step result, and at most 10,000 items | Supported subset |
 | DAG `withItems` over non-empty static lists of supported values; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
@@ -80,15 +81,15 @@ Spaces inside the braces are allowed.
 
 | Reference | Where | Value |
 | --- | --- | --- |
-| `{{inputs.parameters.<name>}}` | Script source, task arguments in a DAG or Steps template, or a DAG `when` condition | The input value of the template that holds the reference |
-| `{{workflow.parameters.<name>}}` | Script source and task arguments, or a DAG `when` condition | The workflow parameter value |
+| `{{inputs.parameters.<name>}}` | Script source, task arguments in a DAG or Steps template, or DAG/Steps `when` conditions | The input value of the template that holds the reference |
+| `{{workflow.parameters.<name>}}` | Script source, task arguments, or DAG/Steps `when` conditions | The workflow parameter value |
 | `{{tasks.<name>.outputs.result}}` | DAG task arguments, `withParam`, `withSequence` bounds, or a task-result `when` comparison | The stdout of an earlier task |
-| `{{steps.<name>.outputs.result}}` | Step arguments, `withParam`, or `withSequence` bounds in a later Steps group | The stdout of an earlier step |
-| `{{item}}` or `{{item.<field>}}` | Arguments in static DAG/Steps fan-outs, dynamic DAG `withParam`/`withSequence`, or dynamic Steps `withParam`/`withSequence`; `when` on static DAG fan-outs or dynamic DAG `withParam`/`withSequence` | The scalar item or its supported object field |
+| `{{steps.<name>.outputs.result}}` | Step arguments, `withParam`, `withSequence` bounds, or a Step `when` condition in a later Steps group | The stdout of an earlier step |
+| `{{item}}` or `{{item.<field>}}` | Arguments and `when` conditions in static DAG/Steps fan-outs, dynamic DAG `withParam`/`withSequence`, or dynamic Steps `withParam`/`withSequence` | The scalar item or its supported object field |
 
-The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `!= value`, `{{workflow.parameters.<name>}} == value` or `!= value`, `{{inputs.parameters.<name>}} == value` or `!= value`, and `{{item}}` or `{{item.<field>}}` comparisons using `==` or `!=` in `when` on static DAG fan-out tasks or dynamic DAG `withParam`/`withSequence` tasks.
+The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `!= value` in DAG tasks, `{{steps.<name>.outputs.result}} == value` or `!= value` in Steps, and `{{workflow.parameters.<name>}}`, `{{inputs.parameters.<name>}}`, and fan-out item references using `==` or `!=` in `when`.
 The value can be an unquoted token or a single- or double-quoted string.
-The task result must come from a dependency of the conditional task; workflow and DAG input parameters do not need a task dependency.
+The referenced task or step result must come from an earlier dependency; workflow and input parameters do not need a task dependency.
 
 A task can refer only to the result of a task that it depends on, directly or through other tasks.
 A step can refer only to a step in an earlier group.

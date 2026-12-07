@@ -248,6 +248,8 @@ class _Scope:
 
     def _dependency_satisfied(self, node: Node) -> bool:
         if node.depends is None:
+            if self.graph.kind == "steps":
+                return all(self.results[name].phase in (Phase.SUCCEEDED, Phase.SKIPPED) for name in node.dependencies)
             return all(self.results[name].phase is Phase.SUCCEEDED for name in node.dependencies)
         values: list[bool] = []
         for token in node.depends:

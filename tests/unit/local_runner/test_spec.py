@@ -18,6 +18,7 @@ from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
 from fixtures.workflows import hera_static_dag_with_sequence
 from fixtures.workflows import hera_static_fanout
+from fixtures.workflows import hera_steps_when
 from fixtures.workflows import hera_when
 from fixtures.workflows import inline_script_return
 from fixtures.workflows import nested_dag
@@ -156,6 +157,31 @@ def test_when_supports_not_equal_comparison():
     assert issues == []
     assert plan is not None
     assert plan.graphs["branch"].nodes["not-tails"].when.operator == "!="
+
+
+def test_steps_when_supports_prior_step_results_inputs_workflow_parameters_and_items():
+    plan, issues = build_plan(load_spec(hera_steps_when.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.root.nodes["from-step"].when.reference == "steps.choose.outputs.result"
+    assert plan.root.nodes["from-input"].when.reference == "inputs.parameters.side"
+    assert plan.root.nodes["from-workflow"].when.reference == "workflow.parameters.side"
+    assert plan.root.nodes["item-branch[0]"].when.reference == "item"
+
+
+def test_steps_when_result_references_require_a_prior_group():
+    manifest = hera_steps_when.workflow.to_dict()
+    steps_template = template(manifest, "s")
+    all_steps = [step for group in steps_template["steps"] for step in group]
+    choose = next(step for step in all_steps if step["name"] == "choose")
+    conditional = next(step for step in all_steps if step["name"] == "from-step")
+    remainder = [step for step in all_steps if step is not choose and step is not conditional]
+    steps_template["steps"] = [[choose, conditional], *[[step] for step in remainder]]
+
+    issues = plan_issues(manifest)
+
+    assert any(issue.location.endswith(".when") and "has not run before" in issue.message for issue in issues)
 
 
 def test_when_supports_static_fanout_item_fields():

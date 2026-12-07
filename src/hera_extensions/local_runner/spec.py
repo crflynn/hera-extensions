@@ -56,12 +56,12 @@ _TASK_KEYS = {
     "withParam",
     "withSequence",
 }
-_STEP_KEYS = {"name", "template", "arguments", "withItems", "withParam", "withSequence"}
+_STEP_KEYS = {"name", "template", "arguments", "when", "withItems", "withParam", "withSequence"}
 _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
-    r"""\s*\{\{\s*((?:item(?:\.[A-Za-z_][A-Za-z0-9_.-]*)?|tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
+    r"""\s*\{\{\s*((?:item(?:\.[A-Za-z_][A-Za-z0-9_.-]*)?|tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|steps\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
 _TASK_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*tasks\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
 _STEP_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*steps\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
@@ -829,6 +829,15 @@ class _Checker:
                     continue
                 seen_names.add(name)
                 arguments = self.arguments(step.get("arguments", {}), f"{step_location}.arguments")
+                when = None
+                if "when" in step:
+                    when = _parse_when(step["when"])
+                    if when is None:
+                        self.issue(
+                            f"{step_location}.when",
+                            "only step outputs.result, declared workflow/input parameters, or item values"
+                            " in a fan-out compared with a string literal using == or != are supported",
+                        )
                 fanout_fields = ("withItems", "withParam", "withSequence")
                 if sum(field in step for field in fanout_fields) > 1:
                     self.issue(step_location, "withItems, withParam, and withSequence cannot be used together")
@@ -887,6 +896,7 @@ class _Checker:
                         template=str(step.get("template")),
                         arguments=arguments,
                         dependencies=previous,
+                        when=when,
                         item=item,
                         with_sequence_spec=with_sequence_spec,
                         with_sequence_source=with_sequence_source,

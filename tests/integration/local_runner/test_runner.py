@@ -28,6 +28,7 @@ from fixtures.workflows import hera_static_dag_with_sequence
 from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_status_failure
 from fixtures.workflows import hera_status_success
+from fixtures.workflows import hera_steps_when
 from fixtures.workflows import hera_task_result
 from fixtures.workflows import hera_when
 from fixtures.workflows import input_parameter_defaults
@@ -316,6 +317,21 @@ def test_hera_dynamic_steps_with_param_uses_prior_step_result(executor):
 
     assert result.succeeded
     assert [result.tasks[f"consume[{index}]"].result for index in range(2)] == ["hello", "world"]
+    assert result.tasks["finish"].result == "done"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_steps_when_conditions_skip_only_non_matching_steps(executor):
+    result = run(hera_steps_when.workflow, executor=executor, max_parallel=2)
+
+    assert result.succeeded
+    assert result.tasks["from-step"].result == "step result"
+    assert result.tasks["skip-step"].phase is Phase.SKIPPED
+    assert result.tasks["from-input"].result == "step input"
+    assert result.tasks["from-workflow"].result == "workflow parameter"
+    assert result.tasks["not-tails"].result == "not tails"
+    assert result.tasks["item-branch[0]"].result == "heads"
+    assert result.tasks["item-branch[1]"].phase is Phase.SKIPPED
     assert result.tasks["finish"].result == "done"
 
 

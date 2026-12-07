@@ -28,6 +28,7 @@ from fixtures.workflows import hera_static_dag_with_sequence
 from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_status_failure
 from fixtures.workflows import hera_status_success
+from fixtures.workflows import hera_steps_when
 from fixtures.workflows import hera_task_result
 from fixtures.workflows import hera_when
 from fixtures.workflows import inline_script_return
@@ -75,6 +76,7 @@ SUPPORTED = [
     hera_status_failure,
     hera_status_success,
     hera_task_result,
+    hera_steps_when,
     hera_when,
     input_parameter_defaults,
     nested_dag,
