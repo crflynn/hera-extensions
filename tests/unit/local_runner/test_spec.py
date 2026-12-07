@@ -5,6 +5,7 @@ from fixtures import workflows
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_template_timeout
+from fixtures.workflows import argo_template_timeout_duration
 from fixtures.workflows import argo_workflow_timeout
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
@@ -75,6 +76,31 @@ def test_script_active_deadline_seconds_is_in_plan():
     assert plan.scripts["sleep"].active_deadline_seconds == 1
 
 
+def test_script_timeout_is_in_plan():
+    plan, issues = build_plan(load_spec(argo_template_timeout_duration.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.scripts["sleep"].timeout_seconds == 3
+
+
+@pytest.mark.parametrize("value", ["0s", "1", "invalid", 1, True])
+def test_script_timeout_requires_a_positive_duration_string(value):
+    original = argo_template_timeout_duration.workflow
+    manifest = {
+        **original,
+        "spec": {
+            **original["spec"],
+            "templates": [
+                {**template, "timeout": value} if template["name"] == "sleep" else template
+                for template in original["spec"]["templates"]
+            ],
+        },
+    }
+
+    assert "spec.templates[sleep].timeout" in [issue.location for issue in plan_issues(manifest)]
+
+
 def test_workflow_active_deadline_seconds_is_in_plan():
     plan, issues = build_plan(load_spec(argo_workflow_timeout.workflow))
 
@@ -119,6 +145,14 @@ def test_graph_active_deadline_seconds_is_rejected():
     assert "spec.templates[main].activeDeadlineSeconds" in [
         issue.location for issue in plan_issues(manifest)
     ]
+
+
+def test_graph_timeout_is_rejected():
+    manifest = dag_fan_in.workflow.to_dict()
+    main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
+    main["timeout"] = "3s"
+
+    assert "spec.templates[main].timeout" in [issue.location for issue in plan_issues(manifest)]
 
 
 @pytest.mark.parametrize("fixture", workflows.UNSUPPORTED, ids=lambda module: module.__name__.rsplit(".", 1)[-1])

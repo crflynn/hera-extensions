@@ -39,7 +39,7 @@ _TEMPLATE_TYPES = {
     "suspend",
 }
 _SUPPORTED_TYPES = {"dag", "script", "steps"}
-_TEMPLATE_KEYS = {"name", "inputs", "activeDeadlineSeconds"}
+_TEMPLATE_KEYS = {"name", "inputs", "activeDeadlineSeconds", "timeout"}
 _SCRIPT_KEYS = {"image", "command", "source", "args"}
 _RETRY_STRATEGY_KEYS = {"limit", "backoff", "retryPolicy"}
 _RETRY_POLICY_VALUES = {"Always", "OnError", "OnFailure"}
@@ -180,6 +180,13 @@ def _retry_duration_seconds(value: Any) -> float | None:
     return seconds
 
 
+def _template_timeout_seconds(value: Any) -> float | None:
+    if not isinstance(value, str) or not value or _SEQUENCE_INTEGER.fullmatch(value):
+        return None
+    seconds = _retry_duration_seconds(value)
+    return seconds if seconds is not None and seconds > 0 else None
+
+
 class _SequenceError(ValueError):
     def __init__(self, message: str, *, field: str | None = None) -> None:
         super().__init__(message)
@@ -255,12 +262,12 @@ class ScriptTemplate(_Frozen):
     source: str
     inputs: tuple[InputParameter, ...]
     active_deadline_seconds: int | None = None
+    timeout_seconds: float | None = None
     retry_backoff: RetryBackoff | None = None
     retry_limit: int = 0
     retry_policy: _RetryPolicy = "OnFailure"
     entrypoint: str | None = None
     """`<module>:<function>` for a Hera runner-constructor script; `None` for an inline script."""
-
 
 class WhenCondition(_Frozen):
     """A workflow-context string comparison condition."""
@@ -574,6 +581,8 @@ class _Checker:
                 f"{location}.activeDeadlineSeconds",
                 "activeDeadlineSeconds is supported only on script templates",
             )
+        if "timeout" in template:
+            self.issue(f"{location}.timeout", "timeout is supported only on script templates")
         inputs = self.inputs(template, location)
         stack = [*stack, name]
         if kind == "dag":
@@ -831,6 +840,11 @@ class _Checker:
                 self.issue(f"{location}.activeDeadlineSeconds", "expected a positive integer number of seconds")
             else:
                 active_deadline_seconds = value
+        timeout_seconds = None
+        if "timeout" in template:
+            timeout_seconds = _template_timeout_seconds(template["timeout"])
+            if timeout_seconds is None:
+                self.issue(f"{location}.timeout", "expected a positive duration string with units")
         retry_limit = 0
         retry_backoff = None
         retry_policy: _RetryPolicy = "OnFailure"
@@ -897,6 +911,7 @@ class _Checker:
                 source,
                 inputs,
                 active_deadline_seconds,
+                timeout_seconds,
                 retry_limit,
                 retry_backoff,
                 retry_policy,
@@ -925,6 +940,7 @@ class _Checker:
             source=source,
             inputs=inputs,
             active_deadline_seconds=active_deadline_seconds,
+            timeout_seconds=timeout_seconds,
             retry_limit=retry_limit,
             retry_backoff=retry_backoff,
             retry_policy=retry_policy,
@@ -937,6 +953,7 @@ class _Checker:
         source: str,
         inputs: tuple[InputParameter, ...],
         active_deadline_seconds: int | None,
+        timeout_seconds: float | None,
         retry_limit: int,
         retry_backoff: RetryBackoff | None,
         retry_policy: _RetryPolicy,
@@ -961,6 +978,7 @@ class _Checker:
             inputs=inputs,
             entrypoint=entrypoint,
             active_deadline_seconds=active_deadline_seconds,
+            timeout_seconds=timeout_seconds,
             retry_limit=retry_limit,
             retry_backoff=retry_backoff,
             retry_policy=retry_policy,

@@ -95,7 +95,8 @@ def run(
         executor: `"subprocess"` (default) runs each task in its own host Python process.
             `"in-process"` runs tasks one at a time in this interpreter for debugging.
             An object that implements `Executor` runs tasks your own way.
-            For `activeDeadlineSeconds`, it must also implement `run_with_timeout(source, task_dir, timeout_seconds)`.
+            For Workflow or Script template deadlines, it must implement
+            `run_with_timeout(source, task_dir, timeout_seconds)`.
         max_parallel: The most tasks that run at the same time. Ready tasks start in name order.
         workdir: A directory to keep task files in. Each run gets a new subdirectory.
             When omitted, a temporary directory is used and deleted after the run.
@@ -712,28 +713,44 @@ class _Run:
                 source = templating.substitute(script.source, source_values)
             workflow_deadline_applies = self.workflow_deadline is not None and scope.workflow_status == "Running"
             run_with_timeout = getattr(self.executor, "run_with_timeout", None)
-            if (script.active_deadline_seconds is not None or workflow_deadline_applies) and not callable(
-                run_with_timeout
-            ):
-                raise RuntimeError("executor does not support activeDeadlineSeconds; use SubprocessExecutor")
+            if (
+                script.active_deadline_seconds is not None
+                or script.timeout_seconds is not None
+                or workflow_deadline_applies
+            ) and not callable(run_with_timeout):
+                raise RuntimeError(
+                    "executor does not support activeDeadlineSeconds or template timeout; use SubprocessExecutor"
+                )
             retry_started = time.monotonic()
             outcome = None
             workflow_deadline_limited = False
-            deadline_expired_before_attempt = False
+            template_timeout_limited = False
+            workflow_deadline_expired_before_attempt = False
+            template_timeout_expired_before_attempt = False
             for attempt in range(script.retry_limit + 1):
                 attempt_timeout_seconds = script.active_deadline_seconds
                 attempt_workflow_deadline_limited = False
+                attempt_template_timeout_limited = False
                 if workflow_deadline_applies:
                     assert self.workflow_deadline is not None
                     remaining_seconds = int(self.workflow_deadline - time.monotonic())
                     if remaining_seconds <= 0:
-                        workflow_deadline_limited = True
-                        deadline_expired_before_attempt = True
+                        workflow_deadline_expired_before_attempt = True
                         break
                     if attempt_timeout_seconds is None or remaining_seconds <= attempt_timeout_seconds:
                         attempt_timeout_seconds = remaining_seconds
                         attempt_workflow_deadline_limited = True
+                # Argo's template timeout spans attempts and backoff; activeDeadlineSeconds is per attempt.
+                if script.timeout_seconds is not None:
+                    remaining_seconds = int(script.timeout_seconds - (time.monotonic() - started))
+                    if remaining_seconds <= 1:
+                        template_timeout_expired_before_attempt = True
+                        break
+                    if attempt_timeout_seconds is None or remaining_seconds < attempt_timeout_seconds:
+                        attempt_timeout_seconds = remaining_seconds
+                        attempt_template_timeout_limited = True
                 workflow_deadline_limited = attempt_workflow_deadline_limited
+                template_timeout_limited = attempt_template_timeout_limited
                 retry_error = None
                 try:
                     if attempt_timeout_seconds is None:
@@ -754,6 +771,7 @@ class _Run:
                         or attempt == script.retry_limit
                         or script.retry_policy == "OnError"
                         or (outcome.timed_out and attempt_workflow_deadline_limited)
+                        or (outcome.timed_out and attempt_template_timeout_limited)
                     ):
                         break
                 backoff = script.retry_backoff
@@ -769,18 +787,24 @@ class _Run:
                     break
                 if workflow_deadline_applies and self.workflow_deadline is not None:
                     delay = min(delay, max(0.0, self.workflow_deadline - time.monotonic()))
+                if script.timeout_seconds is not None:
+                    delay = min(delay, max(0.0, script.timeout_seconds - (time.monotonic() - started)))
                 if delay > 0:
                     time.sleep(delay)
             if outcome is None:
+                if workflow_deadline_expired_before_attempt:
+                    message = (
+                        f"workflow activeDeadlineSeconds {self.plan.active_deadline_seconds} "
+                        "expired before task start"
+                    )
+                else:
+                    message = f"template timeout {script.timeout_seconds:g}s expired before task start"
                 return TaskResult(
                     name=task_name,
                     template=node.template,
                     phase=Phase.FAILED,
                     inputs=inputs,
-                    message=(
-                        f"workflow activeDeadlineSeconds {self.plan.active_deadline_seconds} "
-                        "expired before task start"
-                    ),
+                    message=message,
                     duration_seconds=time.monotonic() - started,
                 )
         except Exception as error:  # an internal error, not a task failure
@@ -793,10 +817,14 @@ class _Run:
                 duration_seconds=time.monotonic() - started,
             )
         succeeded = outcome.exit_code == 0 and not outcome.timed_out
-        if deadline_expired_before_attempt:
+        if workflow_deadline_expired_before_attempt:
             message = f"workflow activeDeadlineSeconds {self.plan.active_deadline_seconds} expired before retry"
+        elif template_timeout_expired_before_attempt:
+            message = f"template timeout {script.timeout_seconds:g}s expired before retry"
         elif outcome.timed_out and workflow_deadline_limited:
             message = f"workflow activeDeadlineSeconds {self.plan.active_deadline_seconds} exceeded"
+        elif outcome.timed_out and template_timeout_limited:
+            message = f"template timeout {script.timeout_seconds:g}s exceeded"
         elif outcome.timed_out:
             message = f"activeDeadlineSeconds {script.active_deadline_seconds} exceeded"
         else:

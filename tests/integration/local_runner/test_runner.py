@@ -7,6 +7,7 @@ import pytest
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_template_timeout
+from fixtures.workflows import argo_template_timeout_duration
 from fixtures.workflows import argo_workflow_timeout
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
@@ -205,6 +206,24 @@ def test_in_process_executor_rejects_template_timeout():
 
     assert result.tasks["sleep"].phase is Phase.ERROR
     assert "executor does not support activeDeadlineSeconds" in result.tasks["sleep"].message
+
+
+def test_argo_script_template_timeout_stops_subprocess_and_runs_on_exit():
+    result = run(argo_template_timeout_duration.workflow, executor="subprocess")
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["sleep"].phase is Phase.FAILED
+    assert result.tasks["sleep"].message == "template timeout 3s exceeded"
+    assert result.tasks["onExit.notify"].result == "Failed"
+
+
+def test_in_process_executor_cannot_enforce_script_template_timeout():
+    result = run(argo_template_timeout_duration.workflow, executor="in-process")
+
+    assert result.tasks["sleep"].phase is Phase.ERROR
+    assert "executor does not support" in result.tasks["sleep"].message
+    assert result.tasks["onExit.notify"].result == "Failed"
+
 
 
 def test_argo_workflow_deadline_stops_entrypoint_but_runs_on_exit():

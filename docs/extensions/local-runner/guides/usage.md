@@ -116,7 +116,7 @@ It writes each script to a file, so tracebacks and debuggers show the script lin
 
 You can also pass your own executor object; see [`Executor`](../api/executors.md#hera_extensions.local_runner.executors.Executor).
 
-The subprocess executor enforces Script template `activeDeadlineSeconds` for every Script task and Workflow-level `activeDeadlineSeconds` for entrypoint tasks.
+The subprocess executor enforces Script template `activeDeadlineSeconds` per attempt, Script template `timeout` across the task's retries, and Workflow-level `activeDeadlineSeconds` for entrypoint tasks.
 The in-process executor cannot enforce these deadlines.
 A custom executor must implement `run_with_timeout(...)`; see [Executors](../api/executors.md).
 

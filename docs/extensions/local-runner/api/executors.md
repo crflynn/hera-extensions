@@ -3,7 +3,7 @@
 An executor runs one task's script and returns its exit code and output.
 Pass `"subprocess"`, `"in-process"`, or an object that implements `Executor` as `run(executor=...)`.
 
-For a Workflow or Script template with `activeDeadlineSeconds`, a custom executor must also implement
+For a Workflow `activeDeadlineSeconds` or Script template `activeDeadlineSeconds` or `timeout`, a custom executor must also implement
 `run_with_timeout(source, task_dir, timeout_seconds)`.
 It must return `ProcessOutcome(timed_out=True)` when it stops a task at the deadline.
 Workflow deadlines do not limit onExit handlers, but Script template deadlines still do.
