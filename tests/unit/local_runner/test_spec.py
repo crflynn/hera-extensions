@@ -171,6 +171,39 @@ def test_steps_with_items_requires_a_static_supported_list():
     ]
 
 
+def test_steps_with_sequence_limits_expansion_size():
+    manifest = hera_static_fanout.workflow.to_dict()
+    template = next(template for template in manifest["spec"]["templates"] if template["name"] == "loop-example")
+    step = next(
+        step for group in template["steps"] for step in group if step["name"] == "print-message-loop-with-sequence-end"
+    )
+    step["withSequence"] = {"start": "0", "count": "10001"}
+
+    issues = plan_issues(manifest)
+
+    assert any("10,000" in issue.message for issue in issues)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("end", "{{tasks.gen-num.outputs.result}}", "non-negative 64-bit integers"),
+        ("format", "2020-%02X", "withSequence.format is unsupported"),
+    ],
+)
+def test_steps_with_sequence_rejects_dynamic_bounds_and_format(field, value, message):
+    manifest = hera_static_fanout.workflow.to_dict()
+    template = next(template for template in manifest["spec"]["templates"] if template["name"] == "loop-example")
+    step = next(
+        step for group in template["steps"] for step in group if step["name"] == "print-message-loop-with-sequence-end"
+    )
+    step["withSequence"][field] = value
+
+    issues = plan_issues(manifest)
+
+    assert any(message in issue.message for issue in issues)
+
+
 def test_static_object_items_reject_undeclared_field_references():
     manifest = hera_item_field_mapping.workflow.to_dict()
     template = next(template for template in manifest["spec"]["templates"] if template["name"] == "steps")

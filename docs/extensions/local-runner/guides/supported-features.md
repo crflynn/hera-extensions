@@ -20,7 +20,8 @@ It never ignores a field without telling you.
 | `outputs.result` of a task that runs a DAG or Steps template | Not available in Argo; output parameters are Phase 3 |
 | DAG Script task `when` comparing a task result, DAG input, or declared workflow parameter to a string literal with `==` or `!=` | Supported subset |
 | Steps `withItems` over static lists that may mix supported scalar values and objects with supported scalar fields | Supported subset |
-| `depends` with other statuses or negated groups, DAG `withItems`, unsupported or dynamic Steps `withItems`, `withParam`, expression tags (`{{=...}}`), other `when` sources or forms | Phase 2 |
+| Steps `withSequence` with static integer bounds and at most 10,000 items | Supported subset |
+| `depends` with other statuses or negated groups, DAG `withItems`, unsupported or dynamic Steps `withItems`/`withSequence`, `withParam`, expression tags (`{{=...}}`), other `when` sources or forms | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
@@ -101,6 +102,9 @@ When a step fails, the other steps in its group finish, and the later groups do 
 
 Static Steps `withItems` lists may mix supported scalar values and objects with supported scalar fields.
 The runner expands each item into a separate task and substitutes `{{item}}` in its arguments.
+The supported `withSequence` subset expands `start` through `end` inclusively, or emits `count` items beginning at `start` (default `0`).
+Each sequence expands to at most 10,000 items.
+Formatting and templated bounds are unsupported.
 The result keys use `<step-name>[<zero-based-index>]`.
 
 ## Nested templates

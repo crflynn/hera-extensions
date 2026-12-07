@@ -46,7 +46,7 @@ _INPUTS_KEYS = {"parameters"}
 _INPUT_PARAMETER_KEYS = {"name", "value", "default", "description"}
 _DAG_KEYS = {"tasks", "failFast"}
 _TASK_KEYS = {"name", "template", "arguments", "depends", "dependencies", "when"}
-_STEP_KEYS = {"name", "template", "arguments", "withItems"}
+_STEP_KEYS = {"name", "template", "arguments", "withItems", "withSequence"}
 _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -57,10 +57,25 @@ _DEPENDS_TOKEN = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
 )
 _ItemScalar = str | int | bool | float
+_MAX_STATIC_SEQUENCE_ITEMS = 10_000
+_MAX_SEQUENCE_INTEGER = 2**63 - 1
+_SEQUENCE_INTEGER = re.compile(r"[0-9]+\Z")
 
 
 def _is_supported_item_scalar(value: Any) -> bool:
     return isinstance(value, str) or type(value) in (int, bool) or (type(value) is float and math.isfinite(value))
+
+
+def _sequence_integer(value: Any) -> int | None:
+    if type(value) is int:
+        return value if 0 <= value <= _MAX_SEQUENCE_INTEGER else None
+    if not isinstance(value, str) or not _SEQUENCE_INTEGER.fullmatch(value):
+        return None
+    try:
+        parsed = int(value)
+    except ValueError:
+        return None
+    return parsed if parsed <= _MAX_SEQUENCE_INTEGER else None
 
 
 class _Frozen(BaseModel):
@@ -180,6 +195,41 @@ class _Checker:
             if key not in allowed:
                 self.issue(f"{location}.{key}", "field is not supported by the local runner")
         return dict(value)
+
+    def sequence_items(self, value: Any, location: str) -> list[int] | None:
+        sequence = self.keys(value, {"count", "end", "format", "start"}, location)
+        if "format" in sequence:
+            self.issue(f"{location}.format", "withSequence.format is unsupported")
+            return None
+
+        has_count = "count" in sequence
+        has_end = "end" in sequence
+        if has_count == has_end:
+            self.issue(location, "specify exactly one of count or end")
+            return None
+
+        start = _sequence_integer(sequence.get("start", "0"))
+        limit_name = "count" if has_count else "end"
+        limit = _sequence_integer(sequence.get(limit_name))
+        if start is None or limit is None:
+            self.issue(location, "start and count/end must be non-negative 64-bit integers")
+            return None
+
+        if has_count:
+            count = limit
+        else:
+            if limit < start:
+                self.issue(location, "end must be greater than or equal to start")
+                return None
+            count = limit - start + 1
+
+        if count > _MAX_STATIC_SEQUENCE_ITEMS:
+            self.issue(location, f"static withSequence cannot expand more than {_MAX_STATIC_SEQUENCE_ITEMS:,} items")
+            return None
+        if count and start + count - 1 > _MAX_SEQUENCE_INTEGER:
+            self.issue(location, "sequence values must fit in a non-negative 64-bit integer")
+            return None
+        return list(range(start, start + count))
 
     def check(self, manifest: Mapping[str, Any]) -> Plan | None:
         manifest = self.keys(manifest, _WORKFLOW_KEYS, "workflow")
@@ -530,6 +580,9 @@ class _Checker:
                     continue
                 seen_names.add(name)
                 arguments = self.arguments(step.get("arguments", {}), f"{step_location}.arguments")
+                if "withItems" in step and "withSequence" in step:
+                    self.issue(step_location, "withItems and withSequence cannot be used together")
+                    continue
                 if "withItems" in step:
                     items = step["withItems"]
                     supported_items = isinstance(items, list) and all(
@@ -548,6 +601,11 @@ class _Checker:
                             "only static lists of supported scalar values or objects with "
                             "supported scalar fields are supported",
                         )
+                        continue
+                    expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
+                elif "withSequence" in step:
+                    items = self.sequence_items(step["withSequence"], f"{step_location}.withSequence")
+                    if items is None:
                         continue
                     expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
                 else:
