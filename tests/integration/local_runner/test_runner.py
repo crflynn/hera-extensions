@@ -7,6 +7,7 @@ import pytest
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_expression_variable_reference
 from fixtures.workflows import argo_retry_backoff
+from fixtures.workflows import argo_task_status_when
 from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import argo_template_timeout_duration
 from fixtures.workflows import argo_workflow_status_arguments
@@ -201,6 +202,17 @@ def test_argo_workflow_status_is_interpolated_in_entrypoint_task_arguments(execu
     assert result.succeeded
     assert result.tasks["dag-status"].result == "Running"
     assert result.tasks["steps-status.step-status"].result == "Running"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_argo_task_and_step_status_when_conditions(executor):
+    result = run(argo_task_status_when.workflow, executor=executor)
+
+    assert result.succeeded
+    assert result.tasks["dag-match"].phase is Phase.SUCCEEDED
+    assert result.tasks["dag-skip"].phase is Phase.SKIPPED
+    assert result.tasks["steps-container.step-match"].phase is Phase.SUCCEEDED
+    assert result.tasks["steps-container.step-skip"].phase is Phase.SKIPPED
 
 
 

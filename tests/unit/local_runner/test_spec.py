@@ -1,3 +1,4 @@
+import copy
 import pkgutil
 
 import pytest
@@ -5,6 +6,7 @@ from fixtures import workflows
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_expression_variable_reference
 from fixtures.workflows import argo_retry_backoff
+from fixtures.workflows import argo_task_status_when
 from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import argo_template_timeout_duration
 from fixtures.workflows import argo_workflow_status_arguments
@@ -614,6 +616,24 @@ def test_argo_workflow_status_is_allowed_in_entrypoint_task_arguments():
     assert plan is not None
     assert plan.root.nodes["dag-status"].arguments["status"] == "{{workflow.status}}"
     assert plan.graphs["nested-steps"].nodes["step-status"].arguments["status"] == "{{workflow.status}}"
+
+
+def test_argo_task_and_step_status_when_references_are_supported():
+    plan, issues = build_plan(load_spec(argo_task_status_when.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.root.nodes["dag-match"].when.reference == "tasks.produce.status"
+    assert plan.graphs["steps-template"].nodes["step-match"].when.reference == "steps.choose.status"
+
+
+def test_task_status_when_requires_a_prior_task():
+    manifest = copy.deepcopy(argo_task_status_when.workflow)
+    main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
+    task = next(task for task in main["dag"]["tasks"] if task["name"] == "dag-match")
+    task["when"] = "{{tasks.dag-skip.status}} == Succeeded"
+
+    assert any("has not run before this one" in issue.message for issue in plan_issues(manifest))
 
 
 def test_argo_direct_expression_variable_references_are_supported():

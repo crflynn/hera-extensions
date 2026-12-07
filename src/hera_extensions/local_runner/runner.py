@@ -372,6 +372,7 @@ class _Scope:
         if self.workflow_status is not None:
             context["workflow.status"] = self.workflow_status
         for name, result in self.results.items():
+            context[f"{self.graph.reference_prefix}.{name}.status"] = result.phase.value
             if result.result is not None:
                 context[f"{self.graph.reference_prefix}.{name}.outputs.result"] = result.result
         return context

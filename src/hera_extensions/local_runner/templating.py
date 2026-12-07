@@ -7,6 +7,7 @@
 - `steps.<name>.outputs.result` in Steps templates
 - `workflow.status` in inline Script sources, DAG/Steps `when` conditions, and graph task arguments
 - direct variable-reference expression tags in inline Script sources and graph task arguments
+- `tasks.<name>.status` and `steps.<name>.status` in `when` conditions
 
 Other expression tags and all other variables are not supported.
 """
@@ -22,6 +23,7 @@ _NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 _INPUT = re.compile(rf"inputs\.parameters\.({_NAME})")
 _WORKFLOW = re.compile(rf"workflow\.parameters\.({_NAME})")
 _RESULT = re.compile(rf"(tasks|steps)\.({_NAME})\.outputs\.result")
+_STATUS = re.compile(rf"(tasks|steps)\.({_NAME})\.status")
 
 _EXPRESSION_IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
 _DIRECT_EXPRESSION_REFERENCE = re.compile(
@@ -55,16 +57,15 @@ def direct_expression_reference(reference: str) -> str | None:
 
 
 def classify(reference: str) -> tuple[str, str] | tuple[str, str, str] | None:
-    """Classify a reference as `("input", name)`, `("workflow", name)`, or `(kind, task, "result")`.
-
-    Return `None` for references outside the supported subset.
-    """
+    """Classify a simple reference as an input, workflow parameter, task/step result, or task/step status."""
     if match := _INPUT.fullmatch(reference):
         return ("input", match.group(1))
     if match := _WORKFLOW.fullmatch(reference):
         return ("workflow", match.group(1))
     if match := _RESULT.fullmatch(reference):
         return (match.group(1), match.group(2), "result")
+    if match := _STATUS.fullmatch(reference):
+        return (match.group(1), match.group(2), "status")
     return None
 
 

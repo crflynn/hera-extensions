@@ -78,7 +78,7 @@ _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
-    r"""\s*\{\{\s*((?:item(?:\.[A-Za-z_][A-Za-z0-9_.-]*)?|tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|steps\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.status|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
+    r"""\s*\{\{\s*((?:item(?:\.[A-Za-z_][A-Za-z0-9_.-]*)?|tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:outputs\.result|status)|steps\.[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:outputs\.result|status)|workflow\.status|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
 _TASK_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*tasks\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
 _STEP_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*steps\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
@@ -1472,6 +1472,15 @@ class _Checker:
             elif kind[0] in ("tasks", "steps"):
                 if kind[0] != prefix:
                     self.issue(location, f"{{{{{reference}}}}} is not available here")
+                elif kind[2] == "status":
+                    if not location.endswith(".when"):
+                        self.issue(location, "task and step status references are supported only in when conditions")
+                    elif kind[1] not in results:
+                        self.issue(
+                            location,
+                            f"{{{{{reference}}}}} refers to a {'task' if prefix == 'tasks' else 'step'}"
+                            " that has not run before this one",
+                        )
                 elif kind[1] in graph_nodes:
                     self.issue(
                         location,
