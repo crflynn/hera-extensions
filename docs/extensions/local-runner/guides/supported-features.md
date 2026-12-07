@@ -11,7 +11,7 @@ It never ignores a field without telling you.
 | DAG, Steps, or Script entrypoint | Supported |
 | Inline Python Script templates | Supported |
 | Hera runner-constructor scripts (`@script(constructor="runner")`) with parameter inputs and return values | Supported |
-| DAG `depends` with task names, `.Succeeded`/`.Failed`/`.Skipped`/`.Omitted`, `!` on one status term, `&&`, `||`, and parentheses | Supported subset |
+| DAG `depends` with task names, `.Succeeded`/`.Failed`/`.Skipped`/`.Omitted`/`.Errored`, `!` on one status term, `&&`, `||`, and parentheses | Supported subset |
 | `dependencies` list | Supported |
 | DAG `failFast` | Supported |
 | Workflow arguments, input parameters, and input defaults | Supported |
@@ -38,8 +38,8 @@ It never ignores a field without telling you.
 | DAG and Steps `when` conditions compare prior `tasks.<name>.status` or `steps.<name>.status` with literal phases using `==` or `!=`; graph task arguments interpolate the status of prior tasks or steps | Supported subset |
 | DAG tasks and Steps steps accept boolean `continueOn.failed` and `continueOn.error`; dependents proceed after the matching failure or error while retaining the task's `Failed` or `Error` phase | Supported subset |
 | Workflow `spec.activeDeadlineSeconds` as a positive integer bounds entrypoint scripts; `SubprocessExecutor` applies the shortest of the remaining workflow deadline and a Script template's `activeDeadlineSeconds` or `timeout`; onExit handlers ignore the workflow deadline, but keep their own template deadlines; executors without timeout support return `Error` before a timed task starts | Supported subset |
-| `KeyboardInterrupt` and `run(..., cancel_event=threading.Event())` call `Executor.cancel()`; a set event raises `concurrent.futures.CancelledError` and stops new tasks; `SubprocessExecutor` terminates active processes; `InProcessExecutor` cannot stop running Python code and waits for it to finish | Supported subset |
-| DAG `depends` statuses other than `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, `.Skipped`, `.Omitted`, and `.Errored`; bound sources other than ancestor task results, declared workflow parameters, or declared DAG inputs; DAG `withParam` sources other than a prior task result, declared workflow parameter, or declared DAG input; dynamic Steps `withParam` sources other than a prior step result, declared input, or declared workflow parameter; workflow.status references outside inline Script sources, graph task arguments, and entrypoint/onExit DAG/Steps `when` conditions; other expression functions, operators, or tag locations; other `when` sources or forms; DAG/Steps template `timeout` and `pendingTimeout` | Phase 2 |
+| `KeyboardInterrupt` calls `Executor.cancel()` and propagates. Setting the event passed to `run(..., cancel_event=event)` stops new tasks and retry attempts and raises `concurrent.futures.CancelledError`. `SubprocessExecutor` terminates active processes; `InProcessExecutor` waits for active Python code to finish | Supported subset |
+| Other `when` forms, expression functions or operators, dependency status terms, loop sources, and variable references outside the documented subset; `timeout` and `pendingTimeout` on DAG or Steps templates | Not supported |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | Not supported |
@@ -50,19 +50,17 @@ For a DAG fan-out, `.Succeeded` matches when no item fails or errors; skipped an
 `.AnySucceeded` matches if at least one item succeeds; `.AllFailed` matches only if every item fails.
 Argo gives `Error` precedence over `Failed` for a mixed group, so `.Errored` is true and `.Failed` is false.
 
-Dynamic DAG `withSequence` accepts exactly one of `count`, `start`, or `end` as an exact `{{tasks.<name>.outputs.result}}` reference to an ancestor Script task.
-The other sequence fields must be static; dynamic `format` values are unsupported.
-Results must be non-negative 64-bit integers, and the expanded sequence must contain at most 10,000 items; invalid or oversized values produce an `Error` before item tasks start.
-`start` and `end` use an ascending inclusive range; a zero count creates a successful empty group.
+Dynamic `withSequence` bounds and format accept exact references to declared workflow parameters, inputs of the DAG or Steps template, or results of earlier Script tasks or steps.
+In a DAG, a result source must be an ancestor task.
+In Steps, it must be in an earlier group.
+Use `count` or `end`, not both, and an optional `start`.
+The bounds must be non-negative 64-bit integers.
+The range is ascending and includes `end`; a dynamic `count` of zero creates a successful empty group.
+The runner reports an `Error` before starting any item if a dynamic bound or format is invalid, or if the range exceeds 10,000 items.
 
-Dynamic Steps `withSequence` accepts exactly one of `count`, `start`, or `end` as an exact `{{steps.<name>.outputs.result}}` reference to a step in a prior group.
-The other sequence fields must be static; dynamic `format` values are unsupported.
-Results must be non-negative 64-bit integers, and the expanded sequence must contain at most 10,000 items; invalid or oversized values produce an `Error` before item steps start.
-`start` and `end` use an ascending inclusive range; a zero count creates a successful empty group.
-
-Dynamic Steps `withParam` accepts an exact `{{steps.<name>.outputs.result}}` reference to a step in a prior group.
-The result must be a JSON array of supported scalar values or objects with supported scalar fields, with at most 10,000 items.
-Invalid JSON, unsupported values, or oversized arrays produce an `Error` before item steps start; an empty array succeeds with no item steps.
+Dynamic `withParam` accepts exact references to the same sources.
+The resolved value must be a JSON array with at most 10,000 supported scalar values or objects with supported scalar fields.
+Invalid JSON, unsupported values, or oversized arrays produce an `Error` before item tasks start; an empty dynamic array succeeds with no item tasks.
 
 The phases refer to the feature phases in the [PRD](../../../design/prd.md).
 
@@ -72,14 +70,14 @@ The phases refer to the feature phases in the [PRD](../../../design/prd.md).
 | --- | --- |
 | Workflow | `apiVersion`, `kind` (only `Workflow`), `metadata`, `spec` |
 | `metadata` | `name`, `generateName`, `namespace`, `labels`, `annotations`; the runner does not use them |
-| `spec` | `entrypoint`, `arguments`, `templates` |
+| `spec` | `entrypoint`, `arguments`, `templates`, `onExit`, `activeDeadlineSeconds` |
 | `spec.arguments.parameters[]` | `name`, `value`, `description` |
-| Template | `name`, `inputs`, and exactly one of `dag`, `steps`, or `script`; a DAG template also accepts `failFast` |
+| Template | `name`, `inputs`, and exactly one of `dag`, `steps`, or `script`; Script templates also accept `activeDeadlineSeconds`, `timeout`, `pendingTimeout`, and `retryStrategy` |
 | `inputs.parameters[]` | `name`, `default`, `description` |
 | `script` | `image`, `command` (`["python"]` or `["python3"]`), `source`, and `args` for runner-constructor scripts only |
 | `dag` | `tasks`, `failFast` |
-| DAG task | `name`, `template`, `arguments`, `depends`, `dependencies`, `when`, `withItems`, `withParam`, `withSequence` |
-| Step | `name`, `template`, `arguments`, `withItems`, `withParam`, `withSequence` |
+| DAG task | `name`, `template`, `arguments`, `depends`, `dependencies`, `when`, `withItems`, `withParam`, `withSequence`, `continueOn` |
+| Step | `name`, `template`, `arguments`, `when`, `withItems`, `withParam`, `withSequence`, `continueOn` |
 | `arguments.parameters[]` | `name`, `value`, `description` |
 
 A task must pass a value for each input that has no default.

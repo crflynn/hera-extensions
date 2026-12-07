@@ -64,4 +64,4 @@ Verification: `uv run --group dev pytest -q tests/unit/local_runner/test_spec.py
 
 The integration suite also runs selected Hera upstream examples for a Script-backed diamond DAG, task-result passing, nested DAGs, and nested Steps through both local executors. Each fixture links to a source pinned at a Hera commit. Hera's own `tests/test_examples.py` checks generated YAML against snapshots; it does not execute these workflows. These extension tests exercise local workflow execution.
 
-These published examples provide representative coverage, not customer-workflow validation. No user-owned workflows are available, so that validation remains deferred. This closeout does not claim Argo-version conformance or release readiness.
+These published examples provide representative feature coverage, not evidence of user adoption, Argo-version conformance, or release readiness.
