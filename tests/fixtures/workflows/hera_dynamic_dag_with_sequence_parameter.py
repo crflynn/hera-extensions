@@ -40,3 +40,14 @@ with Workflow(
             ),
             arguments={"message": "{{item}}"},
         )
+        say(name="format-source", arguments={"message": "item-%02d"})
+        say(
+            name="task-result-format",
+            depends="format-source.Succeeded",
+            with_sequence=Sequence(
+                count="3",
+                start="2",
+                format="{{tasks.format-source.outputs.result}}",
+            ),
+            arguments={"message": "{{item}}"},
+        )

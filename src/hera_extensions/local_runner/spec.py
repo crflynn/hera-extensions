@@ -225,6 +225,7 @@ class Node(_Frozen):
     with_sequence_sources: dict[Literal["count", "start", "end"], str] | None = None
     with_sequence_parameters: dict[Literal["count", "start", "end"], str] | None = None
     with_sequence_format_parameter: str | None = None
+    with_sequence_format_source: str | None = None
     with_sequence_inputs: dict[Literal["count", "start", "end"], str] | None = None
 
 
@@ -553,6 +554,7 @@ class _Checker:
                         or node.with_sequence_parameters is not None
                         or node.with_sequence_inputs is not None
                         or node.with_sequence_format_parameter is not None
+                        or node.with_sequence_format_source is not None
                     ),
                 )
             if node.with_param_from is not None:
@@ -621,6 +623,15 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                 )
+            if node.with_sequence_format_source is not None:
+                self.check_references(
+                    f"{{{{{prefix}.{node.with_sequence_format_source}.outputs.result}}}}",
+                    f"{node_location}.withSequence.format",
+                    inputs=input_names,
+                    prefix=prefix,
+                    results=ancestors[node.name],
+                    graph_nodes=graph_nodes,
+                )
             if node.when is not None:
                 if callee_kind != "script":
                     self.issue(f"{node_location}.when", "when conditions are supported only on script tasks")
@@ -640,6 +651,7 @@ class _Checker:
                         or node.with_sequence_parameters is not None
                         or node.with_sequence_inputs is not None
                         or node.with_sequence_format_parameter is not None
+                        or node.with_sequence_format_source is not None
                     ),
                 )
 
@@ -824,6 +836,7 @@ class _Checker:
         dynamic_sequence_parameters: dict[str, dict[Literal["count", "start", "end"], str]] = {}
         dynamic_sequence_inputs: dict[str, dict[Literal["count", "start", "end"], str]] = {}
         dynamic_sequence_format_parameters: dict[str, str] = {}
+        dynamic_sequence_format_sources: dict[str, str] = {}
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
             fanout_fields = ("withItems", "withParam", "withSequence")
@@ -856,6 +869,7 @@ class _Checker:
                 dynamic_parameters = _dynamic_sequence_parameters(sequence)
                 dynamic_inputs = _dynamic_sequence_inputs(sequence)
                 dynamic_format_parameter = _dynamic_workflow_parameter_source(sequence.get("format"))
+                dynamic_format_source = _task_result_source(sequence.get("format"))
                 if sum(source is not None for source in (dynamic_sources, dynamic_parameters, dynamic_inputs)) > 1:
                     self.issue(
                         f"{task_location}.withSequence",
@@ -864,13 +878,13 @@ class _Checker:
                     )
                     continue
                 dynamic_fields = set(dynamic_sources or dynamic_parameters or dynamic_inputs or ())
-                if dynamic_format_parameter is not None and dynamic_fields:
+                if (dynamic_format_source is not None or dynamic_format_parameter is not None) and dynamic_fields:
                     self.issue(
                         f"{task_location}.withSequence",
-                        "dynamic format parameters cannot be combined with dynamic sequence bounds",
+                        "dynamic format sources cannot be combined with dynamic sequence bounds",
                     )
                     continue
-                if dynamic_fields or dynamic_format_parameter is not None:
+                if dynamic_fields or dynamic_format_source is not None or dynamic_format_parameter is not None:
                     if (dynamic_parameters is not None or dynamic_inputs is not None) and len(dynamic_fields) > 1:
                         self.issue(
                             f"{task_location}.withSequence",
@@ -878,7 +892,7 @@ class _Checker:
                         )
                         continue
                     static_sequence = dict(sequence)
-                    if dynamic_format_parameter is not None:
+                    if dynamic_format_parameter is not None or dynamic_format_source is not None:
                         static_sequence["format"] = "%d"
                     if {"start", "end"} <= dynamic_fields:
                         static_sequence["start"] = "0"
@@ -900,6 +914,8 @@ class _Checker:
                         dynamic_sequence_inputs[name] = dynamic_inputs
                     if dynamic_format_parameter is not None:
                         dynamic_sequence_format_parameters[name] = dynamic_format_parameter
+                    if dynamic_format_source is not None:
+                        dynamic_sequence_format_sources[name] = dynamic_format_source
                     continue
                 items = self.sequence_items(sequence, f"{task_location}.withSequence")
                 if items is None:
@@ -919,6 +935,7 @@ class _Checker:
             | set(dynamic_sequence_parameters)
             | set(dynamic_sequence_inputs)
             | set(dynamic_sequence_format_parameters)
+            | set(dynamic_sequence_format_sources)
         )
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
@@ -990,6 +1007,7 @@ class _Checker:
                     with_sequence_parameters=dynamic_sequence_parameters.get(name),
                     with_sequence_inputs=dynamic_sequence_inputs.get(name),
                     with_sequence_format_parameter=dynamic_sequence_format_parameters.get(name),
+                    with_sequence_format_source=dynamic_sequence_format_sources.get(name),
                 )
         return nodes
 

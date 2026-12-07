@@ -348,6 +348,20 @@ def test_dag_with_dynamic_sequence_format_requires_a_declared_workflow_parameter
     )
 
 
+def test_dag_with_dynamic_sequence_format_uses_ancestor_task_result():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_parameter.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["task-result-format"]
+    assert node.with_sequence_format_source == "format-source"
+    assert node.with_sequence_spec == {
+        "count": "3",
+        "start": "2",
+        "format": "{{tasks.format-source.outputs.result}}",
+    }
+
+
 def test_workflow_on_exit_uses_steps_template():
     plan, issues = build_plan(load_spec(hera_exit_handler.workflow))
 
@@ -645,15 +659,17 @@ def test_dynamic_dag_with_sequence_bounds_require_an_ancestor_result(task_name, 
     )
 
 
-def test_dag_with_sequence_rejects_dynamic_format():
+def test_dag_with_sequence_accepts_dynamic_format_from_ancestor_result():
     manifest = hera_static_dag_with_sequence.workflow.to_dict()
     dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
     task = next(task for task in dag["dag"]["tasks"] if task["name"] == "t2")
     task["withSequence"]["format"] = "{{tasks.t1.outputs.result}}"
 
-    issues = plan_issues(manifest)
+    plan, issues = build_plan(load_spec(manifest))
 
-    assert any("only one integer %d or %X directive" in issue.message for issue in issues)
+    assert issues == []
+    assert plan is not None
+    assert plan.root.nodes["t2"].with_sequence_format_source == "t1"
 
 
 def test_static_object_items_reject_undeclared_field_references():
