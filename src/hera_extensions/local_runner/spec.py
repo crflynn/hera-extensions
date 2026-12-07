@@ -61,7 +61,7 @@ _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
-    r"""\s*\{\{\s*((?:tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
+    r"""\s*\{\{\s*((?:item(?:\.[A-Za-z_][A-Za-z0-9_.-]*)?|tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
 _DEPENDS_TOKEN = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:AnySucceeded|AllFailed|Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
@@ -480,6 +480,7 @@ class _Checker:
                     prefix=prefix,
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
+                    item=node.item,
                 )
 
         graph = GraphTemplate(
@@ -678,8 +679,9 @@ class _Checker:
                 if when is None:
                     self.issue(
                         f"{task_location}.when",
-                        "only task outputs.result, declared workflow.parameters, or declared inputs.parameters"
-                        " comparisons with a string literal using == or != are supported",
+                        "only task outputs.result, declared workflow/input parameters,"
+                        " or item values in static DAG fan-outs"
+                        " compared with a string literal using == or != are supported",
                     )
 
             raw_dependencies: set[str] = set()
@@ -837,11 +839,14 @@ class _Checker:
         for reference in templating.references(text):
             if item is not None and reference == "item":
                 continue
-            if isinstance(item, dict) and reference.startswith("item."):
-                field = reference[len("item.") :]
-                if field in item:
-                    continue
-                self.issue(location, f"{{{{{reference}}}}} refers to an undeclared item field")
+            if reference.startswith("item."):
+                if isinstance(item, dict):
+                    field = reference[len("item.") :]
+                    if field in item:
+                        continue
+                    self.issue(location, f"{{{{{reference}}}}} refers to an undeclared item field")
+                else:
+                    self.issue(location, f"{{{{{reference}}}}} requires an object fan-out item")
                 continue
             if reference.startswith("="):
                 self.issue(location, f"expression tag {{{{{reference}}}}} is not supported yet")

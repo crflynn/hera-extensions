@@ -217,6 +217,10 @@ def test_hera_static_dag_with_items_fans_out_and_joins(executor):
     assert result.tasks["object-items[0]"].inputs == {"message": "hello object"}
     assert result.tasks["object-items[0]"].result == "hello object"
     assert result.tasks["object-items[1]"].result == "goodbye object"
+    assert result.tasks["conditional-items[0]"].phase is Phase.SKIPPED
+    assert result.tasks["conditional-items[1]"].phase is Phase.SUCCEEDED
+    assert result.tasks["conditional-items[1]"].inputs == {"message": "run object", "state": "run"}
+    assert result.tasks["conditional-items[1]"].result == "run object"
     assert result.tasks["finish"].result == "done"
 
 

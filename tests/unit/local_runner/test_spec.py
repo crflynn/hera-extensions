@@ -152,6 +152,39 @@ def test_when_supports_not_equal_comparison():
     assert plan.graphs["branch"].nodes["not-tails"].when.operator == "!="
 
 
+def test_when_supports_static_fanout_item_fields():
+    plan, issues = build_plan(load_spec(hera_static_dag_with_items.workflow))
+
+    assert issues == []
+    assert plan is not None
+    when = plan.graphs["d"].nodes["conditional-items[1]"].when
+    assert when is not None
+    assert when.reference == "item.state"
+    assert when.value == "run"
+
+
+def test_when_rejects_undeclared_fanout_item_fields():
+    manifest = hera_static_dag_with_items.workflow.to_dict()
+    dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
+    task = next(task for task in dag["dag"]["tasks"] if task["name"] == "conditional-items")
+    task["when"] = "{{item.missing}} == run"
+
+    issues = plan_issues(manifest)
+
+    assert any("{{item.missing}} refers to an undeclared item field" in issue.message for issue in issues)
+
+
+def test_when_rejects_item_references_without_fanout():
+    manifest = hera_static_dag_with_items.workflow.to_dict()
+    dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
+    task = next(task for task in dag["dag"]["tasks"] if task["name"] == "finish")
+    task["when"] = "{{item}} == run"
+
+    issues = plan_issues(manifest)
+
+    assert any("unsupported variable {{item}}" in issue.message for issue in issues)
+
+
 def test_depends_rejects_unimplemented_status_qualifiers():
     manifest = hera_when.workflow.to_dict()
     main = next(template for template in manifest["spec"]["templates"] if template["name"] == "branch")

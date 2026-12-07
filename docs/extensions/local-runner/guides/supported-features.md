@@ -26,7 +26,8 @@ It never ignores a field without telling you.
 | DAG `withParam` over non-empty literal JSON arrays of supported values; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
 | Steps `withParam` over literal JSON arrays of supported values | Supported subset |
 | DAG fan-out `depends` for `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, or `.Errored` | Supported subset |
-| `depends` statuses other than `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` on DAG fan-outs, dynamic DAG `withParam`/`withSequence`, unsupported or dynamic Steps `withItems`/`withSequence`/`withParam`, expression tags (`{{=...}}`), other `when` sources or forms | Phase 2 |
+| DAG fan-out `when` comparisons on `{{item}}` or `{{item.<field>}}` using `==` or `!=` | Supported subset |
+| DAG fan-out `depends` statuses other than `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored`; dynamic DAG `withParam`/`withSequence`; unsupported or dynamic Steps `withItems`/`withSequence`/`withParam`; expression tags (`{{=...}}`); other `when` sources or forms | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | Not supported |
@@ -69,8 +70,9 @@ Spaces inside the braces are allowed.
 | `{{workflow.parameters.<name>}}` | Script source and task arguments, or a DAG `when` condition | The workflow parameter value |
 | `{{tasks.<name>.outputs.result}}` | DAG task arguments or a task-result `when` comparison | The stdout of an earlier task |
 | `{{steps.<name>.outputs.result}}` | Step arguments | The stdout of a step in an earlier group |
+| `{{item}}` or `{{item.<field>}}` | Task arguments in static fan-outs or `when` on a static DAG fan-out task | The scalar item or its supported object field |
 
-The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `!= value`, `{{workflow.parameters.<name>}} == value` or `!= value`, and `{{inputs.parameters.<name>}} == value` or `!= value`.
+The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `!= value`, `{{workflow.parameters.<name>}} == value` or `!= value`, `{{inputs.parameters.<name>}} == value` or `!= value`, and `{{item}}` or `{{item.<field>}}` comparisons using `==` or `!=` in `when` on static DAG fan-out tasks.
 The value can be an unquoted token or a single- or double-quoted string.
 The task result must come from a dependency of the conditional task; workflow and DAG input parameters do not need a task dependency.
 
