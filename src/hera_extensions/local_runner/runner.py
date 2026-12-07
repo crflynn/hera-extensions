@@ -455,14 +455,24 @@ class _Run:
             context = scope.context(self.parameters)
             if node.item is not None:
                 context["item"] = node.item
-            if node.when is not None and context[node.when.reference] != node.when.value:
-                return TaskResult(
-                    name=task_name,
-                    template=node.template,
-                    phase=Phase.SKIPPED,
-                    message=f"when condition did not match {node.when.value!r}",
-                    duration_seconds=0,
-                )
+            if node.when is not None:
+                result = context[node.when.reference]
+                matches = result == node.when.value
+                if node.when.operator == "!=":
+                    matches = not matches
+                if not matches:
+                    message = (
+                        f"when condition did not match {node.when.value!r}"
+                        if node.when.operator == "=="
+                        else f"when condition matched {node.when.value!r}"
+                    )
+                    return TaskResult(
+                        name=task_name,
+                        template=node.template,
+                        phase=Phase.SKIPPED,
+                        message=message,
+                        duration_seconds=0,
+                    )
             arguments = {name: templating.substitute(value, context) for name, value in node.arguments.items()}
             inputs = {p.name: arguments[p.name] if p.name in arguments else str(p.default) for p in script.inputs}
             if script.entrypoint is not None:

@@ -50,7 +50,7 @@ _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
-    r"""\s*\{\{\s*(tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result)\s*\}\}\s*==\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
+    r"""\s*\{\{\s*(tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result)\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
 _DEPENDS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted))?|&&|\|\||[()]")
 
@@ -74,9 +74,10 @@ class ScriptTemplate(_Frozen):
 
 
 class WhenCondition(_Frozen):
-    """A task-result equality condition."""
+    """A task-result string comparison condition."""
 
     reference: str
+    operator: Literal["==", "!="]
     value: str
 
 
@@ -469,7 +470,7 @@ class _Checker:
                 if when is None:
                     self.issue(
                         f"{task_location}.when",
-                        "only task outputs.result equality with a string literal is supported",
+                        "only task outputs.result comparisons with a string literal using == or != are supported",
                     )
             dependencies: set[str] = set()
             depends = None
@@ -693,8 +694,9 @@ def _parse_when(expression: Any) -> WhenCondition | None:
     match = _WHEN.fullmatch(expression)
     if match is None:
         return None
-    value = next(group for group in match.groups()[1:] if group is not None)
-    return WhenCondition(reference=match.group(1), value=value)
+    value = next(group for group in match.groups()[2:] if group is not None)
+    operator = cast(Literal["==", "!="], match.group(2))
+    return WhenCondition(reference=match.group(1), operator=operator, value=value)
 
 
 def _ancestors(nodes: dict[str, Node]) -> dict[str, set[str]]:

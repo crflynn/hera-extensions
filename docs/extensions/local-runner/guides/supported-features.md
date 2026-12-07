@@ -18,7 +18,7 @@ It never ignores a field without telling you.
 | `outputs.result` passed between tasks and steps | Supported |
 | DAG or Steps templates called from a DAG or Steps template | Supported, without recursion |
 | `outputs.result` of a task that runs a DAG or Steps template | Not available in Argo; output parameters are Phase 3 |
-| DAG Script task `when` comparing a previous task's `outputs.result` to a string literal with `==` | Supported subset |
+| DAG Script task `when` comparing a previous task's `outputs.result` to a string literal with `==` or `!=` | Supported subset |
 | Steps `withItems` over a static list of strings | Supported subset |
 | `depends` with `!` or other statuses, DAG `withItems`, non-string or dynamic Steps `withItems`, `withParam`, expression tags (`{{=...}}`), other `when` forms | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
@@ -57,10 +57,10 @@ Spaces inside the braces are allowed.
 | --- | --- | --- |
 | `{{inputs.parameters.<name>}}` | Script source, and task arguments in a DAG or Steps template | The input value of the template that holds the reference |
 | `{{workflow.parameters.<name>}}` | Script source and task arguments | The workflow parameter value |
-| `{{tasks.<name>.outputs.result}}` | DAG task arguments, or a simple task-result equality `when` condition | The stdout of an earlier task |
+| `{{tasks.<name>.outputs.result}}` | DAG task arguments, or a simple task-result `when` comparison | The stdout of an earlier task |
 | `{{steps.<name>.outputs.result}}` | Step arguments | The stdout of a step in an earlier group |
 
-A supported condition has the form `{{tasks.<name>.outputs.result}} == value`.
+The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `{{tasks.<name>.outputs.result}} != value`.
 The value can be an unquoted token or a single- or double-quoted string.
 The task result must come from a dependency of the conditional task.
 

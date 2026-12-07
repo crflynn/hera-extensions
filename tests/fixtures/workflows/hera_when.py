@@ -28,7 +28,8 @@ with Workflow(generate_name="when-branch-", entrypoint="main") as workflow:
         flip = choose(name="flip")
         heads = heads_branch(name="heads", when="{{tasks.flip.outputs.result}} == heads")
         tails = tails_branch(name="tails", when="{{tasks.flip.outputs.result}} == tails")
-        flip >> [heads, tails]
+        not_tails = heads_branch(name="not-tails", when="{{tasks.flip.outputs.result}} != tails")
+        flip >> [heads, tails, not_tails]
         after_tails = heads_branch(name="after-tails")
         tails >> after_tails
         heads_branch(name="after-skipped", depends="tails.Skipped")

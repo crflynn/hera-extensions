@@ -117,6 +117,14 @@ def test_when_conditions_require_a_task_result_and_literal():
     assert "spec.templates[branch].dag.tasks[heads].when" in [issue.location for issue in issues]
 
 
+def test_when_supports_not_equal_comparison():
+    plan, issues = build_plan(load_spec(hera_when.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.graphs["branch"].nodes["not-tails"].when.operator == "!="
+
+
 def test_depends_rejects_unimplemented_status_qualifiers():
     manifest = hera_when.workflow.to_dict()
     main = next(template for template in manifest["spec"]["templates"] if template["name"] == "branch")
