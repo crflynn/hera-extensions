@@ -16,6 +16,7 @@ from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
 from fixtures.workflows import hera_static_dag_fanout
+from fixtures.workflows import hera_static_dag_with_items
 from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_status_failure
 from fixtures.workflows import hera_status_success
@@ -200,6 +201,20 @@ def test_hera_static_dag_with_param_fans_out_and_joins_success(executor):
         task = result.tasks[f"consume[{index}]"]
         assert task.inputs == {"value": str(value)}
         assert task.result == f"Received value: {value}!"
+    assert result.tasks["finish"].result == "done"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_static_dag_with_items_fans_out_and_joins(executor):
+    result = run(hera_static_dag_with_items.workflow, executor=executor, max_parallel=2)
+
+    assert result.succeeded
+    assert result.tasks["scalar-items[0]"].inputs == {"message": "hello world"}
+    assert result.tasks["scalar-items[0]"].result == "hello world"
+    assert result.tasks["scalar-items[1]"].result == "goodbye world"
+    assert result.tasks["object-items[0]"].inputs == {"message": "hello object"}
+    assert result.tasks["object-items[0]"].result == "hello object"
+    assert result.tasks["object-items[1]"].result == "goodbye object"
     assert result.tasks["finish"].result == "done"
 
 

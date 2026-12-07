@@ -45,7 +45,7 @@ _PYTHON_COMMANDS = (["python"], ["python3"])
 _INPUTS_KEYS = {"parameters"}
 _INPUT_PARAMETER_KEYS = {"name", "value", "default", "description"}
 _DAG_KEYS = {"tasks", "failFast"}
-_TASK_KEYS = {"name", "template", "arguments", "depends", "dependencies", "when", "withParam"}
+_TASK_KEYS = {"name", "template", "arguments", "depends", "dependencies", "when", "withItems", "withParam"}
 _STEP_KEYS = {"name", "template", "arguments", "withItems", "withParam", "withSequence"}
 _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
@@ -286,7 +286,7 @@ class _Checker:
                 expanded.append(token)
                 continue
             if token.phase != "Succeeded":
-                self.issue(location, "DAG withParam fan-out dependencies support only .Succeeded status")
+                self.issue(location, "DAG fan-out dependencies support only .Succeeded status")
                 return None
             for index, name in enumerate(expanded_names[token.task]):
                 expanded.append(DependsToken(kind="status", task=name, phase="Succeeded"))
@@ -587,14 +587,29 @@ class _Checker:
         expanded_names = {name: [name] for name in raw}
         fanout_items: dict[str, list[Any]] = {}
         for name, task in raw.items():
-            if "withParam" not in task:
-                continue
             task_location = f"{location}.tasks[{name}]"
-            items = self.literal_items(task["withParam"], f"{task_location}.withParam")
-            if items is None:
+            if "withItems" in task and "withParam" in task:
+                self.issue(f"{task_location}.withItems", "withItems and withParam cannot be used together")
+                continue
+            if "withItems" in task:
+                fanout_field = "withItems"
+                items = task["withItems"]
+                if not _is_supported_item_list(items):
+                    self.issue(
+                        f"{task_location}.withItems",
+                        "only static lists of supported scalar values or objects with "
+                        "supported scalar fields are supported",
+                    )
+                    continue
+            elif "withParam" in task:
+                fanout_field = "withParam"
+                items = self.literal_items(task["withParam"], f"{task_location}.withParam")
+                if items is None:
+                    continue
+            else:
                 continue
             if not items:
-                self.issue(f"{task_location}.withParam", "DAG withParam arrays must not be empty")
+                self.issue(f"{task_location}.{fanout_field}", "DAG fan-out lists must not be empty")
                 continue
             fanout_items[name] = items
             expanded_names[name] = [f"{name}[{index}]" for index in range(len(items))]

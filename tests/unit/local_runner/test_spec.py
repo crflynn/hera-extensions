@@ -8,6 +8,7 @@ from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_static_dag_fanout
+from fixtures.workflows import hera_static_dag_with_items
 from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_when
 from fixtures.workflows import inline_script_return
@@ -228,6 +229,17 @@ def test_dag_with_param_rejects_dynamic_values():
     issues = plan_issues(manifest)
 
     assert any(issue.location.endswith(".withParam") for issue in issues)
+
+
+def test_dag_fanout_rejects_non_success_status_dependencies():
+    manifest = hera_static_dag_with_items.workflow.to_dict()
+    dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
+    task = next(task for task in dag["dag"]["tasks"] if task["name"] == "finish")
+    task["depends"] = "scalar-items.Failed"
+
+    issues = plan_issues(manifest)
+
+    assert any("DAG fan-out dependencies support only .Succeeded status" in issue.message for issue in issues)
 
 
 def test_static_object_items_reject_undeclared_field_references():
