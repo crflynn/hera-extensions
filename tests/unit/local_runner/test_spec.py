@@ -320,6 +320,34 @@ def test_dag_with_dynamic_sequence_uses_declared_input():
     assert node.with_sequence_spec == {"count": "{{inputs.parameters.count}}", "start": "200"}
 
 
+def test_dag_with_dynamic_sequence_format_uses_workflow_parameter():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_parameter.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["workflow-format"]
+    assert node.with_sequence_format_parameter == "format"
+    assert node.with_sequence_spec == {
+        "count": "3",
+        "start": "2",
+        "format": "{{workflow.parameters.format}}",
+    }
+
+
+def test_dag_with_dynamic_sequence_format_requires_a_declared_workflow_parameter():
+    manifest = hera_dynamic_dag_with_sequence_parameter.workflow.to_dict()
+    manifest["spec"]["arguments"]["parameters"] = [
+        parameter for parameter in manifest["spec"]["arguments"]["parameters"] if parameter["name"] != "format"
+    ]
+
+    issues = plan_issues(manifest)
+
+    assert any(
+        issue.location.endswith(".withSequence.format") and "undeclared workflow parameter" in issue.message
+        for issue in issues
+    )
+
+
 def test_workflow_on_exit_uses_steps_template():
     plan, issues = build_plan(load_spec(hera_exit_handler.workflow))
 

@@ -18,7 +18,7 @@ def say(message: str):
 with Workflow(
     generate_name="hera-dynamic-dag-sequence-parameter-",
     entrypoint="d",
-    arguments={"count": "3"},
+    arguments={"count": "3", "format": "item-%02d"},
 ) as workflow:
     with DAG(name="d", inputs=Parameter(name="count")):
         say(
@@ -29,5 +29,14 @@ with Workflow(
         say(
             name="dag-input",
             with_sequence=Sequence(count="{{inputs.parameters.count}}", start="200"),
+            arguments={"message": "{{item}}"},
+        )
+        say(
+            name="workflow-format",
+            with_sequence=Sequence(
+                count="3",
+                start="2",
+                format="{{workflow.parameters.format}}",
+            ),
             arguments={"message": "{{item}}"},
         )

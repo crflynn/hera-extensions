@@ -477,6 +477,7 @@ class _Run:
                     or node.with_sequence_sources is not None
                     or node.with_sequence_parameters is not None
                     or node.with_sequence_inputs is not None
+                    or node.with_sequence_format_parameter is not None
                 ):
                     del scope.pending[node.name]
                     if not self._expand_dynamic_fanout(scope, node):
@@ -531,6 +532,7 @@ class _Run:
             node.with_sequence_sources is not None
             or node.with_sequence_parameters is not None
             or node.with_sequence_inputs is not None
+            or node.with_sequence_format_parameter is not None
         ):
             assert node.with_sequence_spec is not None
             sequence = dict(node.with_sequence_spec)
@@ -552,6 +554,13 @@ class _Run:
                     if value is None:
                         return fail(f"withSequence {field} input parameter {parameter!r} has no value")
                     sequence[field] = value
+            if node.with_sequence_format_parameter is not None:
+                value = self.parameters.get(node.with_sequence_format_parameter)
+                if value is None:
+                    return fail(
+                        f"withSequence format workflow parameter {node.with_sequence_format_parameter!r} has no value"
+                    )
+                sequence["format"] = value
             try:
                 items = _sequence_items(sequence, dynamic=True)
             except _SequenceError as error:
