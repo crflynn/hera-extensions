@@ -205,7 +205,7 @@ def test_argo_workflow_status_is_interpolated_in_entrypoint_task_arguments(execu
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
-def test_argo_task_and_step_status_when_conditions(executor):
+def test_argo_task_and_step_status_references(executor):
     result = run(argo_task_status_when.workflow, executor=executor)
 
     assert result.succeeded
@@ -215,6 +215,8 @@ def test_argo_task_and_step_status_when_conditions(executor):
     assert result.tasks["steps-container.step-skip"].phase is Phase.SKIPPED
     assert result.tasks["dag-status-argument"].result == "Succeeded"
     assert result.tasks["steps-container.step-status-argument"].result == "Succeeded"
+    assert result.tasks["dag-expression-status-argument"].result == "Succeeded"
+    assert result.tasks["steps-container.step-expression-status-argument"].result == "Succeeded"
 
 
 

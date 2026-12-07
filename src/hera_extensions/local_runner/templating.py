@@ -7,6 +7,7 @@
 - `steps.<name>.outputs.result` in Steps templates
 - `workflow.status` in inline Script sources, DAG/Steps `when` conditions, and graph task arguments
 - direct variable-reference expression tags in inline Script sources and graph task arguments
+- direct task/step status expression references in graph task arguments
 - `tasks.<name>.status` and `steps.<name>.status` in `when` conditions and graph task arguments
 
 Other expression tags and all other variables are not supported.
@@ -30,6 +31,7 @@ _DIRECT_EXPRESSION_REFERENCE = re.compile(
     rf"(?:inputs\.parameters\.{_EXPRESSION_IDENTIFIER}|"
     rf"workflow\.parameters\.{_EXPRESSION_IDENTIFIER}|workflow\.status|"
     rf"(?:tasks|steps)\.{_EXPRESSION_IDENTIFIER}\.outputs\.result|"
+    rf"(?:tasks|steps)\.{_EXPRESSION_IDENTIFIER}\.status|"
     rf"item(?:\.{_EXPRESSION_IDENTIFIER})?)"
 )
 

@@ -639,6 +639,32 @@ def test_argo_task_and_step_status_arguments_are_supported():
     )
 
 
+def test_argo_task_and_step_status_expression_arguments_are_supported():
+    plan, issues = build_plan(load_spec(argo_task_status_when.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert (
+        plan.root.nodes["dag-expression-status-argument"].arguments["status"]
+        == "{{=tasks.produce.status}}"
+    )
+    assert (
+        plan.graphs["steps-template"].nodes["step-expression-status-argument"].arguments["status"]
+        == "{{=steps.choose.status}}"
+    )
+
+
+def test_task_status_expression_argument_requires_a_prior_task():
+    manifest = copy.deepcopy(argo_task_status_when.workflow)
+    main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
+    later = next(task for task in main["dag"]["tasks"] if task["name"] == "dag-skip")
+    later["name"] = "later"
+    task = next(task for task in main["dag"]["tasks"] if task["name"] == "dag-expression-status-argument")
+    task["arguments"]["parameters"][0]["value"] = "{{=tasks.later.status}}"
+
+    assert any("has not run before this one" in issue.message for issue in plan_issues(manifest))
+
+
 def test_task_status_argument_requires_a_prior_task():
     manifest = copy.deepcopy(argo_task_status_when.workflow)
     main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")

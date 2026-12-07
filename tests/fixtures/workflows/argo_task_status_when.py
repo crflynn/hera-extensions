@@ -24,6 +24,14 @@ workflow = {
                             },
                         },
                         {
+                            "name": "dag-expression-status-argument",
+                            "template": "show-status",
+                            "depends": "produce.Succeeded",
+                            "arguments": {
+                                "parameters": [{"name": "status", "value": "{{=tasks.produce.status}}"}]
+                            },
+                        },
+                        {
                             "name": "dag-match",
                             "template": "emit",
                             "depends": "produce.Succeeded",
@@ -59,6 +67,13 @@ workflow = {
                             "template": "show-status",
                             "arguments": {
                                 "parameters": [{"name": "status", "value": "{{steps.choose.status}}"}]
+                            },
+                        },
+                        {
+                            "name": "step-expression-status-argument",
+                            "template": "show-status",
+                            "arguments": {
+                                "parameters": [{"name": "status", "value": "{{=steps.choose.status}}"}]
                             },
                         },
                     ],
