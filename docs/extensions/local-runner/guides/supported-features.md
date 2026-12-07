@@ -19,7 +19,8 @@ It never ignores a field without telling you.
 | DAG or Steps templates called from a DAG or Steps template | Supported, without recursion |
 | `outputs.result` of a task that runs a DAG or Steps template | Not available in Argo; output parameters are Phase 3 |
 | DAG Script task `when` comparing a previous task's `outputs.result` to a string literal with `==` | Supported subset |
-| `depends` with `!` or statuses other than `.Succeeded` and `.Failed`, expression tags (`{{=...}}`), other `when` forms, `withItems`, `withParam` | Phase 2 |
+| Steps `withItems` over a static list of strings | Supported subset |
+| DAG `withItems`, non-string or dynamic Steps `withItems`, `withParam`, expression tags (`{{=...}}`), other `when` forms | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
@@ -41,7 +42,7 @@ The phases refer to the feature phases in the [PRD](../../../design/prd.md).
 | `script` | `image`, `command` (`["python"]` or `["python3"]`), `source`, and `args` for runner-constructor scripts only |
 | `dag` | `tasks`, `failFast` |
 | DAG task | `name`, `template`, `arguments`, `depends`, `dependencies`, `when` |
-| Step | `name`, `template`, `arguments` |
+| Step | `name`, `template`, `arguments`, `withItems` |
 | `arguments.parameters[]` | `name`, `value`, `description` |
 
 A task must pass a value for each input that has no default.
@@ -96,6 +97,10 @@ Skipped and omitted tasks do not fail the workflow unless a task also fails or h
 A Steps template runs its groups in order.
 The steps in one group can run at the same time.
 When a step fails, the other steps in its group finish, and the later groups do not run.
+
+A Steps task can use `withItems` with a static list of strings.
+The runner expands each item into a separate task and substitutes `{{item}}` in its arguments.
+The result keys use `<step-name>[<zero-based-index>]`.
 
 ## Nested templates
 

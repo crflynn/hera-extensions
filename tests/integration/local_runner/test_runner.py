@@ -14,6 +14,7 @@ from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import hera_diamond
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
+from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_status_failure
 from fixtures.workflows import hera_status_success
 from fixtures.workflows import hera_task_result
@@ -115,6 +116,16 @@ def test_hera_status_callbacks_run_for_matching_task_result(workflow, phase, sel
     assert result.tasks[selected].result == f"{selected} handler"
     assert result.tasks["failure" if selected == "success" else "success"].phase is Phase.OMITTED
     assert [task.name for task in result.failed_tasks] == (["random"] if phase is Phase.FAILED else [])
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_static_string_fanout_runs_each_item(executor):
+    result = run(hera_static_fanout.workflow, executor=executor, max_parallel=1)
+
+    assert result.succeeded
+    assert result.tasks["print-message-loop-with-items-list[0]"].result == "hello world"
+    assert result.tasks["print-message-loop-with-items-list[1]"].result == "goodbye world"
+    assert result.tasks["print-message-loop-with-items-list[0]"].inputs == {"message": "hello world"}
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

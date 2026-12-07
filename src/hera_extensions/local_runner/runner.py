@@ -453,6 +453,8 @@ class _Run:
         started = time.monotonic()
         try:
             context = scope.context(self.parameters)
+            if node.item is not None:
+                context["item"] = node.item
             if node.when is not None and context[node.when.reference] != node.when.value:
                 return TaskResult(
                     name=task_name,

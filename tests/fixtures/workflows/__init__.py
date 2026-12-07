@@ -14,6 +14,7 @@ from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import hera_diamond
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
+from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_status_failure
 from fixtures.workflows import hera_status_success
 from fixtures.workflows import hera_task_result
@@ -48,6 +49,7 @@ SUPPORTED = [
     hera_diamond,
     hera_nested_dag,
     hera_nested_steps,
+    hera_static_fanout,
     hera_status_failure,
     hera_status_success,
     hera_task_result,

@@ -6,6 +6,7 @@ from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_task_results
+from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_when
 from fixtures.workflows import inline_script_return
 from fixtures.workflows import nested_dag
@@ -114,6 +115,19 @@ def test_when_conditions_require_a_task_result_and_literal():
     issues = plan_issues(manifest)
 
     assert "spec.templates[branch].dag.tasks[heads].when" in [issue.location for issue in issues]
+
+
+def test_steps_with_items_requires_a_static_string_list():
+    manifest = hera_static_fanout.workflow.to_dict()
+    template = next(template for template in manifest["spec"]["templates"] if template["name"] == "loop-example")
+    step = next(step for group in template["steps"] for step in group)
+    step["withItems"] = [{"message": "hello world"}]
+
+    issues = plan_issues(manifest)
+
+    assert "spec.templates[loop-example].steps[0][print-message-loop-with-items-list].withItems" in [
+        issue.location for issue in issues
+    ]
 
 
 def test_inline_script_return_is_rejected_with_a_hint():

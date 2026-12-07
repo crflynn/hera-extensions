@@ -45,7 +45,7 @@ _INPUTS_KEYS = {"parameters"}
 _INPUT_PARAMETER_KEYS = {"name", "value", "default", "description"}
 _DAG_KEYS = {"tasks", "failFast"}
 _TASK_KEYS = {"name", "template", "arguments", "depends", "dependencies", "when"}
-_STEP_KEYS = {"name", "template", "arguments"}
+_STEP_KEYS = {"name", "template", "arguments", "withItems"}
 _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -97,6 +97,7 @@ class Node(_Frozen):
     dependencies: frozenset[str]
     depends: tuple[DependsToken, ...] | None = None
     when: WhenCondition | None = None
+    item: str | None = None
 
 
 class GraphTemplate(_Frozen):
@@ -270,6 +271,8 @@ class _Checker:
                 self.issue(f"{node_location}.template", f"template {node.template!r} does not exist")
                 continue
             callee_kind = self.template_kind(node.template)
+            if node.item is not None and callee_kind != "script":
+                self.issue(f"{node_location}.withItems", "withItems is supported only for script steps")
             callee_inputs: tuple[InputParameter, ...] | None = None
             if callee_kind == "script":
                 script = self.script(node.template)
@@ -294,6 +297,7 @@ class _Checker:
                     prefix=prefix,
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
+                    allow_item=node.item is not None,
                 )
             if node.when is not None:
                 if callee_kind != "script":
@@ -501,6 +505,7 @@ class _Checker:
     def step_nodes(self, groups: Any, location: str) -> dict[str, Node]:
         nodes: dict[str, Node] = {}
         previous: frozenset[str] = frozenset()
+        seen_names: set[str] = set()
         for group_index, group in enumerate(groups):
             current: set[str] = set()
             for step_index, step in enumerate(group):
@@ -510,16 +515,28 @@ class _Checker:
                 if not isinstance(name, str) or not _TASK_NAME.fullmatch(name):
                     self.issue(step_location, f"invalid step name {name!r}")
                     continue
-                if name in nodes:
+                if name in seen_names:
                     self.issue(step_location, f"duplicate step name {name!r}")
                     continue
-                nodes[name] = Node(
-                    name=name,
-                    template=str(step.get("template")),
-                    arguments=self.arguments(step.get("arguments", {}), f"{step_location}.arguments"),
-                    dependencies=previous,
-                )
-                current.add(name)
+                seen_names.add(name)
+                arguments = self.arguments(step.get("arguments", {}), f"{step_location}.arguments")
+                if "withItems" in step:
+                    items = step["withItems"]
+                    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+                        self.issue(f"{step_location}.withItems", "only a static list of strings is supported")
+                        continue
+                    expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
+                else:
+                    expanded = [(name, None)]
+                for expanded_name, item in expanded:
+                    nodes[expanded_name] = Node(
+                        name=expanded_name,
+                        template=str(step.get("template")),
+                        arguments=arguments,
+                        dependencies=previous,
+                        item=item,
+                    )
+                    current.add(expanded_name)
             previous = frozenset(current) if current else previous
         return nodes
 
@@ -563,8 +580,11 @@ class _Checker:
         prefix: str | None,
         results: set[str],
         graph_nodes: set[str],
+        allow_item: bool = False,
     ) -> None:
         for reference in templating.references(text):
+            if allow_item and reference == "item":
+                continue
             if reference.startswith("="):
                 self.issue(location, f"expression tag {{{{{reference}}}}} is not supported yet")
                 continue

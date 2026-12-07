@@ -64,6 +64,7 @@ Skipped and omitted tasks do not fail the workflow.
 
 `result.tasks` maps each task or step name to a `TaskResult`.
 A task inside a nested DAG or Steps template has a dotted name, such as `double.first`; see [nested templates](supported-features.md#nested-templates).
+Expanded `withItems` step results use `<step-name>[<zero-based-index>]` keys.
 
 ```python
 task = result.tasks["second"]

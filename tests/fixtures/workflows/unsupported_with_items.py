@@ -1,4 +1,4 @@
-"""A task that loops with `withItems`, which the runner does not support yet."""
+"""A DAG task with `withItems`, which is outside the supported Steps-only subset."""
 
 from hera.workflows import DAG
 from hera.workflows import Workflow
