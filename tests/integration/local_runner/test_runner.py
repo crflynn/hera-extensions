@@ -15,6 +15,7 @@ from fixtures.workflows import hera_diamond
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
+from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_status_failure
 from fixtures.workflows import hera_status_success
@@ -188,6 +189,18 @@ def test_hera_static_fanout_mixes_scalars_and_objects(executor):
     assert result.tasks["print-message-loop-with-items-mixed-scalars[4]"].result == "{'message': 'world'}"
     assert result.tasks["print-message-loop-with-items-mixed-scalars[5]"].inputs == {"message": "2"}
     assert result.tasks["print-message-loop-with-items-mixed-scalars[5]"].result == "2"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_static_dag_with_param_fans_out_and_joins_success(executor):
+    result = run(hera_static_dag_fanout.workflow, executor=executor, max_parallel=2)
+
+    assert result.succeeded
+    for index, value in enumerate((1, 2, 3)):
+        task = result.tasks[f"consume[{index}]"]
+        assert task.inputs == {"value": str(value)}
+        assert task.result == f"Received value: {value}!"
+    assert result.tasks["finish"].result == "done"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

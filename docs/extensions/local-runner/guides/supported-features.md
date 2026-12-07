@@ -21,8 +21,9 @@ It never ignores a field without telling you.
 | DAG Script task `when` comparing a task result, DAG input, or declared workflow parameter to a string literal with `==` or `!=` | Supported subset |
 | Steps `withItems` over static lists that may mix supported scalar values and objects with supported scalar fields | Supported subset |
 | Steps `withSequence` with static integer bounds and at most 10,000 items | Supported subset |
+| DAG `withParam` over non-empty literal JSON arrays of supported values; dependent `.Succeeded` tasks wait for all items | Supported subset |
 | Steps `withParam` over literal JSON arrays of supported values | Supported subset |
-| `depends` with other statuses or negated groups, DAG `withItems`/`withParam`, unsupported or dynamic Steps `withItems`/`withSequence`/`withParam`, expression tags (`{{=...}}`), other `when` sources or forms | Phase 2 |
+| `depends` statuses other than `.Succeeded` on DAG fan-outs, DAG `withItems`, dynamic DAG `withParam`, unsupported or dynamic Steps `withItems`/`withSequence`/`withParam`, expression tags (`{{=...}}`), other `when` sources or forms | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
@@ -70,7 +71,7 @@ A task can refer only to the result of a task that it depends on, directly or th
 A step can refer only to a step in an earlier group.
 A reference to a task or step means the one in the same template.
 A task that runs a DAG or Steps template has no `outputs.result`, as in Argo, so the runner rejects a reference to it.
-The runner supports `{{item}}` only in the arguments of a Steps task expanded by static `withItems`; strings are substituted as-is, while integers, booleans, finite floats, and objects are JSON-encoded.
+The runner supports `{{item}}` in arguments to script tasks or steps expanded by static DAG `withParam` and Steps `withItems`, `withParam`, or `withSequence`; strings are substituted as-is, while integers, booleans, finite floats, and objects are JSON-encoded.
 For object items, `{{item.<key>}}` maps a matching field to a script argument; string fields pass as-is, while numeric and boolean fields are JSON-encoded.
 
 ## Dependencies and failures

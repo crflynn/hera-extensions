@@ -7,6 +7,7 @@ from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_item_field_mapping
+from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_when
 from fixtures.workflows import inline_script_return
@@ -212,6 +213,17 @@ def test_steps_with_param_rejects_dynamic_values():
         step for group in template["steps"] for step in group if step["name"] == "print-message-loop-with-param"
     )
     step["withParam"] = "{{tasks.generate.outputs.result}}"
+
+    issues = plan_issues(manifest)
+
+    assert any(issue.location.endswith(".withParam") for issue in issues)
+
+
+def test_dag_with_param_rejects_dynamic_values():
+    manifest = hera_static_dag_fanout.workflow.to_dict()
+    dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
+    task = next(task for task in dag["dag"]["tasks"] if task["name"] == "consume")
+    task["withParam"] = "{{tasks.generate.outputs.result}}"
 
     issues = plan_issues(manifest)
 

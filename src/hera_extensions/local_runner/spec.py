@@ -45,7 +45,7 @@ _PYTHON_COMMANDS = (["python"], ["python3"])
 _INPUTS_KEYS = {"parameters"}
 _INPUT_PARAMETER_KEYS = {"name", "value", "default", "description"}
 _DAG_KEYS = {"tasks", "failFast"}
-_TASK_KEYS = {"name", "template", "arguments", "depends", "dependencies", "when"}
+_TASK_KEYS = {"name", "template", "arguments", "depends", "dependencies", "when", "withParam"}
 _STEP_KEYS = {"name", "template", "arguments", "withItems", "withParam", "withSequence"}
 _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
@@ -259,6 +259,41 @@ class _Checker:
         prefix, _, _, _, suffix = format_match.groups()
         return [f"{prefix}{value:{format_spec}}{suffix}" for value in range(start, start + count)]
 
+    def literal_items(self, value: Any, location: str) -> list[Any] | None:
+        try:
+            items = json.loads(value) if isinstance(value, str) else None
+        except (ValueError, RecursionError):
+            items = None
+        if not _is_supported_item_list(items):
+            self.issue(
+                location,
+                "only literal JSON arrays of supported scalar values or objects with "
+                "supported scalar fields are supported",
+            )
+            return None
+        return items
+
+    def expand_fanout_depends(
+        self,
+        tokens: tuple[DependsToken, ...],
+        fanout_names: set[str],
+        expanded_names: dict[str, list[str]],
+        location: str,
+    ) -> tuple[DependsToken, ...] | None:
+        expanded: list[DependsToken] = []
+        for token in tokens:
+            if token.kind != "status" or token.task not in fanout_names:
+                expanded.append(token)
+                continue
+            if token.phase != "Succeeded":
+                self.issue(location, "DAG withParam fan-out dependencies support only .Succeeded status")
+                return None
+            for index, name in enumerate(expanded_names[token.task]):
+                expanded.append(DependsToken(kind="status", task=name, phase="Succeeded"))
+                if index:
+                    expanded.append(DependsToken(kind="and"))
+        return tuple(expanded)
+
     def check(self, manifest: Mapping[str, Any]) -> Plan | None:
         manifest = self.keys(manifest, _WORKFLOW_KEYS, "workflow")
         if manifest.get("kind", "Workflow") != "Workflow":
@@ -359,7 +394,7 @@ class _Checker:
                 continue
             callee_kind = self.template_kind(node.template)
             if node.item is not None and callee_kind != "script":
-                self.issue(f"{node_location}.withItems", "withItems is supported only for script steps")
+                self.issue(node_location, "fan-out is supported only for script templates")
             callee_inputs: tuple[InputParameter, ...] | None = None
             if callee_kind == "script":
                 script = self.script(node.template)
@@ -548,6 +583,23 @@ class _Checker:
                 self.issue(f"{location}.tasks[{name}]", "duplicate task name")
                 continue
             raw[name] = task
+
+        expanded_names = {name: [name] for name in raw}
+        fanout_items: dict[str, list[Any]] = {}
+        for name, task in raw.items():
+            if "withParam" not in task:
+                continue
+            task_location = f"{location}.tasks[{name}]"
+            items = self.literal_items(task["withParam"], f"{task_location}.withParam")
+            if items is None:
+                continue
+            if not items:
+                self.issue(f"{task_location}.withParam", "DAG withParam arrays must not be empty")
+                continue
+            fanout_items[name] = items
+            expanded_names[name] = [f"{name}[{index}]" for index in range(len(items))]
+
+        fanout_names = set(fanout_items)
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
             when = None
@@ -559,13 +611,14 @@ class _Checker:
                         "only task outputs.result, declared workflow.parameters, or declared inputs.parameters"
                         " comparisons with a string literal using == or != are supported",
                     )
-            dependencies: set[str] = set()
+
+            raw_dependencies: set[str] = set()
             depends = None
             if "depends" in task and "dependencies" in task:
                 self.issue(task_location, "use either depends or dependencies, not both")
             if "depends" in task:
-                depends = _parse_depends(task["depends"])
-                if depends is None:
+                parsed_depends = _parse_depends(task["depends"])
+                if parsed_depends is None:
                     self.issue(
                         f"{task_location}.depends",
                         f"unsupported depends expression {task['depends']!r};"
@@ -573,21 +626,43 @@ class _Checker:
                         " joined with &&, ||, and parentheses",
                     )
                 else:
-                    dependencies.update(token.task for token in depends if token.kind == "status" and token.task)
+                    raw_dependencies.update(
+                        token.task for token in parsed_depends if token.kind == "status" and token.task
+                    )
+                    depends = self.expand_fanout_depends(
+                        parsed_depends,
+                        fanout_names,
+                        expanded_names,
+                        f"{task_location}.depends",
+                    )
             if "dependencies" in task:
-                dependencies.update(task["dependencies"])
-                depends = _success_condition(task["dependencies"])
-            for dependency in sorted(dependencies):
+                raw_dependencies.update(task["dependencies"])
+
+            dependencies: set[str] = set()
+            for dependency in sorted(raw_dependencies):
                 if dependency not in raw:
                     self.issue(task_location, f"depends on unknown task {dependency!r}")
-            nodes[name] = Node(
-                name=name,
-                template=str(task.get("template")),
-                arguments=self.arguments(task.get("arguments", {}), f"{task_location}.arguments"),
-                dependencies=frozenset(dependencies & raw.keys()),
-                when=when,
-                depends=depends,
+                    continue
+                dependencies.update(expanded_names[dependency])
+            if "dependencies" in task:
+                depends = _success_condition(sorted(dependencies))
+
+            items = fanout_items.get(name)
+            expanded = (
+                [(f"{name}[{index}]", item) for index, item in enumerate(items)]
+                if items is not None
+                else [(name, None)]
             )
+            for expanded_name, item in expanded:
+                nodes[expanded_name] = Node(
+                    name=expanded_name,
+                    template=str(task.get("template")),
+                    arguments=self.arguments(task.get("arguments", {}), f"{task_location}.arguments"),
+                    dependencies=frozenset(dependencies),
+                    when=when,
+                    depends=depends,
+                    item=item,
+                )
         return nodes
 
     def step_nodes(self, groups: Any, location: str) -> dict[str, Node]:
@@ -629,16 +704,8 @@ class _Checker:
                         continue
                     expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
                 elif "withParam" in step:
-                    try:
-                        items = json.loads(step["withParam"]) if isinstance(step["withParam"], str) else None
-                    except (ValueError, RecursionError):
-                        items = None
-                    if not _is_supported_item_list(items):
-                        self.issue(
-                            f"{step_location}.withParam",
-                            "only literal JSON arrays of supported scalar values or objects with "
-                            "supported scalar fields are supported",
-                        )
+                    items = self.literal_items(step["withParam"], f"{step_location}.withParam")
+                    if items is None:
                         continue
                     expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
                 else:
