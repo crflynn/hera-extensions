@@ -196,31 +196,66 @@ class _Scope:
     def done(self) -> bool:
         return not self.running and (self.stop_scheduling or not self.pending)
 
-    def succeeded(self, name: str) -> bool:
-        result = self.results.get(name)
-        return result is not None and result.phase is Phase.SUCCEEDED
-
     def record(self, name: str, result: TaskResult) -> None:
         self.running.discard(name)
         self.results[name] = result
         logger.info("task %r %s", result.name, result.phase.value.lower())
-        if result.phase is not Phase.SUCCEEDED and self.graph.fail_fast:
+        if result.phase in (Phase.FAILED, Phase.ERROR) and self.graph.fail_fast:
             self.stop_scheduling = True
 
+    def _dependency_satisfied(self, node: Node) -> bool:
+        if node.depends is None:
+            return all(self.results[name].phase is Phase.SUCCEEDED for name in node.dependencies)
+        values: list[bool] = []
+        for token in node.depends:
+            if token.kind == "status":
+                assert token.task is not None and token.phase is not None
+                values.append(self.results[token.task].phase.value == token.phase)
+            else:
+                right = values.pop()
+                left = values.pop()
+                values.append(left and right if token.kind == "and" else left or right)
+        return values[-1] if values else True
+
+    def _recovery_candidate(self, node: Node) -> bool:
+        """Whether an explicit failure branch or OR expression can still match after a failure."""
+        if node.depends is None:
+            return False
+        has_recovery_operator = any(
+            token.kind == "or" or (token.kind == "status" and token.phase == "Failed") for token in node.depends
+        )
+        return has_recovery_operator and any(
+            name in self.results and self.results[name].phase is Phase.FAILED for name in node.dependencies
+        )
+
+    def _recoverable_dependencies(self) -> set[str]:
+        """Return unstarted prerequisites needed to evaluate a matching recovery expression."""
+        pending: list[str] = []
+        for node in self.pending.values():
+            if self._recovery_candidate(node):
+                pending.extend(node.dependencies)
+        needed: set[str] = set()
+        while pending:
+            name = pending.pop()
+            if name in self.results or name in needed:
+                continue
+            needed.add(name)
+            prerequisite = self.pending.get(name)
+            if prerequisite is not None:
+                pending.extend(prerequisite.dependencies)
+        return needed
+
     def omit_blocked(self) -> None:
-        """Mark pending nodes whose dependencies can no longer succeed, repeating until nothing changes."""
+        """Omit pending nodes whose dependencies are terminal but whose condition is false."""
         changed = True
         while changed:
             changed = False
             for name in sorted(self.pending):
                 node = self.pending[name]
-                blocked = sorted(
-                    dependency
-                    for dependency in node.dependencies
-                    if dependency in self.results and self.results[dependency].phase is not Phase.SUCCEEDED
-                )
-                if blocked:
-                    message = f"dependencies did not succeed: {', '.join(blocked)}"
+                if all(
+                    dependency in self.results for dependency in node.dependencies
+                ) and not self._dependency_satisfied(node):
+                    message = f"depends expression did not match: {', '.join(sorted(node.dependencies))}"
                     self.results[name] = TaskResult(
                         name=self.qualified(name), template=node.template, phase=Phase.OMITTED, message=message
                     )
@@ -228,13 +263,15 @@ class _Scope:
                     changed = True
 
     def ready(self) -> list[Node]:
-        if self.stop_scheduling:
-            return []
-        return [
+        ready = [
             node
             for node in self.pending.values()
-            if all(self.succeeded(dependency) for dependency in node.dependencies)
+            if all(dependency in self.results for dependency in node.dependencies) and self._dependency_satisfied(node)
         ]
+        if not self.stop_scheduling:
+            return ready
+        recoverable = self._recoverable_dependencies()
+        return [node for node in ready if self._recovery_candidate(node) or node.name in recoverable]
 
     def finish(self) -> None:
         """Mark the nodes that never started because the scope stopped scheduling."""
@@ -305,7 +342,11 @@ class _Run:
         root.finish()
 
         tasks = root.ordered_results()
-        phase = Phase.SUCCEEDED if all(t.phase is Phase.SUCCEEDED for t in tasks.values()) else Phase.FAILED
+        phase = (
+            Phase.FAILED
+            if any(task.phase in (Phase.FAILED, Phase.ERROR) for task in tasks.values())
+            else Phase.SUCCEEDED
+        )
         logger.info("workflow %s", phase.value.lower())
         return WorkflowResult(
             phase=phase,
@@ -396,12 +437,13 @@ class _Run:
 
     def _scope_result(self, scope: _Scope) -> TaskResult:
         not_succeeded = [name for name, result in scope.results.items() if result.phase is not Phase.SUCCEEDED]
+        failures = [name for name, result in scope.results.items() if result.phase in (Phase.FAILED, Phase.ERROR)]
         return TaskResult(
             name=".".join(scope.path),
             template=scope.graph.name,
-            phase=Phase.FAILED if not_succeeded else Phase.SUCCEEDED,
+            phase=Phase.FAILED if failures else Phase.SUCCEEDED,
             inputs=dict(scope.inputs),
-            message=f"child tasks did not succeed: {', '.join(sorted(not_succeeded))}" if not_succeeded else None,
+            message=f"child tasks did not succeed: {', '.join(sorted(not_succeeded))}" if failures else None,
             duration_seconds=time.monotonic() - scope.started,
         )
 
@@ -411,6 +453,14 @@ class _Run:
         started = time.monotonic()
         try:
             context = scope.context(self.parameters)
+            if node.when is not None and context[node.when.reference] != node.when.value:
+                return TaskResult(
+                    name=task_name,
+                    template=node.template,
+                    phase=Phase.SKIPPED,
+                    message=f"when condition did not match {node.when.value!r}",
+                    duration_seconds=0,
+                )
             arguments = {name: templating.substitute(value, context) for name, value in node.arguments.items()}
             inputs = {p.name: arguments[p.name] if p.name in arguments else str(p.default) for p in script.inputs}
             if script.entrypoint is not None:

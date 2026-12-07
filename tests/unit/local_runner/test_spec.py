@@ -6,6 +6,7 @@ from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_task_results
+from fixtures.workflows import hera_when
 from fixtures.workflows import inline_script_return
 from fixtures.workflows import nested_dag
 from fixtures.workflows import nested_steps
@@ -102,6 +103,17 @@ def test_steps_plan_makes_each_group_depend_on_the_previous_group():
 )
 def test_unsupported_features_are_reported_by_location(fixture, location):
     assert location in [issue.location for issue in plan_issues(fixture.workflow)]
+
+
+def test_when_conditions_require_a_task_result_and_literal():
+    manifest = hera_when.workflow.to_dict()
+    main = next(template for template in manifest["spec"]["templates"] if template["name"] == "branch")
+    heads = next(task for task in main["dag"]["tasks"] if task["name"] == "heads")
+    heads["when"] = "{{tasks.flip.outputs.result}} == heads || {{tasks.flip.outputs.result}} == tails"
+
+    issues = plan_issues(manifest)
+
+    assert "spec.templates[branch].dag.tasks[heads].when" in [issue.location for issue in issues]
 
 
 def test_inline_script_return_is_rejected_with_a_hint():

@@ -44,11 +44,15 @@ _PYTHON_COMMANDS = (["python"], ["python3"])
 _INPUTS_KEYS = {"parameters"}
 _INPUT_PARAMETER_KEYS = {"name", "value", "default", "description"}
 _DAG_KEYS = {"tasks", "failFast"}
-_TASK_KEYS = {"name", "template", "arguments", "depends", "dependencies"}
+_TASK_KEYS = {"name", "template", "arguments", "depends", "dependencies", "when"}
 _STEP_KEYS = {"name", "template", "arguments"}
 _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_WHEN = re.compile(
+    r"""\s*\{\{\s*(tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result)\s*\}\}\s*==\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
+)
+_DEPENDS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed))?|&&|\|\||[()]")
 
 
 class _Frozen(BaseModel):
@@ -69,6 +73,21 @@ class ScriptTemplate(_Frozen):
     """`<module>:<function>` for a Hera runner-constructor script; `None` for an inline script."""
 
 
+class WhenCondition(_Frozen):
+    """A task-result equality condition."""
+
+    reference: str
+    value: str
+
+
+class DependsToken(_Frozen):
+    """One task-result test or boolean operator in reverse Polish notation."""
+
+    kind: Literal["status", "and", "or"]
+    task: str | None = None
+    phase: Literal["Succeeded", "Failed"] | None = None
+
+
 class Node(_Frozen):
     """One schedulable unit: a DAG task, a step, or a script entrypoint."""
 
@@ -76,6 +95,8 @@ class Node(_Frozen):
     template: str
     arguments: dict[str, str]
     dependencies: frozenset[str]
+    depends: tuple[DependsToken, ...] | None = None
+    when: WhenCondition | None = None
 
 
 class GraphTemplate(_Frozen):
@@ -257,7 +278,7 @@ class _Checker:
                 cycle = " -> ".join([*stack[stack.index(node.template) :], node.template])
                 self.issue(
                     f"{node_location}.template",
-                    f"template recursion: {cycle}; the local runner cannot stop recursion without `when`",
+                    f"template recursion: {cycle}; recursive templates are not supported",
                 )
                 continue
             elif callee_kind is not None:
@@ -269,6 +290,17 @@ class _Checker:
                 self.check_references(
                     value,
                     f"{node_location}.arguments.parameters[{argument}]",
+                    inputs=input_names,
+                    prefix=prefix,
+                    results=ancestors[node.name],
+                    graph_nodes=graph_nodes,
+                )
+            if node.when is not None:
+                if callee_kind != "script":
+                    self.issue(f"{node_location}.when", "when conditions are supported only on script tasks")
+                self.check_references(
+                    "{{" + node.when.reference + "}}",
+                    f"{node_location}.when",
                     inputs=input_names,
                     prefix=prefix,
                     results=ancestors[node.name],
@@ -427,21 +459,32 @@ class _Checker:
             raw[name] = task
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
+            when = None
+            if "when" in task:
+                when = _parse_when(task["when"])
+                if when is None:
+                    self.issue(
+                        f"{task_location}.when",
+                        "only task outputs.result equality with a string literal is supported",
+                    )
             dependencies: set[str] = set()
+            depends = None
             if "depends" in task and "dependencies" in task:
                 self.issue(task_location, "use either depends or dependencies, not both")
             if "depends" in task:
-                parsed = _parse_depends(task["depends"])
-                if parsed is None:
+                depends = _parse_depends(task["depends"])
+                if depends is None:
                     self.issue(
                         f"{task_location}.depends",
                         f"unsupported depends expression {task['depends']!r};"
-                        " only task names joined by && are supported",
+                        " supported terms are task names, .Succeeded, and .Failed,"
+                        " joined with &&, ||, and parentheses",
                     )
                 else:
-                    dependencies.update(parsed)
+                    dependencies.update(token.task for token in depends if token.kind == "status" and token.task)
             if "dependencies" in task:
                 dependencies.update(task["dependencies"])
+                depends = _success_condition(task["dependencies"])
             for dependency in sorted(dependencies):
                 if dependency not in raw:
                     self.issue(task_location, f"depends on unknown task {dependency!r}")
@@ -450,6 +493,8 @@ class _Checker:
                 template=str(task.get("template")),
                 arguments=self.arguments(task.get("arguments", {}), f"{task_location}.arguments"),
                 dependencies=frozenset(dependencies & raw.keys()),
+                when=when,
+                depends=depends,
             )
         return nodes
 
@@ -547,13 +592,89 @@ class _Checker:
                     )
 
 
-def _parse_depends(expression: Any) -> list[str] | None:
+def _parse_depends(expression: Any) -> tuple[DependsToken, ...] | None:
     if not isinstance(expression, str):
         return None
-    names = [token.strip() for token in expression.split("&&")]
-    if not all(_TASK_NAME.fullmatch(name) for name in names):
+    tokens = _DEPENDS_TOKEN.findall(expression)
+    if not tokens or "".join(tokens) != re.sub(r"\s+", "", expression) or len(tokens) > 128:
         return None
-    return names
+
+    index = 0
+
+    def primary() -> list[DependsToken] | None:
+        nonlocal index
+        if index == len(tokens):
+            return None
+        if tokens[index] == "(":
+            index += 1
+            result = disjunction()
+            if result is None or index == len(tokens) or tokens[index] != ")":
+                return None
+            index += 1
+            return result
+        token = tokens[index]
+        if token in ("&&", "||", ")"):
+            return None
+        index += 1
+        task, separator, phase = token.partition(".")
+        if not _TASK_NAME.fullmatch(task):
+            return None
+        status: Literal["Succeeded", "Failed"] = (
+            cast(Literal["Succeeded", "Failed"], phase) if separator else "Succeeded"
+        )
+        return [DependsToken(kind="status", task=task, phase=status)]
+
+    def conjunction() -> list[DependsToken] | None:
+        nonlocal index
+        result = primary()
+        if result is None:
+            return None
+        while index < len(tokens) and tokens[index] == "&&":
+            index += 1
+            right = primary()
+            if right is None:
+                return None
+            result.extend(right)
+            result.append(DependsToken(kind="and"))
+        return result
+
+    def disjunction() -> list[DependsToken] | None:
+        nonlocal index
+        result = conjunction()
+        if result is None:
+            return None
+        while index < len(tokens) and tokens[index] == "||":
+            index += 1
+            right = conjunction()
+            if right is None:
+                return None
+            result.extend(right)
+            result.append(DependsToken(kind="or"))
+        return result
+
+    parsed = disjunction()
+    if parsed is None or index != len(tokens):
+        return None
+    return tuple(parsed)
+
+
+def _success_condition(dependencies: Any) -> tuple[DependsToken, ...]:
+    tokens = []
+    for index, dependency in enumerate(dependencies):
+        tokens.append(DependsToken(kind="status", task=dependency, phase="Succeeded"))
+        if index:
+            tokens.append(DependsToken(kind="and"))
+    return tuple(tokens)
+
+
+def _parse_when(expression: Any) -> WhenCondition | None:
+    if not isinstance(expression, str):
+        return None
+    match = _WHEN.fullmatch(expression)
+    if match is None:
+        return None
+    value = next(group for group in match.groups()[1:] if group is not None)
+    return WhenCondition(reference=match.group(1), value=value)
 
 
 def _ancestors(nodes: dict[str, Node]) -> dict[str, set[str]]:

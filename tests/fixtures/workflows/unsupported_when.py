@@ -1,4 +1,4 @@
-"""A task with a `when` condition, which the runner does not support yet."""
+"""A `when` condition that uses the unsupported `workflow.name` variable."""
 
 from hera.workflows import DAG
 from hera.workflows import Workflow

@@ -10,6 +10,14 @@ from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_parallel_tasks
 from fixtures.workflows import dag_task_failure
 from fixtures.workflows import dag_task_results
+from fixtures.workflows import hera_complex_deps
+from fixtures.workflows import hera_diamond
+from fixtures.workflows import hera_nested_dag
+from fixtures.workflows import hera_nested_steps
+from fixtures.workflows import hera_status_failure
+from fixtures.workflows import hera_status_success
+from fixtures.workflows import hera_task_result
+from fixtures.workflows import hera_when
 from fixtures.workflows import input_parameter_defaults
 from fixtures.workflows import nested_dag
 from fixtures.workflows import nested_failure
@@ -47,6 +55,78 @@ def test_dag_fan_in_joins_both_branches(executor):
 
     assert result.succeeded
     assert result.tasks["bottom"].result == "3+4"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+@pytest.mark.parametrize(
+    "workflow,expected",
+    [
+        (hera_diamond.workflow, ["task:start", "task:left", "task:right", "task:finish"]),
+        (
+            hera_nested_dag.workflow,
+            ["task:first-one", "task:second-one", "task:first-two", "task:second-two"],
+        ),
+        (
+            hera_nested_steps.workflow,
+            ["task:first-one", "task:second-one", "task:first-two", "task:second-two"],
+        ),
+        (hera_task_result.workflow, ["42", "42"]),
+    ],
+    ids=["script-diamond", "nested-dag", "nested-steps", "task-result"],
+)
+def test_hera_documented_examples_execute(workflow, expected, executor):
+    result = run(workflow, executor=executor)
+
+    assert result.succeeded
+    assert sorted(task.result for task in result.tasks.values() if task.result is not None) == sorted(expected)
+    if workflow is hera_task_result.workflow:
+        assert result.tasks["consume"].inputs == {"value": "42"}
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_when_runs_only_the_matching_branch(executor):
+    result = run(hera_when.workflow, executor=executor)
+
+    assert result.succeeded
+    assert result.tasks["choose.heads"].phase is Phase.SUCCEEDED
+    assert result.tasks["choose.heads"].result == "heads branch"
+    assert result.tasks["choose.tails"].phase is Phase.SKIPPED
+    assert result.tasks["choose.tails"].stdout == ""
+    assert result.tasks["choose.tails"].exit_code is None
+    assert result.failed_tasks == []
+    assert result.tasks["choose.after-tails"].phase is Phase.OMITTED
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+@pytest.mark.parametrize(
+    "workflow,phase,selected",
+    [
+        (hera_status_success.workflow, Phase.SUCCEEDED, "success"),
+        (hera_status_failure.workflow, Phase.FAILED, "failure"),
+    ],
+    ids=["success-hook", "failure-hook"],
+)
+def test_hera_status_callbacks_run_for_matching_task_result(workflow, phase, selected, executor):
+    result = run(workflow, executor=executor)
+
+    assert result.phase is phase
+    assert result.tasks["random"].phase is (Phase.SUCCEEDED if selected == "success" else Phase.FAILED)
+    assert result.tasks[selected].phase is Phase.SUCCEEDED
+    assert result.tasks[selected].result == f"{selected} handler"
+    assert result.tasks["failure" if selected == "success" else "success"].phase is Phase.OMITTED
+    assert [task.name for task in result.failed_tasks] == (["random"] if phase is Phase.FAILED else [])
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_complex_dependencies_join_after_one_branch_fails(executor):
+    result = run(hera_complex_deps.workflow, executor=executor, max_parallel=1)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["b"].phase is Phase.FAILED
+    assert result.tasks["c"].phase is Phase.SUCCEEDED
+    assert result.tasks["d"].phase is Phase.SUCCEEDED
+    assert result.tasks["d"].result == "42"
+    assert [task.name for task in result.failed_tasks] == ["b"]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

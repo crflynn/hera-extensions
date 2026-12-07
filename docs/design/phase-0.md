@@ -77,3 +77,20 @@ Decided 2026-12-06.
 ## Open questions
 
 None.
+
+## Phase 0 closeout
+
+Phase 0 is complete for the local-runner contract and execution model.
+
+- **Hera/Python range:** Python 3.12 or newer; Hera `>=7.2.0,<8`, as declared in `pyproject.toml`.
+- **Input:** a Hera `Workflow` object or its Argo Workflow manifest mapping.
+- **Script execution:** Hera's inline Script constructor and runner constructor. Other script forms and non-Script templates are rejected before task execution.
+- **Execution model:** subprocess per task by default, with bounded scheduling; an opt-in serial in-process executor for debugging and tests.
+- **Feature boundary:** the [supported-features guide](../extensions/local-runner/guides/supported-features.md) defines accepted fields, dependencies, result substitutions, and unsupported features.
+- **Evidence in the repository:** unit tests cover rejection before task execution and scheduler behavior; integration tests cover local execution, both executors, task failures, and no network connections.
+
+This closes the Phase 0 exit criteria in the PRD: the input and Script contract is documented, a minimal workflow can execute locally, unsupported constructs are checked before task execution, and the initial feature boundary is published.
+
+This is not an Argo-version conformance claim. The initial local runner does not select an Argo release as a compatibility target or claim equivalence with Argo. Version-specific Argo validation is a separate, still-open decision in the offline validation design.
+
+Package-name availability and ownership, user-validated workflows, and numeric success targets remain product-level discovery work; they do not block this Phase 0 contract closeout. Argo-version conformance is outside the initial local-runner scope.

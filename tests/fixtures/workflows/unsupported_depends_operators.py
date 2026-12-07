@@ -1,4 +1,4 @@
-"""A `depends` expression with result qualifiers and `||`, which the runner does not support yet."""
+"""A `depends` expression with unary negation, which is outside the supported subset."""
 
 from hera.workflows import DAG
 from hera.workflows import Workflow
@@ -10,4 +10,4 @@ with Workflow(generate_name="unsupported-depends-operators-", entrypoint="main")
     with DAG(name="main"):
         fail(name="broken")
         add(name="ok", arguments={"a": 1})
-        add(name="after", arguments={"a": 1}, depends="broken.Failed || ok")
+        add(name="after", arguments={"a": 1}, depends="!broken")

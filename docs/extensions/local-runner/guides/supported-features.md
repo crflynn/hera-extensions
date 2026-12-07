@@ -11,15 +11,15 @@ It never ignores a field without telling you.
 | DAG, Steps, or Script entrypoint | Supported |
 | Inline Python Script templates | Supported |
 | Hera runner-constructor scripts (`@script(constructor="runner")`) with parameter inputs and return values | Supported |
-| `depends` with task names joined by `&&` | Supported |
+| DAG `depends` with task names, `.Succeeded`/`.Failed`, `&&`, `||`, and parentheses | Supported subset |
 | `dependencies` list | Supported |
 | DAG `failFast` | Supported |
 | Workflow arguments, input parameters, and input defaults | Supported |
 | `outputs.result` passed between tasks and steps | Supported |
 | DAG or Steps templates called from a DAG or Steps template | Supported, without recursion |
 | `outputs.result` of a task that runs a DAG or Steps template | Not available in Argo; output parameters are Phase 3 |
-| `depends` with `\|\|`, `!`, or result qualifiers such as `.Failed` | Phase 2 |
-| `when`, expression tags (`{{=...}}`), `withItems`, `withParam` | Phase 2 |
+| DAG Script task `when` comparing a previous task's `outputs.result` to a string literal with `==` | Supported subset |
+| `depends` with `!` or statuses other than `.Succeeded` and `.Failed`, expression tags (`{{=...}}`), other `when` forms, `withItems`, `withParam` | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
@@ -40,7 +40,7 @@ The phases refer to the feature phases in the [PRD](../../../design/prd.md).
 | `inputs.parameters[]` | `name`, `default`, `description` |
 | `script` | `image`, `command` (`["python"]` or `["python3"]`), `source`, and `args` for runner-constructor scripts only |
 | `dag` | `tasks`, `failFast` |
-| DAG task | `name`, `template`, `arguments`, `depends`, `dependencies` |
+| DAG task | `name`, `template`, `arguments`, `depends`, `dependencies`, `when` |
 | Step | `name`, `template`, `arguments` |
 | `arguments.parameters[]` | `name`, `value`, `description` |
 
@@ -56,28 +56,42 @@ Spaces inside the braces are allowed.
 | --- | --- | --- |
 | `{{inputs.parameters.<name>}}` | Script source, and task arguments in a DAG or Steps template | The input value of the template that holds the reference |
 | `{{workflow.parameters.<name>}}` | Script source and task arguments | The workflow parameter value |
-| `{{tasks.<name>.outputs.result}}` | DAG task arguments | The stdout of an earlier task |
+| `{{tasks.<name>.outputs.result}}` | DAG task arguments, or a simple task-result equality `when` condition | The stdout of an earlier task |
 | `{{steps.<name>.outputs.result}}` | Step arguments | The stdout of a step in an earlier group |
+
+A supported condition has the form `{{tasks.<name>.outputs.result}} == value`.
+The value can be an unquoted token or a single- or double-quoted string.
+The task result must come from a dependency of the conditional task.
 
 A task can refer only to the result of a task that it depends on, directly or through other tasks.
 A step can refer only to a step in an earlier group.
 A reference to a task or step means the one in the same template.
 A task that runs a DAG or Steps template has no `outputs.result`, as in Argo, so the runner rejects a reference to it.
-The runner rejects any other reference, such as `{{workflow.name}}` or `{{item}}`.
+The runner rejects other references, such as `{{workflow.name}}` or `{{item}}`, and unsupported `when` syntax.
 
 ## Dependencies and failures
 
-In a DAG, a task starts after all of its dependencies succeed.
-`depends: "a && b"` and `dependencies: [a, b]` mean the same thing.
-The runner rejects dependency cycles and references to tasks that do not exist.
+In a DAG, the runner waits until every task named by `depends` has finished, then evaluates the condition.
+Bare task names mean `.Succeeded`.
+The runner supports `.Succeeded` and `.Failed`, joined by `&&`, `||`, and parentheses; `&&` has higher precedence than `||`.
+`dependencies: [a, b]` means `a && b`.
 
 When a DAG task fails, the next behavior depends on `failFast`:
 
-- With `failFast: true`, the default, no new task starts.
-  Tasks that are already running finish.
+- With `failFast: true`, ordinary pending tasks do not start after a failure or error.
+  Existing tasks that are running finish.
 - With `failFast: false`, tasks that do not depend on the failed task continue to start.
 
-In both cases, tasks that depend on the failed task are omitted and the workflow fails.
+Tasks whose dependency condition is false are omitted.
+The workflow fails if any task fails or has an error.
+
+After a failure, a matching explicit `.Failed` expression can start.
+The runner can start unstarted prerequisites needed to evaluate a matching `||` expression.
+This exception is a narrow local rule and does not claim Argo-version equivalence.
+
+When a DAG task's `when` condition is false, it is `Skipped` and does not run.
+A task that depends on a skipped task is `Omitted`.
+Skipped and omitted tasks do not fail the workflow unless a task also fails or has an error.
 
 A Steps template runs its groups in order.
 The steps in one group can run at the same time.
@@ -97,14 +111,13 @@ The task `double` also has its own result: its `inputs` are the values that it p
 Each DAG applies its own `failFast` to its own tasks:
 
 - A failure inside a nested DAG stops new tasks in that DAG only.
-- When the nested template finishes with a failed or omitted task, the task that called it fails.
+- When the nested template contains a failed or errored task, the task that called it fails.
   The calling template then applies its own `failFast` or Steps group rule to that failure.
 
 `max_parallel` counts the script tasks of all templates together.
 A task that runs a nested template does not count, because only its script tasks run processes.
 
-The runner rejects a template that calls itself, directly or through other templates.
-Argo can end recursion with `when`, which is Phase 2, so locally the recursion would never end.
+The runner rejects recursive templates.
 
 ## Script templates
 

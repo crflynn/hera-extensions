@@ -14,14 +14,16 @@ class Phase(StrEnum):
     """Terminal phase of a task or workflow, named after the matching Argo phases."""
 
     SUCCEEDED = "Succeeded"
-    """The task's script exited with code 0, or every task in the workflow or nested template succeeded."""
+    """The task's script exited with code 0, or its template contains no failed or errored tasks."""
 
     FAILED = "Failed"
-    """The task's script exited with a code other than 0, or a task in the workflow or nested template did not succeed.
-    """
+    """The task's script exited with a nonzero code, or its template contains a failed or errored task."""
 
     ERROR = "Error"
     """The runner could not start the task."""
+
+    SKIPPED = "Skipped"
+    """The task did not run because its `when` condition did not match."""
 
     OMITTED = "Omitted"
     """The task did not run because a dependency did not succeed, or because another task failed in a fail-fast DAG."""
@@ -63,7 +65,7 @@ class TaskResult(BaseModel):
     """Exit code of the script, or `None` if it did not run."""
 
     message: str | None = None
-    """Reason for a failure, error, or omission."""
+    """Reason for a failure, error, skip, or omission."""
 
     duration_seconds: float | None = None
     """Time from the start of the task to its end."""
@@ -78,7 +80,7 @@ class WorkflowResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     phase: Phase
-    """`Phase.SUCCEEDED` if every task succeeded, otherwise `Phase.FAILED`."""
+    """`Phase.SUCCEEDED` if no task failed or had an error; skipped and omitted tasks do not fail the workflow."""
 
     entrypoint: str
     """Name of the entrypoint template."""

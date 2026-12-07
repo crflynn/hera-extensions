@@ -55,3 +55,13 @@ It does not invent a value, such as the result of the last task.
 ## Open questions
 
 None.
+
+## Phase 1 implementation closeout
+
+Phase 1 implementation is complete based on the acceptance audit. The documented Python task feature set covers sequential, independent-parallel, and diamond DAGs; Steps ordering; task dependencies and results; bounded concurrency; failure reporting; and preflight rejection of unsupported script forms and loops.
+
+Verification: `uv run --group dev pytest -q tests/unit/local_runner/test_spec.py tests/unit/local_runner/test_runner.py tests/integration/local_runner/test_runner.py` passed (129 tests).
+
+The integration suite also runs selected Hera upstream examples for a Script-backed diamond DAG, task-result passing, nested DAGs, and nested Steps through both local executors. Each fixture links to a source pinned at a Hera commit. Hera's own `tests/test_examples.py` checks generated YAML against snapshots; it does not execute these workflows. These extension tests exercise local workflow execution.
+
+These published examples provide representative coverage, not customer-workflow validation. No user-owned workflows are available, so that validation remains deferred. This closeout does not claim Argo-version conformance or release readiness.

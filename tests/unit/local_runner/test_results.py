@@ -19,7 +19,8 @@ def test_workflow_result_reports_failed_and_errored_tasks():
             "ok": task("ok", Phase.SUCCEEDED),
             "bad": task("bad", Phase.FAILED),
             "broken": task("broken", Phase.ERROR),
-            "skipped": task("skipped", Phase.OMITTED),
+            "skipped": task("skipped", Phase.SKIPPED),
+            "omitted": task("omitted", Phase.OMITTED),
         },
     )
 

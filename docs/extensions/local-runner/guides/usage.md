@@ -58,7 +58,8 @@ This is how Argo passes workflow arguments to the entrypoint.
 
 ## Results
 
-`WorkflowResult.phase` is `Phase.SUCCEEDED` only when every task succeeds.
+`WorkflowResult.phase` is `Phase.SUCCEEDED` when no task failed or had an error.
+Skipped and omitted tasks do not fail the workflow.
 `result.succeeded` is a shortcut for that check, and `result.failed_tasks` lists the tasks that failed or had an error.
 
 `result.tasks` maps each task or step name to a `TaskResult`.
@@ -77,16 +78,18 @@ Other whitespace stays.
 Like Argo, the runner keeps only the last 256 kB of the result and logs a warning when it cuts the output.
 `task.stdout` always holds the complete output.
 
-A task has one of four phases:
+A task has one of five terminal phases:
 
 | Phase | Meaning |
 | --- | --- |
 | `Succeeded` | The task's script exited with code 0. |
 | `Failed` | The task's script exited with a code other than 0. |
 | `Error` | The runner could not start the task. `message` holds the cause. |
-| `Omitted` | The task did not run because a dependency did not succeed, or because another task failed and the DAG is fail-fast. `message` holds the reason. |
+| `Skipped` | Its supported `when` condition did not match, so the task did not run. |
+| `Omitted` | Its `depends` condition did not match, a dependency did not succeed, or another task failed and the DAG is fail-fast. `message` holds the reason. |
 
-A task that runs a DAG or Steps template is `Succeeded` when all of its tasks succeed, and `Failed` otherwise.
+A task that runs a DAG or Steps template is `Succeeded` when no child task failed or had an error, and `Failed` otherwise.
+Skipped and omitted child tasks do not fail the nested template.
 It has no `result`, `stdout`, or `exit_code`.
 `result.failed_tasks` lists it together with the task inside it that failed.
 

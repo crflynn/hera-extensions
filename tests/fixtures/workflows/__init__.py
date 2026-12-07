@@ -10,6 +10,14 @@ from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_parallel_tasks
 from fixtures.workflows import dag_task_failure
 from fixtures.workflows import dag_task_results
+from fixtures.workflows import hera_complex_deps
+from fixtures.workflows import hera_diamond
+from fixtures.workflows import hera_nested_dag
+from fixtures.workflows import hera_nested_steps
+from fixtures.workflows import hera_status_failure
+from fixtures.workflows import hera_status_success
+from fixtures.workflows import hera_task_result
+from fixtures.workflows import hera_when
 from fixtures.workflows import inline_script_return
 from fixtures.workflows import input_parameter_defaults
 from fixtures.workflows import nested_dag
@@ -36,6 +44,14 @@ SUPPORTED = [
     dag_parallel_tasks,
     dag_task_failure,
     dag_task_results,
+    hera_complex_deps,
+    hera_diamond,
+    hera_nested_dag,
+    hera_nested_steps,
+    hera_status_failure,
+    hera_status_success,
+    hera_task_result,
+    hera_when,
     input_parameter_defaults,
     nested_dag,
     nested_failure,
