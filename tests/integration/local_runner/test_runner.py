@@ -4,6 +4,7 @@ import json
 import socket
 
 import pytest
+from fixtures.workflows import argo_continue_on
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_expression_variable_reference
 from fixtures.workflows import argo_retry_backoff
@@ -896,3 +897,24 @@ def test_workdir_nests_task_files_by_call(tmp_path):
         "double/second/script.py",
         "seed/script.py",
     ]
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_argo_continue_on_failed_runs_dag_and_steps_dependents(executor):
+    result = run(argo_continue_on.workflow, executor=executor)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["dag-fail"].phase is Phase.FAILED
+    assert result.tasks["dag-after-fail"].phase is Phase.SUCCEEDED
+    assert result.tasks["steps-container.step-fail"].phase is Phase.FAILED
+    assert result.tasks["steps-container.step-after-fail"].phase is Phase.SUCCEEDED
+
+
+def test_argo_continue_on_error_runs_dag_and_steps_dependents():
+    result = run(argo_continue_on.workflow, executor="in-process")
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["dag-error"].phase is Phase.ERROR
+    assert result.tasks["dag-after-error"].phase is Phase.SUCCEEDED
+    assert result.tasks["steps-container.step-error"].phase is Phase.ERROR
+    assert result.tasks["steps-container.step-after-error"].phase is Phase.SUCCEEDED

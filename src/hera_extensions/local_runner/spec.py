@@ -40,6 +40,7 @@ _TEMPLATE_TYPES = {
 }
 _SUPPORTED_TYPES = {"dag", "script", "steps"}
 _TEMPLATE_KEYS = {"name", "inputs", "activeDeadlineSeconds", "timeout"}
+_CONTINUE_ON_KEYS = {"failed", "error"}
 _SCRIPT_KEYS = {"image", "command", "source", "args"}
 _RETRY_STRATEGY_KEYS = {"limit", "backoff", "retryPolicy"}
 _RETRY_POLICY_VALUES = {"Always", "OnError", "OnFailure"}
@@ -66,6 +67,7 @@ _TASK_KEYS = {
     "name",
     "template",
     "arguments",
+    "continueOn",
     "depends",
     "dependencies",
     "when",
@@ -73,7 +75,7 @@ _TASK_KEYS = {
     "withParam",
     "withSequence",
 }
-_STEP_KEYS = {"name", "template", "arguments", "when", "withItems", "withParam", "withSequence"}
+_STEP_KEYS = {"name", "template", "arguments", "when", "withItems", "withParam", "withSequence", "continueOn"}
 _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -292,6 +294,8 @@ class Node(_Frozen):
     template: str
     arguments: dict[str, str]
     dependencies: frozenset[str]
+    continue_on_failed: bool = False
+    continue_on_error: bool = False
     depends: tuple[DependsToken, ...] | None = None
     when: WhenCondition | None = None
     item: _ItemScalar | dict[str, _ItemScalar] | None = None
@@ -1000,6 +1004,18 @@ class _Checker:
             result[name] = _as_string(parameter["value"])
         return result
 
+    def continue_on(self, value: Any, location: str) -> tuple[bool, bool]:
+        fields = self.keys(value, _CONTINUE_ON_KEYS, location)
+        failed = fields.get("failed", False)
+        error = fields.get("error", False)
+        if type(failed) is not bool:
+            self.issue(f"{location}.failed", "expected a boolean")
+            failed = False
+        if type(error) is not bool:
+            self.issue(f"{location}.error", "expected a boolean")
+            error = False
+        return failed, error
+
     def dag_nodes(self, tasks: Any, location: str) -> dict[str, Node]:
         nodes: dict[str, Node] = {}
         raw: dict[str, dict[str, Any]] = {}
@@ -1139,6 +1155,9 @@ class _Checker:
         )
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
+            continue_on_failed, continue_on_error = self.continue_on(
+                task.get("continueOn", {}), f"{task_location}.continueOn"
+            )
             when = None
             if "when" in task:
                 when = _parse_when(
@@ -1202,6 +1221,8 @@ class _Checker:
                     dependencies=frozenset(dependencies),
                     when=when,
                     depends=depends,
+                    continue_on_failed=continue_on_failed,
+                    continue_on_error=continue_on_error,
                     item=item,
                     with_param_from=dynamic_fanout_sources.get(name),
                     with_param_input=dynamic_fanout_inputs.get(name),
@@ -1234,6 +1255,9 @@ class _Checker:
                     continue
                 seen_names.add(name)
                 arguments = self.arguments(step.get("arguments", {}), f"{step_location}.arguments")
+                continue_on_failed, continue_on_error = self.continue_on(
+                    step.get("continueOn", {}), f"{step_location}.continueOn"
+                )
                 when = None
                 if "when" in step:
                     when = _parse_when(
@@ -1359,6 +1383,8 @@ class _Checker:
                         template=str(step.get("template")),
                         arguments=arguments,
                         dependencies=previous,
+                        continue_on_failed=continue_on_failed,
+                        continue_on_error=continue_on_error,
                         when=when,
                         item=item,
                         with_sequence_spec=with_sequence_spec,

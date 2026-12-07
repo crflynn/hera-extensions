@@ -3,6 +3,7 @@ import pkgutil
 
 import pytest
 from fixtures import workflows
+from fixtures.workflows import argo_continue_on
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_expression_variable_reference
 from fixtures.workflows import argo_retry_backoff
@@ -1269,3 +1270,26 @@ def test_template_called_twice_is_checked_once():
     template(manifest, "inner")["dag"]["target"] = "second"
 
     assert [issue.location for issue in plan_issues(manifest)] == ["spec.templates[inner].dag.target"]
+
+
+def test_argo_continue_on_flags_are_supported():
+    plan, issues = build_plan(load_spec(argo_continue_on.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.root.nodes["dag-fail"].continue_on_failed
+    assert plan.root.nodes["dag-error"].continue_on_error
+    assert plan.graphs["steps-template"].nodes["step-fail"].continue_on_failed
+    assert plan.graphs["steps-template"].nodes["step-error"].continue_on_error
+
+
+def test_argo_continue_on_flags_must_be_booleans():
+    manifest = copy.deepcopy(argo_continue_on.workflow)
+    main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
+    task = next(task for task in main["dag"]["tasks"] if task["name"] == "dag-fail")
+    task["continueOn"]["failed"] = 1
+
+    assert any(
+        issue.location.endswith(".continueOn.failed") and "expected a boolean" in issue.message
+        for issue in plan_issues(manifest)
+    )

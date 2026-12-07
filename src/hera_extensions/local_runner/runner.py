@@ -226,9 +226,23 @@ class _Scope:
         self.running.discard(name)
         self.results[name] = result
         logger.info("task %r %s", result.name, result.phase.value.lower())
-        if result.phase in (Phase.FAILED, Phase.ERROR) and self.graph.fail_fast:
+        if (
+            result.phase in (Phase.FAILED, Phase.ERROR)
+            and self.graph.fail_fast
+            and not self._continues(name, result.phase)
+        ):
             self.stop_scheduling = True
         self._complete_dynamic_fanouts()
+
+    def _continues(self, name: str, phase: Phase) -> bool:
+        node = self.graph.nodes.get(name)
+        if node is None:
+            node = self.graph.nodes.get(name.partition("[")[0])
+        if node is None:
+            return False
+        return (phase is Phase.FAILED and node.continue_on_failed) or (
+            phase is Phase.ERROR and node.continue_on_error
+        )
 
     def expand_dynamic_fanout(self, node: Node, items: list[Any]) -> None:
         item_names = tuple(f"{node.name}[{index}]" for index in range(len(items)))
@@ -269,12 +283,20 @@ class _Scope:
     def _dependency_satisfied(self, node: Node) -> bool:
         if node.depends is None:
             if self.graph.kind == "steps":
-                return all(self.results[name].phase in (Phase.SUCCEEDED, Phase.SKIPPED) for name in node.dependencies)
-            return all(self.results[name].phase is Phase.SUCCEEDED for name in node.dependencies)
+                return all(
+                    self.results[name].phase in (Phase.SUCCEEDED, Phase.SKIPPED)
+                    or self._continues(name, self.results[name].phase)
+                    for name in node.dependencies
+                )
+            return all(
+                self.results[name].phase is Phase.SUCCEEDED or self._continues(name, self.results[name].phase)
+                for name in node.dependencies
+            )
         values: list[bool] = []
         for token in node.depends:
             if token.kind == "status":
                 assert token.task is not None and token.phase is not None
+                actual_phase = self.results[token.task].phase
                 if token.task in self.dynamic_fanouts and token.phase in ("AnySucceeded", "AllFailed"):
                     item_names = self.dynamic_fanouts[token.task][1]
                     if token.phase == "AnySucceeded":
@@ -284,10 +306,11 @@ class _Scope:
                             self.results[item_name].phase is Phase.FAILED for item_name in item_names
                         )
                 else:
-                    actual_phase = self.results[token.task].phase
                     matches = (
                         actual_phase is Phase.ERROR if token.phase == "Errored" else actual_phase.value == token.phase
                     )
+                if not matches and token.phase == "Succeeded" and self._continues(token.task, actual_phase):
+                    matches = True
                 values.append(matches)
             elif token.kind == "not":
                 values.append(not values.pop())
