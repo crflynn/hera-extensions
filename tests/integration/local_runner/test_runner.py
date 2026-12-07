@@ -24,6 +24,7 @@ from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_steps_with_sequence_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence_parameter
+from fixtures.workflows import hera_exit_handler
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
@@ -144,6 +145,29 @@ def test_hera_status_callbacks_run_for_matching_task_result(workflow, phase, sel
     assert result.tasks[selected].result == f"{selected} handler"
     assert result.tasks["failure" if selected == "success" else "success"].phase is Phase.OMITTED
     assert [task.name for task in result.failed_tasks] == (["random"] if phase is Phase.FAILED else [])
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_on_exit_runs_after_failure(executor):
+    result = run(hera_exit_handler.workflow, executor=executor)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["fail"].phase is Phase.FAILED
+    assert result.tasks["onExit.notify"].phase is Phase.SUCCEEDED
+    assert result.tasks["onExit.notify"].result == "cleanup"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_on_exit_runs_after_success(executor):
+    manifest = hera_exit_handler.workflow.to_dict()
+    manifest["spec"]["entrypoint"] = "main-success"
+
+    result = run(manifest, executor=executor)
+
+    assert result.succeeded
+    assert result.tasks["succeed"].phase is Phase.SUCCEEDED
+    assert result.tasks["onExit.notify"].phase is Phase.SUCCEEDED
+    assert result.tasks["onExit.notify"].result == "cleanup"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

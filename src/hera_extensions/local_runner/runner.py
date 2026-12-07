@@ -106,17 +106,20 @@ def run(
     if issues or plan is None:
         raise UnsupportedWorkflowError(issues)
     parameters = _workflow_parameters(plan, arguments or {})
-    entry_inputs = _entry_inputs(plan, parameters)
+    entry_inputs = _entry_inputs(plan.root, parameters, plan.entrypoint)
+    on_exit_inputs = _entry_inputs(plan.on_exit, parameters, plan.on_exit.name) if plan.on_exit is not None else {}
     task_executor = _make_executor(executor)
     limit = min(max_parallel, task_executor.max_parallel or max_parallel)
 
     if workdir is None:
         with tempfile.TemporaryDirectory(prefix="hera-local-") as temporary:
-            return _Run(plan, parameters, entry_inputs, task_executor, limit, Path(temporary), keep=False).execute()
+            return _Run(
+                plan, parameters, entry_inputs, on_exit_inputs, task_executor, limit, Path(temporary), keep=False
+            ).execute()
     root = Path(workdir)
     root.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix=f"{plan.entrypoint}-", dir=root))
-    return _Run(plan, parameters, entry_inputs, task_executor, limit, run_dir, keep=True).execute()
+    return _Run(plan, parameters, entry_inputs, on_exit_inputs, task_executor, limit, run_dir, keep=True).execute()
 
 
 def _combine_issues(local_issues: list[Issue], validation_issues: list[Issue]) -> list[Issue]:
@@ -159,11 +162,11 @@ def _workflow_parameters(plan: Plan, overrides: Mapping[str, Any]) -> dict[str, 
     return values
 
 
-def _entry_inputs(plan: Plan, parameters: Mapping[str, str]) -> dict[str, str]:
-    """Bind entrypoint inputs from workflow parameters of the same name, as Argo does, then from defaults."""
+def _entry_inputs(graph: GraphTemplate, parameters: Mapping[str, str], name: str) -> dict[str, str]:
+    """Bind graph inputs from workflow parameters of the same name, then from defaults."""
     values: dict[str, str] = {}
     missing: list[str] = []
-    for parameter in plan.root.inputs:
+    for parameter in graph.inputs:
         if parameter.name in parameters:
             values[parameter.name] = parameters[parameter.name]
         elif parameter.default is not None:
@@ -172,7 +175,7 @@ def _entry_inputs(plan: Plan, parameters: Mapping[str, str]) -> dict[str, str]:
             missing.append(parameter.name)
     if missing:
         raise WorkflowArgumentError(
-            f"entrypoint {plan.entrypoint!r} input(s) {', '.join(missing)} need a workflow parameter or a default"
+            f"template {name!r} input(s) {', '.join(missing)} need a workflow parameter or a default"
         )
     return values
 
@@ -373,6 +376,7 @@ class _Run:
         plan: Plan,
         parameters: dict[str, str],
         entry_inputs: dict[str, str],
+        on_exit_inputs: dict[str, str],
         executor: Executor,
         max_parallel: int,
         run_dir: Path,
@@ -382,6 +386,7 @@ class _Run:
         self.plan = plan
         self.parameters = parameters
         self.entry_inputs = entry_inputs
+        self.on_exit_inputs = on_exit_inputs
         self.executor = executor
         self.max_parallel = max_parallel
         self.run_dir = run_dir
@@ -390,25 +395,14 @@ class _Run:
     def execute(self) -> WorkflowResult:
         logger.info("running workflow entrypoint %r locally in %s", self.plan.entrypoint, self.run_dir)
         root = _Scope(self.plan.root, (), self.entry_inputs)
-        running: dict[Future[TaskResult], tuple[_Scope, str]] = {}
         with ThreadPoolExecutor(max_workers=self.max_parallel, thread_name_prefix="hera-local") as pool:
-            try:
-                while True:
-                    self._start_ready(root, pool, running)
-                    if root.done:
-                        break
-                    if not running:
-                        raise RuntimeError("the scheduler has no running task and no task it can start")
-                    done, _ = wait(running, return_when=FIRST_COMPLETED)
-                    for future in done:
-                        scope, name = running.pop(future)
-                        scope.record(name, future.result())
-            except BaseException:
-                self.executor.cancel()
-                raise
-        root.finish()
+            self._execute_scope(root, pool)
+            tasks = root.ordered_results()
+            if self.plan.on_exit is not None:
+                on_exit = _Scope(self.plan.on_exit, ("onExit",), self.on_exit_inputs)
+                self._execute_scope(on_exit, pool)
+                tasks.update(on_exit.ordered_results())
 
-        tasks = root.ordered_results()
         phase = (
             Phase.FAILED
             if any(task.phase in (Phase.FAILED, Phase.ERROR) for task in tasks.values())
@@ -423,6 +417,24 @@ class _Run:
             warnings=self._warnings(),
             run_dir=self.run_dir if self.keep else None,
         )
+
+    def _execute_scope(self, scope: _Scope, pool: ThreadPoolExecutor) -> None:
+        running: dict[Future[TaskResult], tuple[_Scope, str]] = {}
+        try:
+            while True:
+                self._start_ready(scope, pool, running)
+                if scope.done:
+                    break
+                if not running:
+                    raise RuntimeError("the scheduler has no running task and no task it can start")
+                done, _ = wait(running, return_when=FIRST_COMPLETED)
+                for future in done:
+                    task_scope, name = running.pop(future)
+                    task_scope.record(name, future.result())
+        except BaseException:
+            self.executor.cancel()
+            raise
+        scope.finish()
 
     def _start_ready(
         self, root: _Scope, pool: ThreadPoolExecutor, running: dict[Future[TaskResult], tuple[_Scope, str]]
@@ -487,9 +499,11 @@ class _Run:
         return scopes
 
     def _parent(self, root: _Scope, scope: _Scope) -> _Scope | None:
+        if scope is root:
+            return None
         parent = None
         current = root
-        for name in scope.path:
+        for name in scope.path[len(root.path) :]:
             parent = current
             current = current.children[name]
         return parent

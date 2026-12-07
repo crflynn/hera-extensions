@@ -25,7 +25,7 @@ from hera_extensions.validation import Issue
 
 _WORKFLOW_KEYS = {"apiVersion", "kind", "metadata", "spec"}
 _METADATA_KEYS = {"name", "generateName", "namespace", "labels", "annotations"}
-_SPEC_KEYS = {"entrypoint", "arguments", "templates"}
+_SPEC_KEYS = {"entrypoint", "arguments", "templates", "onExit"}
 _TEMPLATE_TYPES = {
     "container",
     "containerSet",
@@ -247,10 +247,28 @@ class Plan(_Frozen):
     graphs: dict[str, GraphTemplate]
     """Every DAG and Steps template that the entrypoint calls, directly or through other templates."""
     scripts: dict[str, ScriptTemplate]
+    on_exit: GraphTemplate | None = None
 
     def is_graph(self, node: Node) -> bool:
         """Whether `node` calls a DAG or Steps template rather than a script."""
         return node.template in self.graphs
+
+
+def _script_graph(name: str, script: ScriptTemplate) -> GraphTemplate:
+    node = Node(
+        name=name,
+        template=name,
+        arguments={parameter.name: f"{{{{inputs.parameters.{parameter.name}}}}}" for parameter in script.inputs},
+        dependencies=frozenset(),
+    )
+    return GraphTemplate(
+        name=name,
+        kind="script",
+        reference_prefix="tasks",
+        fail_fast=True,
+        inputs=script.inputs,
+        nodes={node.name: node},
+    )
 
 
 def load_spec(workflow: Any) -> dict[str, Any]:
@@ -417,22 +435,24 @@ class _Checker:
             script = self.script(entrypoint)
             if script is None:
                 return None
-            node = Node(
-                name=entrypoint,
-                template=entrypoint,
-                arguments={p.name: f"{{{{inputs.parameters.{p.name}}}}}" for p in script.inputs},
-                dependencies=frozenset(),
-            )
-            root = GraphTemplate(
-                name=entrypoint,
-                kind="script",
-                reference_prefix="tasks",
-                fail_fast=True,
-                inputs=script.inputs,
-                nodes={node.name: node},
-            )
+            root = _script_graph(entrypoint, script)
         else:
             root = self.graph(entrypoint, [])
+        on_exit = None
+        on_exit_name = spec.get("onExit")
+        if on_exit_name is not None:
+            if not isinstance(on_exit_name, str):
+                self.issue("spec.onExit", "expected a template name")
+            elif on_exit_name not in self.templates:
+                self.issue("spec.onExit", f"template {on_exit_name!r} does not exist")
+            else:
+                on_exit_kind = self.template_kind(on_exit_name)
+                if on_exit_kind == "script":
+                    on_exit_script = self.script(on_exit_name)
+                    if on_exit_script is not None:
+                        on_exit = _script_graph(on_exit_name, on_exit_script)
+                elif on_exit_kind is not None:
+                    on_exit = self.graph(on_exit_name, [])
 
         return Plan(
             entrypoint=entrypoint,
@@ -440,6 +460,7 @@ class _Checker:
             root=root,
             graphs=dict(self.graphs),
             scripts={name: script for name, script in self.scripts.items() if script is not None},
+            on_exit=on_exit,
         )
 
     def graph(self, name: str, stack: list[str]) -> GraphTemplate:

@@ -18,6 +18,7 @@ from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_steps_with_sequence_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence_parameter
+from fixtures.workflows import hera_exit_handler
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_retry_strategy
 from fixtures.workflows import hera_static_dag_fanout
@@ -306,6 +307,17 @@ def test_dag_with_dynamic_sequence_uses_declared_input():
     node = plan.root.nodes["dag-input"]
     assert node.with_sequence_inputs == {"count": "count"}
     assert node.with_sequence_spec == {"count": "{{inputs.parameters.count}}", "start": "200"}
+
+
+def test_workflow_on_exit_uses_steps_template():
+    plan, issues = build_plan(load_spec(hera_exit_handler.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.on_exit is not None
+    assert plan.on_exit.name == "exit-handler"
+    assert plan.on_exit.kind == "steps"
+    assert set(plan.on_exit.nodes) == {"notify"}
 
 
 def test_steps_with_dynamic_sequence_count_uses_workflow_parameter():
