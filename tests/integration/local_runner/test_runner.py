@@ -473,6 +473,11 @@ def test_hera_dynamic_steps_with_sequence_uses_declared_input(executor):
         "item-201",
         "item-202",
     ]
+    assert [result.tasks[f"mixed-source-bounds-format[{index}]"].result for index in range(3)] == [
+        "item-200",
+        "item-201",
+        "item-202",
+    ]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

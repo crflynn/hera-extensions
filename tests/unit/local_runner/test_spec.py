@@ -528,19 +528,15 @@ def test_steps_with_dynamic_sequence_format_and_bounds_use_prior_step_results():
     assert node.with_sequence_format_source == "format-source"
 
 
-def test_steps_with_dynamic_sequence_format_and_bounds_reject_mixed_source_types():
-    manifest = hera_dynamic_steps_with_sequence_input.workflow.to_dict()
-    sequence = next(
-        step["withSequence"]
-        for group in template(manifest, "s")["steps"]
-        for step in group
-        if step["name"] == "sequence-input-format"
-    )
-    sequence["format"] = "{{workflow.parameters.format}}"
+def test_steps_with_dynamic_sequence_format_and_bounds_use_mixed_sources():
+    plan, issues = build_plan(load_spec(hera_dynamic_steps_with_sequence_input.workflow))
 
-    issues = plan_issues(manifest)
-
-    assert any("dynamic sequence bounds and format must use the same source type" in issue.message for issue in issues)
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["mixed-source-bounds-format"]
+    assert node.with_sequence_sources == {"count": "generate-count"}
+    assert node.with_sequence_inputs == {"start": "start"}
+    assert node.with_sequence_format_parameter == "format"
 
 
 def test_steps_with_dynamic_sequence_workflow_parameter_must_be_declared():

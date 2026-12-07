@@ -17,6 +17,11 @@ def say(message: str):
 
 
 @script()
+def generate_count():
+    print("3")
+
+
+@script()
 def finish():
     print("done")
 
@@ -50,6 +55,16 @@ with Workflow(
                 count="3",
                 start="2",
                 format="{{inputs.parameters.format}}",
+            ),
+            arguments={"message": "{{item}}"},
+        )
+        generated_count = generate_count(name="generate-count")
+        say(
+            name="mixed-source-bounds-format",
+            with_sequence=Sequence(
+                count=generated_count.result,
+                start="{{inputs.parameters.start}}",
+                format="{{workflow.parameters.format}}",
             ),
             arguments={"message": "{{item}}"},
         )

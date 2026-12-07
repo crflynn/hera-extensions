@@ -1102,46 +1102,13 @@ class _Checker:
                     dynamic_format_parameter = _dynamic_workflow_parameter_source(sequence.get("format"))
                     dynamic_format_source = _step_result_source(sequence.get("format"))
                     dynamic_format_input = _dynamic_input_source(sequence.get("format"))
-                    if sum(source is not None for source in (dynamic_sources, dynamic_parameters, dynamic_inputs)) > 1:
-                        self.issue(
-                            f"{step_location}.withSequence",
-                            "mixing step results and workflow or input parameters "
-                            "in dynamic sequence fields is not supported",
-                        )
-                        continue
-                    dynamic_fields = set(dynamic_sources or dynamic_parameters or dynamic_inputs or ())
-                    dynamic_format_source_type = (
-                        "step results"
-                        if dynamic_format_source is not None
-                        else "workflow parameters"
-                        if dynamic_format_parameter is not None
-                        else "input parameters"
-                        if dynamic_format_input is not None
-                        else None
+                    dynamic_fields = (
+                        set(dynamic_sources or ()) | set(dynamic_parameters or ()) | set(dynamic_inputs or ())
                     )
-                    dynamic_field_source_type = (
-                        "step results"
-                        if dynamic_sources is not None
-                        else "workflow parameters"
-                        if dynamic_parameters is not None
-                        else "input parameters"
-                        if dynamic_inputs is not None
-                        else None
-                    )
-                    if (
-                        dynamic_fields
-                        and dynamic_format_source_type is not None
-                        and dynamic_format_source_type != dynamic_field_source_type
-                    ):
-                        self.issue(
-                            f"{step_location}.withSequence",
-                            "dynamic sequence bounds and format must use the same source type",
-                        )
-                        continue
                     if len(dynamic_fields) > 2:
                         self.issue(
                             f"{step_location}.withSequence",
-                            "at most two dynamic sequence fields are supported from one source type",
+                            "at most two dynamic sequence bounds are supported",
                         )
                         continue
                     if (
@@ -1152,9 +1119,9 @@ class _Checker:
                     ):
                         if dynamic_sources is not None:
                             with_sequence_sources = dynamic_sources
-                        elif dynamic_parameters is not None:
+                        if dynamic_parameters is not None:
                             with_sequence_parameters = dynamic_parameters
-                        else:
+                        if dynamic_inputs is not None:
                             with_sequence_inputs = dynamic_inputs
                         if dynamic_format_parameter is not None:
                             with_sequence_format_parameter = dynamic_format_parameter
