@@ -391,10 +391,18 @@ class _Checker:
                 phase, operator = "Failed", "and"
             elif token.phase == "Errored":
                 phase, operator = "Errored", "or"
+            elif token.phase in ("Skipped", "Omitted"):
+                # Task-group phases ignore skipped and omitted items; neither can match for a fan-out group.
+                name = expanded_names[token.task][0]
+                expanded.append(DependsToken(kind="status", task=name, phase="Succeeded"))
+                expanded.append(DependsToken(kind="status", task=name, phase="Failed"))
+                expanded.append(DependsToken(kind="and"))
+                continue
             else:
                 self.issue(
                     location,
-                    "DAG fan-out dependencies support only .Succeeded, .AnySucceeded, .AllFailed, .Failed, or .Errored",
+                    "DAG fan-out dependencies support only .Succeeded, .AnySucceeded, .AllFailed, .Failed, "
+                    ".Skipped, .Omitted, or .Errored",
                 )
                 return None
             for index, name in enumerate(expanded_names[token.task]):

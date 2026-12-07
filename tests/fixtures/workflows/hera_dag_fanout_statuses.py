@@ -48,4 +48,6 @@ with Workflow(generate_name="hera-dag-fanout-statuses-", entrypoint="d") as work
         report(name="mixed-errored", arguments={"message": "mixed errored"}, depends="mixed-items.Errored")
         report(name="mixed-failed", arguments={"message": "mixed failed"}, depends="mixed-items.Failed")
         report(name="skipped-succeeded", arguments={"message": "skipped succeeded"}, depends="skipped-items.Succeeded")
+        report(name="skipped-status", arguments={"message": "skipped status"}, depends="skipped-items.Skipped")
+        report(name="omitted-status", arguments={"message": "omitted status"}, depends="skipped-items.Omitted")
         generated >> [some_succeed, all_fail, failed_items, errored_items, mixed_items, skipped_items]

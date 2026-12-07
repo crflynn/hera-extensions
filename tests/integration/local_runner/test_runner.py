@@ -454,6 +454,8 @@ def test_hera_dag_fanout_aggregate_statuses(executor):
     assert result.tasks["mixed-errored"].phase is Phase.OMITTED
     assert result.tasks["mixed-failed"].result == "mixed failed"
     assert result.tasks["skipped-succeeded"].result == "skipped succeeded"
+    assert result.tasks["skipped-status"].phase is Phase.OMITTED
+    assert result.tasks["omitted-status"].phase is Phase.OMITTED
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
