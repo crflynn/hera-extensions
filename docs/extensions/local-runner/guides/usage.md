@@ -17,7 +17,7 @@ It does not contact an Argo server or the Kubernetes API.
 ## Cancel a running workflow
 
 Pass a `threading.Event` as `cancel_event` and set it from another thread to cancel a run.
-`run()` stops scheduling tasks, calls `Executor.cancel()`, and raises `concurrent.futures.CancelledError`.
+`run()` stops scheduling new tasks and retry attempts, calls `Executor.cancel()`, and raises `concurrent.futures.CancelledError`.
 `SubprocessExecutor` terminates active processes.
 `InProcessExecutor` cannot stop running Python code, so it waits for active tasks to finish.
 `KeyboardInterrupt` also calls `Executor.cancel()` and propagates.

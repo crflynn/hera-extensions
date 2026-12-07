@@ -877,6 +877,7 @@ class _Run:
             workflow_deadline_expired_before_attempt = False
             template_timeout_expired_before_attempt = False
             for attempt in range(script.retry_limit + 1):
+                self._raise_if_cancelled()
                 attempt_timeout_seconds = script.active_deadline_seconds
                 attempt_workflow_deadline_limited = False
                 attempt_template_timeout_limited = False
@@ -939,7 +940,10 @@ class _Run:
                 if script.timeout_seconds is not None:
                     delay = min(delay, max(0.0, script.timeout_seconds - (time.monotonic() - started)))
                 if delay > 0:
-                    time.sleep(delay)
+                    if self.cancel_event is None:
+                        time.sleep(delay)
+                    else:
+                        self.cancel_event.wait(delay)
             if outcome is None:
                 if workflow_deadline_expired_before_attempt:
                     message = (
@@ -957,6 +961,7 @@ class _Run:
                     duration_seconds=time.monotonic() - started,
                 )
         except Exception as error:  # an internal error, not a task failure
+            self._raise_if_cancelled()
             logger.exception("task %r could not run", task_name)
             return TaskResult(
                 name=task_name,

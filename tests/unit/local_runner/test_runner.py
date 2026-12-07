@@ -169,6 +169,22 @@ def test_script_retry_limit_retries_failed_processes_only(exit_codes, phase):
         assert result.tasks["retry-script"].result == "attempt output"
 
 
+@pytest.mark.parametrize("fixture", [hera_retry_strategy, argo_retry_backoff])
+def test_cancel_event_prevents_retrying_a_failed_attempt(fixture):
+    cancel_event = threading.Event()
+
+    class CancellingExecutor(RetryExecutor):
+        def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+            outcome = super().run(source, task_dir)
+            cancel_event.set()
+            return outcome
+
+    executor = CancellingExecutor([1, 0])
+    with pytest.raises(CancelledError):
+        run(fixture.workflow, executor=executor, cancel_event=cancel_event)
+    assert executor.started == ["retry-script"]
+
+
 def test_script_retry_backoff_uses_exponential_delays_capped_by_argo_limit(monkeypatch):
     delays = []
     monkeypatch.setattr("hera_extensions.local_runner.runner.time.sleep", delays.append)
