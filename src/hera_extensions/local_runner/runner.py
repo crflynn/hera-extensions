@@ -399,7 +399,7 @@ class _Run:
 
     def execute(self) -> WorkflowResult:
         logger.info("running workflow entrypoint %r locally in %s", self.plan.entrypoint, self.run_dir)
-        root = _Scope(self.plan.root, (), self.entry_inputs)
+        root = _Scope(self.plan.root, (), self.entry_inputs, workflow_status="Running")
         with ThreadPoolExecutor(max_workers=self.max_parallel, thread_name_prefix="hera-local") as pool:
             self._execute_scope(root, pool)
             tasks = root.ordered_results()

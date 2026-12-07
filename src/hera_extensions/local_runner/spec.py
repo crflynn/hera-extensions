@@ -987,7 +987,10 @@ class _Checker:
                 arguments = self.arguments(step.get("arguments", {}), f"{step_location}.arguments")
                 when = None
                 if "when" in step:
-                    when = _parse_when(step["when"])
+                    when = _parse_when(
+                        step["when"],
+                        workflow_status_values=("Succeeded", "Failed") if self.allow_workflow_status else ("Running",),
+                    )
                     if when is None:
                         self.issue(
                             f"{step_location}.when",
@@ -1165,8 +1168,8 @@ class _Checker:
                 self.issue(location, f"expression tag {{{{{reference}}}}} is not supported yet")
                 continue
             if reference == "workflow.status":
-                if not self.allow_workflow_status or not location.endswith(".when"):
-                    self.issue(location, "{{workflow.status}} is supported only in onExit Steps when conditions")
+                if prefix != "steps" or not location.endswith(".when"):
+                    self.issue(location, "{{workflow.status}} is supported only in Steps when conditions")
                 continue
             kind = templating.classify(reference)
             if kind is None:
@@ -1352,7 +1355,7 @@ def _dynamic_sequence_inputs(value: Any) -> dict[Literal["count", "start", "end"
     return inputs or None
 
 
-def _parse_when(expression: Any) -> WhenCondition | None:
+def _parse_when(expression: Any, *, workflow_status_values: tuple[str, ...] = ()) -> WhenCondition | None:
     if not isinstance(expression, str):
         return None
     match = _WHEN.fullmatch(expression)
@@ -1360,7 +1363,7 @@ def _parse_when(expression: Any) -> WhenCondition | None:
         return None
     value = next(group for group in match.groups()[2:] if group is not None)
     reference = match.group(1)
-    if reference == "workflow.status" and value not in ("Succeeded", "Failed"):
+    if reference == "workflow.status" and value not in workflow_status_values:
         return None
     operator = cast(Literal["==", "!="], match.group(2))
     return WhenCondition(reference=reference, operator=operator, value=value)

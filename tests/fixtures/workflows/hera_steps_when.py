@@ -60,4 +60,14 @@ with Workflow(generate_name="hera-steps-when-", entrypoint="s", arguments={"side
             with_items=["heads", "tails"],
             when="{{item}} == heads",
         )
+        branch(
+            name="workflow-running",
+            arguments={"message": "workflow running"},
+            when="{{workflow.status}} == Running",
+        )
+        branch(
+            name="workflow-not-running",
+            arguments={"message": "should skip"},
+            when="{{workflow.status}} != Running",
+        )
         finish(name="finish")

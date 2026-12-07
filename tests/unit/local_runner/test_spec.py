@@ -195,7 +195,7 @@ def test_steps_when_supports_prior_step_results_inputs_workflow_parameters_and_i
     assert plan.root.nodes["item-branch[0]"].when.reference == "item"
 
 
-def test_workflow_status_is_rejected_outside_on_exit():
+def test_workflow_status_succeeded_is_rejected_outside_on_exit():
     manifest = hera_steps_when.workflow.to_dict()
     steps_template = template(manifest, "s")
     step = next(step for group in steps_template["steps"] for step in group if step["name"] == "from-step")
@@ -203,9 +203,7 @@ def test_workflow_status_is_rejected_outside_on_exit():
 
     issues = plan_issues(manifest)
 
-    assert any(
-        "{{workflow.status}} is supported only in onExit Steps when conditions" in issue.message for issue in issues
-    )
+    assert any(issue.location.endswith(".when") and "only step outputs.result" in issue.message for issue in issues)
 
 
 def test_steps_when_result_references_require_a_prior_group():

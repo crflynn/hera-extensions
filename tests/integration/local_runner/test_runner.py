@@ -428,6 +428,8 @@ def test_hera_steps_when_conditions_skip_only_non_matching_steps(executor):
     assert result.tasks["not-tails"].result == "not tails"
     assert result.tasks["item-branch[0]"].result == "heads"
     assert result.tasks["item-branch[1]"].phase is Phase.SKIPPED
+    assert result.tasks["workflow-running"].result == "workflow running"
+    assert result.tasks["workflow-not-running"].phase is Phase.SKIPPED
     assert result.tasks["finish"].result == "done"
 
 
