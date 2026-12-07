@@ -320,6 +320,32 @@ def test_dag_with_dynamic_sequence_uses_declared_input():
     assert node.with_sequence_spec == {"count": "{{inputs.parameters.count}}", "start": "200"}
 
 
+def test_dag_with_two_dynamic_sequence_bounds_use_workflow_parameters():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_parameter.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["workflow-bounds"]
+    assert node.with_sequence_parameters == {"count": "count", "start": "start"}
+    assert node.with_sequence_spec == {
+        "count": "{{workflow.parameters.count}}",
+        "start": "{{workflow.parameters.start}}",
+    }
+
+
+def test_dag_with_two_dynamic_sequence_bounds_use_declared_inputs():
+    plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_parameter.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["dag-input-bounds"]
+    assert node.with_sequence_inputs == {"count": "count", "start": "start"}
+    assert node.with_sequence_spec == {
+        "count": "{{inputs.parameters.count}}",
+        "start": "{{inputs.parameters.start}}",
+    }
+
+
 def test_dag_with_dynamic_sequence_format_uses_workflow_parameter():
     plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_parameter.workflow))
 
@@ -466,15 +492,16 @@ def test_steps_with_dynamic_sequence_format_uses_declared_input():
     }
 
 
-def test_dag_with_dynamic_sequence_rejects_multiple_parameter_bounds():
+def test_dag_with_sequence_rejects_more_than_two_parameter_bounds():
     manifest = hera_dynamic_dag_with_sequence_parameter.workflow.to_dict()
     dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
     task = next(task for task in dag["dag"]["tasks"] if task["name"] == "dag-input")
-    task["withSequence"]["start"] = "{{inputs.parameters.count}}"
+    task["withSequence"]["start"] = "{{inputs.parameters.start}}"
+    task["withSequence"]["end"] = "{{inputs.parameters.start}}"
 
     issues = plan_issues(manifest)
 
-    assert any("only one dynamic sequence field from workflow or input parameters" in issue.message for issue in issues)
+    assert any("at most two dynamic sequence fields" in issue.message for issue in issues)
 
 
 def test_steps_with_dynamic_with_param_uses_prior_step_result():

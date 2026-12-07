@@ -346,6 +346,8 @@ def test_hera_dynamic_dag_with_sequence_uses_parameter_bounds(executor):
     assert result.succeeded
     assert [result.tasks[f"workflow-parameter[{index}]"].result for index in range(3)] == ["200", "201", "202"]
     assert [result.tasks[f"dag-input[{index}]"].result for index in range(3)] == ["200", "201", "202"]
+    assert [result.tasks[f"workflow-bounds[{index}]"].result for index in range(3)] == ["2", "3", "4"]
+    assert [result.tasks[f"dag-input-bounds[{index}]"].result for index in range(3)] == ["2", "3", "4"]
     assert [result.tasks[f"workflow-format[{index}]"].result for index in range(3)] == [
         "item-02",
         "item-03",

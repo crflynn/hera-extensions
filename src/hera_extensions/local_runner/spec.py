@@ -908,10 +908,10 @@ class _Checker:
                     or dynamic_format_parameter is not None
                     or dynamic_format_input is not None
                 ):
-                    if (dynamic_parameters is not None or dynamic_inputs is not None) and len(dynamic_fields) > 1:
+                    if len(dynamic_fields) > 2:
                         self.issue(
                             f"{task_location}.withSequence",
-                            "only one dynamic sequence field from workflow or input parameters is supported",
+                            "at most two dynamic sequence fields from one source type are supported",
                         )
                         continue
                     static_sequence = dict(sequence)
