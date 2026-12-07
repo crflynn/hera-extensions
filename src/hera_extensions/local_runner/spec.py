@@ -25,7 +25,7 @@ from hera_extensions.validation import Issue
 
 _WORKFLOW_KEYS = {"apiVersion", "kind", "metadata", "spec"}
 _METADATA_KEYS = {"name", "generateName", "namespace", "labels", "annotations"}
-_SPEC_KEYS = {"entrypoint", "arguments", "templates", "onExit"}
+_SPEC_KEYS = {"entrypoint", "arguments", "templates", "onExit", "activeDeadlineSeconds"}
 _TEMPLATE_TYPES = {
     "container",
     "containerSet",
@@ -321,6 +321,7 @@ class Plan(_Frozen):
     graphs: dict[str, GraphTemplate]
     """Every DAG and Steps template that the entrypoint calls, directly or through other templates."""
     scripts: dict[str, ScriptTemplate]
+    active_deadline_seconds: int | None = None
     on_exit: GraphTemplate | None = None
 
     def is_graph(self, node: Node) -> bool:
@@ -491,6 +492,13 @@ class _Checker:
             self.issue("kind", f"only kind Workflow can run locally, got {manifest['kind']!r}")
         self.keys(manifest.get("metadata", {}), _METADATA_KEYS, "metadata")
         spec = self.keys(manifest.get("spec", {}), _SPEC_KEYS, "spec")
+        active_deadline_seconds = None
+        if "activeDeadlineSeconds" in spec:
+            value = spec["activeDeadlineSeconds"]
+            if type(value) is not int or value <= 0:
+                self.issue("spec.activeDeadlineSeconds", "expected a positive integer number of seconds")
+            else:
+                active_deadline_seconds = value
 
         workflow_parameters = self.workflow_parameters(spec.get("arguments", {}))
         self.globals = set(workflow_parameters)
@@ -546,6 +554,7 @@ class _Checker:
             root=root,
             graphs=dict(self.graphs),
             scripts={name: script for name, script in self.scripts.items() if script is not None},
+            active_deadline_seconds=active_deadline_seconds,
             on_exit=on_exit,
         )
 

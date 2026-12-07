@@ -409,26 +409,27 @@ class _Run:
         self.max_parallel = max_parallel
         self.run_dir = run_dir
         self.keep = keep
+        self.workflow_deadline: float | None = None
 
     def execute(self) -> WorkflowResult:
+        if self.plan.active_deadline_seconds is not None:
+            self.workflow_deadline = time.monotonic() + self.plan.active_deadline_seconds
         logger.info("running workflow entrypoint %r locally in %s", self.plan.entrypoint, self.run_dir)
         root = _Scope(self.plan.root, (), self.entry_inputs, workflow_status="Running")
         with ThreadPoolExecutor(max_workers=self.max_parallel, thread_name_prefix="hera-local") as pool:
             self._execute_scope(root, pool)
             tasks = root.ordered_results()
+            entrypoint_failed = any(task.phase in (Phase.FAILED, Phase.ERROR) for task in tasks.values())
+            entrypoint_failed = entrypoint_failed or self._workflow_deadline_expired()
+            workflow_status = Phase.FAILED.value if entrypoint_failed else Phase.SUCCEEDED.value
             if self.plan.on_exit is not None:
-                workflow_status = (
-                    Phase.FAILED.value
-                    if any(task.phase in (Phase.FAILED, Phase.ERROR) for task in tasks.values())
-                    else Phase.SUCCEEDED.value
-                )
                 on_exit = _Scope(self.plan.on_exit, ("onExit",), self.on_exit_inputs, workflow_status=workflow_status)
                 self._execute_scope(on_exit, pool)
                 tasks.update(on_exit.ordered_results())
 
         phase = (
             Phase.FAILED
-            if any(task.phase in (Phase.FAILED, Phase.ERROR) for task in tasks.values())
+            if entrypoint_failed or any(task.phase in (Phase.FAILED, Phase.ERROR) for task in tasks.values())
             else Phase.SUCCEEDED
         )
         logger.info("workflow %s", phase.value.lower())
@@ -440,6 +441,9 @@ class _Run:
             warnings=self._warnings(),
             run_dir=self.run_dir if self.keep else None,
         )
+
+    def _workflow_deadline_expired(self) -> bool:
+        return self.workflow_deadline is not None and time.monotonic() >= self.workflow_deadline
 
     def _execute_scope(self, scope: _Scope, pool: ThreadPoolExecutor) -> None:
         running: dict[Future[TaskResult], tuple[_Scope, str]] = {}
@@ -706,21 +710,39 @@ class _Run:
                 if "workflow.status" in context:
                     source_values["workflow.status"] = context["workflow.status"]
                 source = templating.substitute(script.source, source_values)
-            timeout_seconds = script.active_deadline_seconds
+            workflow_deadline_applies = self.workflow_deadline is not None and scope.workflow_status == "Running"
             run_with_timeout = getattr(self.executor, "run_with_timeout", None)
-            if timeout_seconds is not None and not callable(run_with_timeout):
+            if (script.active_deadline_seconds is not None or workflow_deadline_applies) and not callable(
+                run_with_timeout
+            ):
                 raise RuntimeError("executor does not support activeDeadlineSeconds; use SubprocessExecutor")
             retry_started = time.monotonic()
+            outcome = None
+            workflow_deadline_limited = False
+            deadline_expired_before_attempt = False
             for attempt in range(script.retry_limit + 1):
+                attempt_timeout_seconds = script.active_deadline_seconds
+                attempt_workflow_deadline_limited = False
+                if workflow_deadline_applies:
+                    assert self.workflow_deadline is not None
+                    remaining_seconds = int(self.workflow_deadline - time.monotonic())
+                    if remaining_seconds <= 0:
+                        workflow_deadline_limited = True
+                        deadline_expired_before_attempt = True
+                        break
+                    if attempt_timeout_seconds is None or remaining_seconds <= attempt_timeout_seconds:
+                        attempt_timeout_seconds = remaining_seconds
+                        attempt_workflow_deadline_limited = True
+                workflow_deadline_limited = attempt_workflow_deadline_limited
                 retry_error = None
                 try:
-                    if timeout_seconds is None:
+                    if attempt_timeout_seconds is None:
                         outcome = self.executor.run(source, self.run_dir.joinpath(*scope.path, node.name))
                     else:
                         outcome = run_with_timeout(
                             source,
                             self.run_dir.joinpath(*scope.path, node.name),
-                            timeout_seconds,
+                            attempt_timeout_seconds,
                         )
                 except Exception as error:
                     retry_error = error
@@ -731,6 +753,7 @@ class _Run:
                         (outcome.exit_code == 0 and not outcome.timed_out)
                         or attempt == script.retry_limit
                         or script.retry_policy == "OnError"
+                        or (outcome.timed_out and attempt_workflow_deadline_limited)
                     ):
                         break
                 backoff = script.retry_backoff
@@ -744,8 +767,22 @@ class _Run:
                     if retry_error is not None:
                         raise retry_error
                     break
+                if workflow_deadline_applies and self.workflow_deadline is not None:
+                    delay = min(delay, max(0.0, self.workflow_deadline - time.monotonic()))
                 if delay > 0:
                     time.sleep(delay)
+            if outcome is None:
+                return TaskResult(
+                    name=task_name,
+                    template=node.template,
+                    phase=Phase.FAILED,
+                    inputs=inputs,
+                    message=(
+                        f"workflow activeDeadlineSeconds {self.plan.active_deadline_seconds} "
+                        "expired before task start"
+                    ),
+                    duration_seconds=time.monotonic() - started,
+                )
         except Exception as error:  # an internal error, not a task failure
             logger.exception("task %r could not run", task_name)
             return TaskResult(
@@ -756,11 +793,14 @@ class _Run:
                 duration_seconds=time.monotonic() - started,
             )
         succeeded = outcome.exit_code == 0 and not outcome.timed_out
-        message = (
-            f"activeDeadlineSeconds {script.active_deadline_seconds} exceeded"
-            if outcome.timed_out
-            else None if succeeded else f"exit code {outcome.exit_code}"
-        )
+        if deadline_expired_before_attempt:
+            message = f"workflow activeDeadlineSeconds {self.plan.active_deadline_seconds} expired before retry"
+        elif outcome.timed_out and workflow_deadline_limited:
+            message = f"workflow activeDeadlineSeconds {self.plan.active_deadline_seconds} exceeded"
+        elif outcome.timed_out:
+            message = f"activeDeadlineSeconds {script.active_deadline_seconds} exceeded"
+        else:
+            message = None if succeeded else f"exit code {outcome.exit_code}"
         return TaskResult(
             name=task_name,
             template=node.template,

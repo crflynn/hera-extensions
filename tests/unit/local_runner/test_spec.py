@@ -5,6 +5,7 @@ from fixtures import workflows
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_template_timeout
+from fixtures.workflows import argo_workflow_timeout
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
@@ -73,6 +74,24 @@ def test_script_active_deadline_seconds_is_in_plan():
     assert plan is not None
     assert plan.scripts["sleep"].active_deadline_seconds == 1
 
+
+def test_workflow_active_deadline_seconds_is_in_plan():
+    plan, issues = build_plan(load_spec(argo_workflow_timeout.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.active_deadline_seconds == 2
+
+
+@pytest.mark.parametrize("value", [0, -1, True, "2", 2.5])
+def test_workflow_active_deadline_seconds_requires_a_positive_integer(value):
+    original = argo_workflow_timeout.workflow
+    manifest = {
+        **original,
+        "spec": {**original["spec"], "activeDeadlineSeconds": value},
+    }
+
+    assert "spec.activeDeadlineSeconds" in [issue.location for issue in plan_issues(manifest)]
 
 @pytest.mark.parametrize("value", [0, -1, True, "1", 1.5])
 def test_script_active_deadline_seconds_requires_a_positive_integer(value):
