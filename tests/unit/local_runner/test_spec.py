@@ -402,6 +402,20 @@ def test_steps_with_dynamic_sequence_count_uses_workflow_parameter():
     }
 
 
+def test_steps_with_dynamic_sequence_format_uses_workflow_parameter():
+    plan, issues = build_plan(load_spec(hera_dynamic_steps_with_sequence.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["format-param"]
+    assert node.with_sequence_format_parameter == "format"
+    assert node.with_sequence_spec == {
+        "count": "3",
+        "start": "2",
+        "format": "{{workflow.parameters.format}}",
+    }
+
+
 def test_steps_with_dynamic_sequence_workflow_parameter_must_be_declared():
     manifest = hera_dynamic_steps_with_sequence_parameter.workflow.to_dict()
     manifest["spec"]["arguments"]["parameters"] = []

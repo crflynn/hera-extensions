@@ -1080,6 +1080,7 @@ class _Checker:
                 with_sequence_sources: dict[Literal["count", "start", "end"], str] | None = None
                 with_sequence_parameters: dict[Literal["count", "start", "end"], str] | None = None
                 with_sequence_inputs: dict[Literal["count", "start", "end"], str] | None = None
+                with_sequence_format_parameter: str | None = None
                 with_param_from = None
                 with_param_input = None
                 with_param_parameter = None
@@ -1099,6 +1100,7 @@ class _Checker:
                     dynamic_sources = _dynamic_sequence_sources(sequence, prefix="steps")
                     dynamic_parameters = _dynamic_sequence_parameters(sequence)
                     dynamic_inputs = _dynamic_sequence_inputs(sequence)
+                    dynamic_format_parameter = _dynamic_workflow_parameter_source(sequence.get("format"))
                     if sum(source is not None for source in (dynamic_sources, dynamic_parameters, dynamic_inputs)) > 1:
                         self.issue(
                             f"{step_location}.withSequence",
@@ -1107,21 +1109,31 @@ class _Checker:
                         )
                         continue
                     dynamic_fields = set(dynamic_sources or dynamic_parameters or dynamic_inputs or ())
+                    if dynamic_format_parameter is not None and dynamic_fields:
+                        self.issue(
+                            f"{step_location}.withSequence",
+                            "dynamic format parameters cannot be combined with dynamic sequence bounds",
+                        )
+                        continue
                     if len(dynamic_fields) > 2:
                         self.issue(
                             f"{step_location}.withSequence",
                             "at most two dynamic sequence fields are supported from one source type",
                         )
                         continue
-                    if dynamic_fields:
+                    if dynamic_fields or dynamic_format_parameter is not None:
                         if dynamic_sources is not None:
                             with_sequence_sources = dynamic_sources
                         elif dynamic_parameters is not None:
                             with_sequence_parameters = dynamic_parameters
                         else:
                             with_sequence_inputs = dynamic_inputs
+                        if dynamic_format_parameter is not None:
+                            with_sequence_format_parameter = dynamic_format_parameter
                         with_sequence_spec = dict(sequence)
                         static_sequence = dict(sequence)
+                        if dynamic_format_parameter is not None:
+                            static_sequence["format"] = "%d"
                         for field in dynamic_fields:
                             if field == "count":
                                 static_sequence["count"] = "1"
@@ -1176,6 +1188,7 @@ class _Checker:
                         with_param_parameter=with_param_parameter,
                         with_sequence_parameters=with_sequence_parameters,
                         with_sequence_inputs=with_sequence_inputs,
+                        with_sequence_format_parameter=with_sequence_format_parameter,
                     )
                     current.add(expanded_name)
             previous = frozenset(current) if current else previous
