@@ -52,7 +52,6 @@ _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
     r"""\s*\{\{\s*(tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result)\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
-_DEPENDS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted))?|&&|\|\||[()]")
 _DEPENDS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted))?|&&|\|\||[()!]")
 
 
