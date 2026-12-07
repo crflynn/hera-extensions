@@ -463,7 +463,7 @@ class _Run:
                 context["item"] = templating.parameter_value(node.item)
                 if isinstance(node.item, dict):
                     for key, value in node.item.items():
-                        context[f"item.{key}"] = value
+                        context[f"item.{key}"] = templating.parameter_value(value)
             if node.when is not None:
                 result = context[node.when.reference]
                 matches = result == node.when.value

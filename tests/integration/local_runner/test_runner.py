@@ -169,6 +169,10 @@ def test_hera_maps_static_item_fields_to_script_arguments(executor):
     assert result.tasks["test-key-mapping[0]"].inputs == {"key_1": "value:1-1", "key_2": "value:2-1"}
     assert result.tasks["test-key-mapping[0]"].result == "value:1-1, value:2-1"
     assert result.tasks["test-key-mapping[3]"].result == "value:1-4, value:2-4"
+    assert result.tasks["test-scalar-key-mapping[0]"].inputs == {"count": "1", "active": "true", "ratio": "1.5"}
+    assert result.tasks["test-scalar-key-mapping[0]"].result == "1:True:1.5"
+    assert result.tasks["test-scalar-key-mapping[1]"].inputs == {"count": "2", "active": "false", "ratio": "2.25"}
+    assert result.tasks["test-scalar-key-mapping[1]"].result == "2:False:2.25"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

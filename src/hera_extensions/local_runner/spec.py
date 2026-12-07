@@ -56,6 +56,11 @@ _WHEN = re.compile(
 _DEPENDS_TOKEN = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
 )
+_ItemScalar = str | int | bool | float
+
+
+def _is_supported_item_scalar(value: Any) -> bool:
+    return isinstance(value, str) or type(value) in (int, bool) or (type(value) is float and math.isfinite(value))
 
 
 class _Frozen(BaseModel):
@@ -101,7 +106,7 @@ class Node(_Frozen):
     dependencies: frozenset[str]
     depends: tuple[DependsToken, ...] | None = None
     when: WhenCondition | None = None
-    item: str | int | bool | float | dict[str, str] | None = None
+    item: _ItemScalar | dict[str, _ItemScalar] | None = None
 
 
 class GraphTemplate(_Frozen):
@@ -527,22 +532,19 @@ class _Checker:
                 arguments = self.arguments(step.get("arguments", {}), f"{step_location}.arguments")
                 if "withItems" in step:
                     items = step["withItems"]
-                    scalar_items = isinstance(items, list) and all(
-                        isinstance(item, str)
-                        or type(item) in (int, bool)
-                        or (type(item) is float and math.isfinite(item))
-                        for item in items
-                    )
+                    scalar_items = isinstance(items, list) and all(_is_supported_item_scalar(item) for item in items)
                     object_items = isinstance(items, list) and all(
                         isinstance(item, Mapping)
-                        and all(isinstance(key, str) and isinstance(value, str) for key, value in item.items())
+                        and all(
+                            isinstance(key, str) and _is_supported_item_scalar(value) for key, value in item.items()
+                        )
                         for item in items
                     )
                     if not (scalar_items or object_items):
                         self.issue(
                             f"{step_location}.withItems",
-                            "only static lists of strings, integers, booleans, finite floats, or "
-                            "string-valued objects are supported",
+                            "only static lists of supported scalar values or objects with "
+                            "supported scalar fields are supported",
                         )
                         continue
                     expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
@@ -600,7 +602,7 @@ class _Checker:
         prefix: str | None,
         results: set[str],
         graph_nodes: set[str],
-        item: str | int | bool | float | dict[str, str] | None = None,
+        item: _ItemScalar | dict[str, _ItemScalar] | None = None,
     ) -> None:
         for reference in templating.references(text):
             if item is not None and reference == "item":
