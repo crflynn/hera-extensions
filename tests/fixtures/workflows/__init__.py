@@ -5,6 +5,7 @@ Each module defines `workflow` and documents the behavior that tests expect from
 """
 
 from fixtures.workflows import argo_exit_handler_dag
+from fixtures.workflows import argo_expression_variable_reference
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import argo_template_timeout_duration
@@ -65,6 +66,7 @@ from fixtures.workflows import unsupported_with_items
 from fixtures.workflows import workflow_parameters
 
 SUPPORTED = [
+    argo_expression_variable_reference,
     argo_exit_handler_dag,
     argo_retry_backoff,
     argo_template_timeout,

@@ -5,6 +5,7 @@ import socket
 
 import pytest
 from fixtures.workflows import argo_exit_handler_dag
+from fixtures.workflows import argo_expression_variable_reference
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import argo_template_timeout_duration
@@ -201,6 +202,14 @@ def test_argo_workflow_status_is_interpolated_in_entrypoint_task_arguments(execu
     assert result.tasks["dag-status"].result == "Running"
     assert result.tasks["steps-status.step-status"].result == "Running"
 
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_argo_direct_expression_variable_reference_runs(executor):
+    result = run(argo_expression_variable_reference.workflow, executor=executor)
+
+    assert result.succeeded
+    assert result.tasks["emit"].result == "hello"
 
 
 def test_argo_template_timeout_terminates_subprocess():

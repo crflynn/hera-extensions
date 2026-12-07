@@ -3,6 +3,7 @@ import pkgutil
 import pytest
 from fixtures import workflows
 from fixtures.workflows import argo_exit_handler_dag
+from fixtures.workflows import argo_expression_variable_reference
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_template_timeout
 from fixtures.workflows import argo_template_timeout_duration
@@ -613,6 +614,33 @@ def test_argo_workflow_status_is_allowed_in_entrypoint_task_arguments():
     assert plan is not None
     assert plan.root.nodes["dag-status"].arguments["status"] == "{{workflow.status}}"
     assert plan.graphs["nested-steps"].nodes["step-status"].arguments["status"] == "{{workflow.status}}"
+
+
+def test_argo_direct_expression_variable_references_are_supported():
+    plan, issues = build_plan(load_spec(argo_expression_variable_reference.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.root.nodes["emit"].arguments["message"] == "{{=workflow.parameters.message}}"
+    assert plan.scripts["print-message"].source == "print('{{=inputs.parameters.message}}')"
+
+
+def test_computed_expression_tags_are_rejected():
+    original = argo_expression_variable_reference.workflow
+    spec = dict(original["spec"])
+    templates = []
+    for template in spec["templates"]:
+        if template["name"] == "main":
+            template = dict(template)
+            task = dict(template["dag"]["tasks"][0])
+            task["arguments"] = {
+                "parameters": [{"name": "message", "value": "{{=workflow.parameters.message + '!'}}"}]
+            }
+            template["dag"] = {**template["dag"], "tasks": [task]}
+        templates.append(template)
+    manifest = {**original, "spec": {**spec, "templates": templates}}
+
+    assert any("only direct variable-reference expression tags" in issue.message for issue in plan_issues(manifest))
 
 
 def test_steps_with_dynamic_sequence_count_uses_workflow_parameter():

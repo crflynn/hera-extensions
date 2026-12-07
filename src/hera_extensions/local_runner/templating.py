@@ -5,9 +5,10 @@
 - `workflow.parameters.<name>`
 - `tasks.<name>.outputs.result` in DAG templates
 - `steps.<name>.outputs.result` in Steps templates
-- `workflow.status` in inline Script sources, DAG/Steps `when` conditions, and onExit graph task arguments
+- `workflow.status` in inline Script sources, DAG/Steps `when` conditions, and graph task arguments
+- direct variable-reference expression tags in inline Script sources and graph task arguments
 
-Expression tags (`{{=...}}`) and all other variables are not supported.
+Other expression tags and all other variables are not supported.
 """
 
 from __future__ import annotations
@@ -22,6 +23,14 @@ _INPUT = re.compile(rf"inputs\.parameters\.({_NAME})")
 _WORKFLOW = re.compile(rf"workflow\.parameters\.({_NAME})")
 _RESULT = re.compile(rf"(tasks|steps)\.({_NAME})\.outputs\.result")
 
+_EXPRESSION_IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
+_DIRECT_EXPRESSION_REFERENCE = re.compile(
+    rf"(?:inputs\.parameters\.{_EXPRESSION_IDENTIFIER}|"
+    rf"workflow\.parameters\.{_EXPRESSION_IDENTIFIER}|workflow\.status|"
+    rf"(?:tasks|steps)\.{_EXPRESSION_IDENTIFIER}\.outputs\.result|"
+    rf"item(?:\.{_EXPRESSION_IDENTIFIER})?)"
+)
+
 
 class TemplateError(Exception):
     """A `{{...}}` reference cannot be resolved."""
@@ -35,6 +44,14 @@ def parameter_value(value: object) -> str:
 def references(text: str) -> list[str]:
     """Return the stripped contents of every `{{...}}` tag in `text`."""
     return [match.group(1).strip() for match in _TAG.finditer(text)]
+
+
+def direct_expression_reference(reference: str) -> str | None:
+    """Return a directly referenced variable in a supported expression tag."""
+    if not reference.startswith("="):
+        return None
+    expression = reference[1:].strip()
+    return expression if _DIRECT_EXPRESSION_REFERENCE.fullmatch(expression) else None
 
 
 def classify(reference: str) -> tuple[str, str] | tuple[str, str, str] | None:
@@ -56,6 +73,11 @@ def substitute(text: str, values: Mapping[str, str]) -> str:
 
     def replace(match: re.Match[str]) -> str:
         reference = match.group(1).strip()
+        if reference.startswith("="):
+            direct_reference = direct_expression_reference(reference)
+            if direct_reference is None:
+                raise TemplateError(f"unsupported expression tag {{{{{reference}}}}}")
+            reference = direct_reference
         try:
             return values[reference]
         except KeyError:

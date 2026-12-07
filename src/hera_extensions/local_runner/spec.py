@@ -1421,6 +1421,18 @@ class _Checker:
         allow_dynamic_item: bool = False,
     ) -> None:
         for reference in templating.references(text):
+            if reference.startswith("="):
+                direct_reference = templating.direct_expression_reference(reference)
+                if direct_reference is None or not (
+                    location.endswith(".source") or "arguments.parameters[" in location
+                ):
+                    self.issue(
+                        location,
+                        "only direct variable-reference expression tags in inline Script sources and "
+                        "graph task arguments are supported",
+                    )
+                    continue
+                reference = direct_reference
             if (item is not None or allow_dynamic_item) and reference == "item":
                 continue
             if reference.startswith("item."):
@@ -1433,9 +1445,6 @@ class _Checker:
                     self.issue(location, f"{{{{{reference}}}}} refers to an undeclared item field")
                 else:
                     self.issue(location, f"{{{{{reference}}}}} requires an object fan-out item")
-                continue
-            if reference.startswith("="):
-                self.issue(location, f"expression tag {{{{{reference}}}}} is not supported yet")
                 continue
             if reference == "workflow.status":
                 graph_argument = "arguments.parameters[" in location
