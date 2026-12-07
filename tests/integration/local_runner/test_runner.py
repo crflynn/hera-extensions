@@ -11,6 +11,7 @@ from fixtures.workflows import dag_parallel_tasks
 from fixtures.workflows import dag_task_failure
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_complex_deps
+from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_diamond
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
@@ -229,6 +230,19 @@ def test_hera_static_dag_with_sequence_expands_bounds_and_format(executor):
     assert result.tasks["t3[0]"].result == "2020-05-01"
     assert result.tasks["t3[2]"].result == "2020-05-03"
     assert result.tasks["finish"].result == "done"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_dag_fanout_any_succeeded_and_all_failed(executor):
+    result = run(hera_dag_fanout_statuses.workflow, executor=executor, max_parallel=1)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["some-succeed[0]"].phase is Phase.FAILED
+    assert result.tasks["some-succeed[1]"].phase is Phase.SUCCEEDED
+    assert result.tasks["all-fail[0]"].phase is Phase.FAILED
+    assert result.tasks["all-fail[1]"].phase is Phase.FAILED
+    assert result.tasks["any-succeeded"].result == "any succeeded"
+    assert result.tasks["all-failed"].result == "all failed"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

@@ -6,6 +6,7 @@ from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_task_results
+from fixtures.workflows import hera_dag_fanout_statuses
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
@@ -240,7 +241,22 @@ def test_dag_fanout_rejects_non_success_status_dependencies():
 
     issues = plan_issues(manifest)
 
-    assert any("DAG fan-out dependencies support only .Succeeded status" in issue.message for issue in issues)
+    assert any(
+        "DAG fan-out dependencies support only .Succeeded, .AnySucceeded, or .AllFailed" in issue.message
+        for issue in issues
+    )
+
+
+@pytest.mark.parametrize("status", ["AnySucceeded", "AllFailed"])
+def test_fanout_statuses_require_a_fanout_task(status):
+    manifest = hera_dag_fanout_statuses.workflow.to_dict()
+    dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
+    task = next(task for task in dag["dag"]["tasks"] if task["name"] == "any-succeeded")
+    task["depends"] = f"generate.{status}"
+
+    issues = plan_issues(manifest)
+
+    assert any(f".{status} is only supported for DAG fan-out tasks" in issue.message for issue in issues)
 
 
 def test_dag_with_sequence_rejects_dynamic_bounds():

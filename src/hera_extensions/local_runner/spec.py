@@ -64,9 +64,10 @@ _WHEN = re.compile(
     r"""\s*\{\{\s*((?:tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
 _DEPENDS_TOKEN = re.compile(
-    r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
+    r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:AnySucceeded|AllFailed|Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
 )
 _ItemScalar = str | int | bool | float
+_DependsPhase = Literal["Succeeded", "Failed", "Skipped", "Omitted", "Errored", "AnySucceeded", "AllFailed"]
 _MAX_STATIC_SEQUENCE_ITEMS = 10_000
 _MAX_SEQUENCE_INTEGER = 2**63 - 1
 _SEQUENCE_INTEGER = re.compile(r"[0-9]+\Z")
@@ -132,7 +133,7 @@ class DependsToken(_Frozen):
 
     kind: Literal["status", "and", "or", "not"]
     task: str | None = None
-    phase: Literal["Succeeded", "Failed", "Skipped", "Omitted", "Errored"] | None = None
+    phase: _DependsPhase | None = None
 
 
 class Node(_Frozen):
@@ -292,16 +293,28 @@ class _Checker:
     ) -> tuple[DependsToken, ...] | None:
         expanded: list[DependsToken] = []
         for token in tokens:
-            if token.kind != "status" or token.task not in fanout_names:
+            if token.kind != "status" or token.task is None:
                 expanded.append(token)
                 continue
-            if token.phase != "Succeeded":
-                self.issue(location, "DAG fan-out dependencies support only .Succeeded status")
+            if token.task not in fanout_names:
+                if token.phase in ("AnySucceeded", "AllFailed"):
+                    self.issue(location, f".{token.phase} is only supported for DAG fan-out tasks")
+                    return None
+                expanded.append(token)
+                continue
+            if token.phase == "Succeeded":
+                phase, operator = "Succeeded", "and"
+            elif token.phase == "AnySucceeded":
+                phase, operator = "Succeeded", "or"
+            elif token.phase == "AllFailed":
+                phase, operator = "Failed", "and"
+            else:
+                self.issue(location, "DAG fan-out dependencies support only .Succeeded, .AnySucceeded, or .AllFailed")
                 return None
             for index, name in enumerate(expanded_names[token.task]):
-                expanded.append(DependsToken(kind="status", task=name, phase="Succeeded"))
+                expanded.append(DependsToken(kind="status", task=name, phase=phase))
                 if index:
-                    expanded.append(DependsToken(kind="and"))
+                    expanded.append(DependsToken(kind=operator))
         return tuple(expanded)
 
     def check(self, manifest: Mapping[str, Any]) -> Plan | None:
@@ -653,8 +666,8 @@ class _Checker:
                     self.issue(
                         f"{task_location}.depends",
                         f"unsupported depends expression {task['depends']!r};"
-                        " supported terms are task names, .Succeeded, .Failed, .Skipped, and .Omitted,"
-                        " joined with &&, ||, and parentheses",
+                        " supported terms are task names, .Succeeded, .Failed, .Skipped, .Omitted, .Errored,"
+                        " .AnySucceeded, and .AllFailed, joined with &&, ||, and parentheses",
                     )
                 else:
                     raw_dependencies.update(
@@ -863,9 +876,7 @@ def _parse_depends(expression: Any) -> tuple[DependsToken, ...] | None:
         task, separator, phase = token.partition(".")
         if not _TASK_NAME.fullmatch(task):
             return None
-        status: Literal["Succeeded", "Failed", "Skipped", "Omitted", "Errored"] = (
-            cast(Literal["Succeeded", "Failed", "Skipped", "Omitted", "Errored"], phase) if separator else "Succeeded"
-        )
+        status: _DependsPhase = cast(_DependsPhase, phase) if separator else "Succeeded"
         result = [DependsToken(kind="status", task=task, phase=status)]
         if negated:
             result.append(DependsToken(kind="not"))
