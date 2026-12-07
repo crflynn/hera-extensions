@@ -22,6 +22,7 @@ from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
+from fixtures.workflows import hera_retry_strategy
 from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
 from fixtures.workflows import hera_static_dag_with_sequence
@@ -333,6 +334,15 @@ def test_hera_steps_when_conditions_skip_only_non_matching_steps(executor):
     assert result.tasks["item-branch[0]"].result == "heads"
     assert result.tasks["item-branch[1]"].phase is Phase.SKIPPED
     assert result.tasks["finish"].result == "done"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_script_retry_strategy_reports_final_failure(executor):
+    result = run(hera_retry_strategy.workflow, executor=executor)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["retry-script"].phase is Phase.FAILED
+    assert result.tasks["retry-script"].exit_code == 1
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

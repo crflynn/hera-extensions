@@ -41,6 +41,8 @@ _TEMPLATE_TYPES = {
 _SUPPORTED_TYPES = {"dag", "script", "steps"}
 _TEMPLATE_KEYS = {"name", "inputs"}
 _SCRIPT_KEYS = {"image", "command", "source", "args"}
+_RETRY_STRATEGY_KEYS = {"limit"}
+_MAX_RETRY_LIMIT = 10
 _PYTHON_COMMANDS = (["python"], ["python3"])
 _INPUTS_KEYS = {"parameters"}
 _INPUT_PARAMETER_KEYS = {"name", "value", "default", "description"}
@@ -102,6 +104,18 @@ def _sequence_integer(value: Any) -> int | None:
     except ValueError:
         return None
     return parsed if parsed <= _MAX_SEQUENCE_INTEGER else None
+
+
+def _retry_limit(value: Any) -> int | None:
+    if type(value) is int:
+        return value if 0 <= value <= _MAX_RETRY_LIMIT else None
+    if not isinstance(value, str) or not value.isdecimal():
+        return None
+    try:
+        parsed = int(value)
+    except ValueError:
+        return None
+    return parsed if parsed <= _MAX_RETRY_LIMIT else None
 
 
 class _SequenceError(ValueError):
@@ -171,6 +185,7 @@ class ScriptTemplate(_Frozen):
     image: str | None
     source: str
     inputs: tuple[InputParameter, ...]
+    retry_limit: int = 0
     entrypoint: str | None = None
     """`<module>:<function>` for a Hera runner-constructor script; `None` for an inline script."""
 
@@ -568,6 +583,8 @@ class _Checker:
         else:
             kind = cast(Literal["dag", "steps", "script"], types[0])
             allowed = _TEMPLATE_KEYS | {kind} | ({"failFast"} if kind == "dag" else set())
+            if kind == "script":
+                allowed.add("retryStrategy")
             self.keys(template, allowed, location)
         self.kinds[name] = kind
         return kind
@@ -597,6 +614,17 @@ class _Checker:
     def check_script(self, name: str) -> ScriptTemplate | None:
         template = self.templates[name]
         location = f"spec.templates[{name}]"
+        retry_limit = 0
+        if "retryStrategy" in template:
+            retry_strategy = self.keys(template["retryStrategy"], _RETRY_STRATEGY_KEYS, f"{location}.retryStrategy")
+            parsed_retry_limit = _retry_limit(retry_strategy.get("limit", 0))
+            if parsed_retry_limit is None:
+                self.issue(
+                    f"{location}.retryStrategy.limit",
+                    f"expected a non-negative integer no greater than {_MAX_RETRY_LIMIT}",
+                )
+            else:
+                retry_limit = parsed_retry_limit
         script = self.keys(template["script"], _SCRIPT_KEYS, f"{location}.script")
         inputs = self.inputs(template, location)
         command = script.get("command", ["python"])
@@ -607,7 +635,7 @@ class _Checker:
             self.issue(f"{location}.script.source", "script has no source")
             return None
         if "args" in script:
-            return self.runner_script(name, script, source, inputs)
+            return self.runner_script(name, script, source, inputs, retry_limit)
         try:
             compile(source, f"<template {name}>", "exec")
         except SyntaxError as error:
@@ -626,10 +654,12 @@ class _Checker:
             results=set(),
             graph_nodes=set(),
         )
-        return ScriptTemplate(name=name, image=script.get("image"), source=source, inputs=inputs)
+        return ScriptTemplate(
+            name=name, image=script.get("image"), source=source, inputs=inputs, retry_limit=retry_limit
+        )
 
     def runner_script(
-        self, name: str, script: dict[str, Any], source: str, inputs: tuple[InputParameter, ...]
+        self, name: str, script: dict[str, Any], source: str, inputs: tuple[InputParameter, ...], retry_limit: int
     ) -> ScriptTemplate | None:
         """Check a script made by Hera's runner constructor, the only form with `args` that can run locally."""
         location = f"spec.templates[{name}].script"
@@ -644,7 +674,14 @@ class _Checker:
         if source.strip() != constructors.RUNNER_SOURCE:
             self.issue(f"{location}.source", f"a Hera runner script must have source {constructors.RUNNER_SOURCE!r}")
             return None
-        return ScriptTemplate(name=name, image=script.get("image"), source=source, inputs=inputs, entrypoint=entrypoint)
+        return ScriptTemplate(
+            name=name,
+            image=script.get("image"),
+            source=source,
+            inputs=inputs,
+            entrypoint=entrypoint,
+            retry_limit=retry_limit,
+        )
 
     def arguments(self, value: Any, location: str) -> dict[str, str]:
         arguments = self.keys(value, _ARGUMENTS_KEYS, location)

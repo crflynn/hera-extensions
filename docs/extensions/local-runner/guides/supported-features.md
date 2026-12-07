@@ -28,6 +28,7 @@ It never ignores a field without telling you.
 | Steps `withParam` over literal JSON arrays of supported values or a prior step's JSON-array result with at most 10,000 supported items | Supported subset |
 | DAG fan-out `depends` for `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, or `.Errored` | Supported subset |
 | DAG fan-out `when` comparisons on `{{item}}` or `{{item.<field>}}` using `==` or `!=` | Supported subset |
+| Script template `retryStrategy.limit` up to 10 retries after nonzero exits; no backoff, executor errors are not retried | Supported subset |
 | DAG `depends` statuses other than `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored`; dynamic DAG `withSequence` formats, multiple dynamic bounds, or bound sources other than an ancestor task result; dynamic Steps `withItems` or `withParam` sources other than a prior step result, multiple dynamic `withSequence` fields, or bound sources other than a prior step result; expression tags (`{{=...}}`); other `when` sources or forms | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |

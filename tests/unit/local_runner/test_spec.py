@@ -14,6 +14,7 @@ from fixtures.workflows import hera_dynamic_steps_with_param
 from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
 from fixtures.workflows import hera_item_field_mapping
+from fixtures.workflows import hera_retry_strategy
 from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
 from fixtures.workflows import hera_static_dag_with_sequence
@@ -157,6 +158,24 @@ def test_when_supports_not_equal_comparison():
     assert issues == []
     assert plan is not None
     assert plan.graphs["branch"].nodes["not-tails"].when.operator == "!="
+
+
+def test_script_retry_strategy_limit_is_supported_and_bounded():
+    plan, issues = build_plan(load_spec(hera_retry_strategy.workflow))
+
+    assert issues == []
+    assert plan is not None
+    assert plan.scripts["retry-script"].retry_limit == 1
+
+
+def test_script_retry_strategy_rejects_limits_over_ten():
+    manifest = hera_retry_strategy.workflow.to_dict()
+    script_template = template(manifest, "retry-script")
+    script_template["retryStrategy"]["limit"] = "11"
+
+    issues = plan_issues(manifest)
+
+    assert any(issue.location.endswith(".retryStrategy.limit") for issue in issues)
 
 
 def test_steps_when_supports_prior_step_results_inputs_workflow_parameters_and_items():

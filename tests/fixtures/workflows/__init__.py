@@ -22,6 +22,7 @@ from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
+from fixtures.workflows import hera_retry_strategy
 from fixtures.workflows import hera_static_dag_fanout
 from fixtures.workflows import hera_static_dag_with_items
 from fixtures.workflows import hera_static_dag_with_sequence
@@ -69,6 +70,7 @@ SUPPORTED = [
     hera_diamond,
     hera_nested_dag,
     hera_nested_steps,
+    hera_retry_strategy,
     hera_static_dag_fanout,
     hera_static_dag_with_items,
     hera_static_dag_with_sequence,

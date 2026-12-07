@@ -19,6 +19,7 @@ from fixtures.workflows import hera_dynamic_dag_with_sequence_bounds
 from fixtures.workflows import hera_dynamic_steps_with_param
 from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
+from fixtures.workflows import hera_retry_strategy
 from fixtures.workflows import inline_script_return
 from fixtures.workflows import nested_dag
 from fixtures.workflows import nested_failure
@@ -89,6 +90,18 @@ class OutputExecutor(FakeExecutor):
         return ProcessOutcome(exit_code=outcome.exit_code, stdout=self.outputs[task_dir.name], stderr=outcome.stderr)
 
 
+class RetryExecutor(FakeExecutor):
+    """Return a deterministic exit-code sequence for one retrying script."""
+
+    def __init__(self, exit_codes: list[int]):
+        super().__init__()
+        self.retry_exit_codes = iter(exit_codes)
+
+    def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+        super().run(source, task_dir)
+        return ProcessOutcome(exit_code=next(self.retry_exit_codes), stdout="attempt output\n", stderr="")
+
+
 def test_dependencies_start_after_prerequisites():
     fake = FakeExecutor()
     result = run(dag_fan_in.workflow, executor=fake)
@@ -137,6 +150,34 @@ class ErrorOnTaskExecutor(FakeExecutor):
         if task_dir.name == "b":
             raise RuntimeError("executor could not start task")
         return super().run(source, task_dir)
+
+
+@pytest.mark.parametrize(
+    ("exit_codes", "phase"),
+    [([1, 0], Phase.SUCCEEDED), ([1, 1], Phase.FAILED)],
+)
+def test_script_retry_limit_retries_failed_processes_only(exit_codes, phase):
+    executor = RetryExecutor(exit_codes)
+
+    result = run(hera_retry_strategy.workflow, executor=executor)
+
+    assert result.tasks["retry-script"].phase is phase
+    assert executor.started == ["retry-script", "retry-script"]
+    if phase is Phase.SUCCEEDED:
+        assert result.tasks["retry-script"].result == "attempt output"
+
+
+def test_script_retry_limit_does_not_retry_executor_errors():
+    class ErrorExecutor(FakeExecutor):
+        def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+            self.started.append(task_dir.name)
+            raise RuntimeError("executor error")
+
+    executor = ErrorExecutor()
+    result = run(hera_retry_strategy.workflow, executor=executor)
+
+    assert result.tasks["retry-script"].phase is Phase.ERROR
+    assert executor.started == ["retry-script"]
 
 
 class ErrorOnFanoutItemsExecutor(FakeExecutor):

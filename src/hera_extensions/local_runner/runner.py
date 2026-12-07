@@ -613,7 +613,10 @@ class _Run:
                 source_values = {f"inputs.parameters.{name}": value for name, value in inputs.items()}
                 source_values.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})
                 source = templating.substitute(script.source, source_values)
-            outcome = self.executor.run(source, self.run_dir.joinpath(*scope.path, node.name))
+            for attempt in range(script.retry_limit + 1):
+                outcome = self.executor.run(source, self.run_dir.joinpath(*scope.path, node.name))
+                if outcome.exit_code == 0 or attempt == script.retry_limit:
+                    break
         except Exception as error:  # an internal error, not a task failure
             logger.exception("task %r could not run", task_name)
             return TaskResult(
