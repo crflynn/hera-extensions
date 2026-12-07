@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_parallel_tasks
@@ -165,6 +166,35 @@ def test_script_retry_limit_retries_failed_processes_only(exit_codes, phase):
     assert executor.started == ["retry-script", "retry-script"]
     if phase is Phase.SUCCEEDED:
         assert result.tasks["retry-script"].result == "attempt output"
+
+
+def test_script_retry_backoff_uses_exponential_delays_capped_by_argo_limit(monkeypatch):
+    delays = []
+    monkeypatch.setattr("hera_extensions.local_runner.runner.time.sleep", delays.append)
+    executor = RetryExecutor([1, 1, 0])
+
+    result = run(argo_retry_backoff.workflow, executor=executor)
+
+    assert result.succeeded
+    assert executor.started == ["retry-script", "retry-script", "retry-script"]
+    assert [delay for delay in delays if delay > 0] == pytest.approx([0.001, 0.0015])
+
+
+def test_script_retry_backoff_max_duration_stops_retrying_before_deadline(monkeypatch):
+    delays = []
+    monkeypatch.setattr("hera_extensions.local_runner.runner.time.sleep", delays.append)
+    manifest = argo_retry_backoff.workflow.to_dict()
+    script_template = next(
+        template for template in manifest["spec"]["templates"] if template.get("name") == "retry-script"
+    )
+    script_template["retryStrategy"]["backoff"].update(duration="2s", cap="2s", maxDuration="1s")
+    executor = RetryExecutor([1, 0])
+
+    result = run(manifest, executor=executor)
+
+    assert result.tasks["retry-script"].phase is Phase.FAILED
+    assert executor.started == ["retry-script"]
+    assert not [delay for delay in delays if delay > 0]
 
 
 def test_script_retry_limit_does_not_retry_executor_errors():

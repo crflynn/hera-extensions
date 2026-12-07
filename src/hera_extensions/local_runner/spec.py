@@ -41,8 +41,22 @@ _TEMPLATE_TYPES = {
 _SUPPORTED_TYPES = {"dag", "script", "steps"}
 _TEMPLATE_KEYS = {"name", "inputs"}
 _SCRIPT_KEYS = {"image", "command", "source", "args"}
-_RETRY_STRATEGY_KEYS = {"limit"}
+_RETRY_STRATEGY_KEYS = {"limit", "backoff"}
+_RETRY_BACKOFF_KEYS = {"duration", "factor", "cap", "maxDuration"}
 _MAX_RETRY_LIMIT = 10
+_MAX_RETRY_FACTOR = 2**31 - 1
+_MAX_RETRY_DURATION_SECONDS = (2**63 - 1) / 1_000_000_000
+_RETRY_DURATION_PART = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ns|us|µs|μs|ms|s|m|h)")
+_RETRY_DURATION_UNIT_SECONDS = {
+    "ns": 1e-9,
+    "us": 1e-6,
+    "µs": 1e-6,
+    "μs": 1e-6,
+    "ms": 1e-3,
+    "s": 1,
+    "m": 60,
+    "h": 3600,
+}
 _PYTHON_COMMANDS = (["python"], ["python3"])
 _INPUTS_KEYS = {"parameters"}
 _INPUT_PARAMETER_KEYS = {"name", "value", "default", "description"}
@@ -120,6 +134,46 @@ def _retry_limit(value: Any) -> int | None:
     return parsed if parsed <= _MAX_RETRY_LIMIT else None
 
 
+def _retry_factor(value: Any) -> int | None:
+    if type(value) is int:
+        parsed = value
+    elif isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+        try:
+            parsed = int(value)
+        except ValueError:
+            return None
+    else:
+        return None
+    return parsed if 0 <= parsed <= _MAX_RETRY_FACTOR else None
+
+
+def _retry_duration_seconds(value: Any) -> float | None:
+    if not isinstance(value, str) or not value:
+        return None
+    if _SEQUENCE_INTEGER.fullmatch(value):
+        try:
+            seconds = float(int(value))
+        except (OverflowError, ValueError):
+            return None
+        return seconds if math.isfinite(seconds) and seconds <= _MAX_RETRY_DURATION_SECONDS else None
+
+    position = 0
+    seconds = 0.0
+    while position < len(value):
+        match = _RETRY_DURATION_PART.match(value, position)
+        if match is None:
+            return None
+        try:
+            part = float(match.group(1)) * _RETRY_DURATION_UNIT_SECONDS[match.group(2)]
+        except (OverflowError, ValueError):
+            return None
+        seconds += part
+        if not math.isfinite(seconds) or seconds > _MAX_RETRY_DURATION_SECONDS:
+            return None
+        position = match.end()
+    return seconds
+
+
 class _SequenceError(ValueError):
     def __init__(self, message: str, *, field: str | None = None) -> None:
         super().__init__(message)
@@ -182,11 +236,19 @@ class InputParameter(_Frozen):
     default: str | None
 
 
+class RetryBackoff(_Frozen):
+    duration_seconds: float
+    factor: int
+    cap_seconds: float | None
+    max_duration_seconds: float | None
+
+
 class ScriptTemplate(_Frozen):
     name: str
     image: str | None
     source: str
     inputs: tuple[InputParameter, ...]
+    retry_backoff: RetryBackoff | None = None
     retry_limit: int = 0
     entrypoint: str | None = None
     """`<module>:<function>` for a Hera runner-constructor script; `None` for an inline script."""
@@ -741,6 +803,7 @@ class _Checker:
         template = self.templates[name]
         location = f"spec.templates[{name}]"
         retry_limit = 0
+        retry_backoff = None
         if "retryStrategy" in template:
             retry_strategy = self.keys(template["retryStrategy"], _RETRY_STRATEGY_KEYS, f"{location}.retryStrategy")
             parsed_retry_limit = _retry_limit(retry_strategy.get("limit", 0))
@@ -751,6 +814,32 @@ class _Checker:
                 )
             else:
                 retry_limit = parsed_retry_limit
+            if "backoff" in retry_strategy:
+                backoff_location = f"{location}.retryStrategy.backoff"
+                raw_backoff = self.keys(retry_strategy["backoff"], _RETRY_BACKOFF_KEYS, backoff_location)
+                duration = _retry_duration_seconds(raw_backoff.get("duration"))
+                factor = _retry_factor(raw_backoff.get("factor", 1))
+                cap = _retry_duration_seconds(raw_backoff["cap"]) if "cap" in raw_backoff else None
+                max_duration = (
+                    _retry_duration_seconds(raw_backoff["maxDuration"]) if "maxDuration" in raw_backoff else None
+                )
+                if duration is None:
+                    self.issue(f"{backoff_location}.duration", "expected a non-negative Argo duration string")
+                if factor is None:
+                    self.issue(f"{backoff_location}.factor", "expected a non-negative 32-bit integer")
+                if "cap" in raw_backoff and cap is None:
+                    self.issue(f"{backoff_location}.cap", "expected a non-negative Argo duration string")
+                if "maxDuration" in raw_backoff and max_duration is None:
+                    self.issue(f"{backoff_location}.maxDuration", "expected a non-negative Argo duration string")
+                if cap is None and max_duration is None:
+                    self.issue(backoff_location, "specify cap or maxDuration to bound retry delays")
+                if duration is not None and factor is not None and (cap is not None or max_duration is not None):
+                    retry_backoff = RetryBackoff(
+                        duration_seconds=duration,
+                        factor=max(1, factor),
+                        cap_seconds=cap,
+                        max_duration_seconds=max_duration,
+                    )
         script = self.keys(template["script"], _SCRIPT_KEYS, f"{location}.script")
         inputs = self.inputs(template, location)
         command = script.get("command", ["python"])
@@ -761,7 +850,7 @@ class _Checker:
             self.issue(f"{location}.script.source", "script has no source")
             return None
         if "args" in script:
-            return self.runner_script(name, script, source, inputs, retry_limit)
+            return self.runner_script(name, script, source, inputs, retry_limit, retry_backoff)
         try:
             compile(source, f"<template {name}>", "exec")
         except SyntaxError as error:
@@ -781,11 +870,22 @@ class _Checker:
             graph_nodes=set(),
         )
         return ScriptTemplate(
-            name=name, image=script.get("image"), source=source, inputs=inputs, retry_limit=retry_limit
+            name=name,
+            image=script.get("image"),
+            source=source,
+            inputs=inputs,
+            retry_limit=retry_limit,
+            retry_backoff=retry_backoff,
         )
 
     def runner_script(
-        self, name: str, script: dict[str, Any], source: str, inputs: tuple[InputParameter, ...], retry_limit: int
+        self,
+        name: str,
+        script: dict[str, Any],
+        source: str,
+        inputs: tuple[InputParameter, ...],
+        retry_limit: int,
+        retry_backoff: RetryBackoff | None,
     ) -> ScriptTemplate | None:
         """Check a script made by Hera's runner constructor, the only form with `args` that can run locally."""
         location = f"spec.templates[{name}].script"
@@ -807,6 +907,7 @@ class _Checker:
             inputs=inputs,
             entrypoint=entrypoint,
             retry_limit=retry_limit,
+            retry_backoff=retry_backoff,
         )
 
     def arguments(self, value: Any, location: str) -> dict[str, str]:

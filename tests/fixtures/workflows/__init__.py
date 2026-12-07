@@ -4,6 +4,7 @@ Each module defines `workflow` and documents the behavior that tests expect from
 `SUPPORTED` lists modules that the runner accepts; `UNSUPPORTED` lists modules it rejects before running.
 """
 
+from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
@@ -59,6 +60,7 @@ from fixtures.workflows import unsupported_with_items
 from fixtures.workflows import workflow_parameters
 
 SUPPORTED = [
+    argo_retry_backoff,
     dag_dependencies_list,
     dag_fail_fast_disabled,
     dag_fan_in,

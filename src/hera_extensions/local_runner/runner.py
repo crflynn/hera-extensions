@@ -29,6 +29,7 @@ from hera_extensions.local_runner.results import WorkflowResult
 from hera_extensions.local_runner.spec import GraphTemplate
 from hera_extensions.local_runner.spec import Node
 from hera_extensions.local_runner.spec import Plan
+from hera_extensions.local_runner.spec import RetryBackoff
 from hera_extensions.local_runner.spec import _is_supported_item_list
 from hera_extensions.local_runner.spec import _sequence_items
 from hera_extensions.local_runner.spec import _SequenceError
@@ -43,6 +44,17 @@ DEFAULT_MAX_PARALLEL = 4
 MAX_RESULT_BYTES = 256 * 1024
 """Argo keeps at most the last 256 kB of a script's stdout as `outputs.result`."""
 MAX_DYNAMIC_FANOUT_ITEMS = 10_000
+
+
+def _retry_backoff_delay(backoff: RetryBackoff, attempts: int) -> float:
+    delay = backoff.duration_seconds
+    for _ in range(attempts - 1):
+        delay *= backoff.factor
+        if backoff.cap_seconds is not None and delay >= backoff.cap_seconds:
+            return backoff.cap_seconds
+    if backoff.cap_seconds is not None:
+        return min(delay, backoff.cap_seconds)
+    return delay
 
 
 def validate(workflow: Any, *, validation: ValidationSettings | None = None) -> list[Issue]:
@@ -691,10 +703,22 @@ class _Run:
                 source_values = {f"inputs.parameters.{name}": value for name, value in inputs.items()}
                 source_values.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})
                 source = templating.substitute(script.source, source_values)
+            retry_started = time.monotonic()
             for attempt in range(script.retry_limit + 1):
                 outcome = self.executor.run(source, self.run_dir.joinpath(*scope.path, node.name))
                 if outcome.exit_code == 0 or attempt == script.retry_limit:
                     break
+                backoff = script.retry_backoff
+                if backoff is None:
+                    continue
+                delay = _retry_backoff_delay(backoff, attempt + 1)
+                if (
+                    backoff.max_duration_seconds is not None
+                    and time.monotonic() - retry_started + delay >= backoff.max_duration_seconds
+                ):
+                    break
+                if delay > 0:
+                    time.sleep(delay)
         except Exception as error:  # an internal error, not a task failure
             logger.exception("task %r could not run", task_name)
             return TaskResult(

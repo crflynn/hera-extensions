@@ -2,6 +2,7 @@ import pkgutil
 
 import pytest
 from fixtures import workflows
+from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
@@ -183,6 +184,34 @@ def test_script_retry_strategy_rejects_limits_over_ten():
     issues = plan_issues(manifest)
 
     assert any(issue.location.endswith(".retryStrategy.limit") for issue in issues)
+
+
+def test_script_retry_strategy_backoff_parses_argo_duration_fields():
+    plan, issues = build_plan(load_spec(argo_retry_backoff.workflow))
+
+    assert issues == []
+    assert plan is not None
+    backoff = plan.scripts["retry-script"].retry_backoff
+    assert backoff is not None
+    assert backoff.duration_seconds == pytest.approx(0.001)
+    assert backoff.factor == 2
+    assert backoff.cap_seconds == pytest.approx(0.0015)
+    assert backoff.max_duration_seconds == pytest.approx(600)
+
+
+def test_script_retry_strategy_requires_a_valid_bounded_backoff():
+    manifest = argo_retry_backoff.workflow.to_dict()
+    script_template = template(manifest, "retry-script")
+    backoff = script_template["retryStrategy"]["backoff"]
+    backoff["duration"] = "not-a-duration"
+    backoff.pop("cap")
+    backoff.pop("maxDuration")
+
+    issues = plan_issues(manifest)
+    locations = [issue.location for issue in issues]
+
+    assert any(location.endswith(".retryStrategy.backoff.duration") for location in locations)
+    assert any(location.endswith(".retryStrategy.backoff") for location in locations)
 
 
 def test_steps_when_supports_prior_step_results_inputs_workflow_parameters_and_items():

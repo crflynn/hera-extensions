@@ -4,6 +4,7 @@ import json
 import socket
 
 import pytest
+from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
@@ -521,6 +522,15 @@ def test_hera_steps_when_conditions_skip_only_non_matching_steps(executor):
 @pytest.mark.parametrize("executor", EXECUTORS)
 def test_hera_script_retry_strategy_reports_final_failure(executor):
     result = run(hera_retry_strategy.workflow, executor=executor)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["retry-script"].phase is Phase.FAILED
+    assert result.tasks["retry-script"].exit_code == 1
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_argo_script_retry_backoff_reaches_final_failure(executor):
+    result = run(argo_retry_backoff.workflow, executor=executor)
 
     assert result.phase is Phase.FAILED
     assert result.tasks["retry-script"].phase is Phase.FAILED
