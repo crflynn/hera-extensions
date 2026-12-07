@@ -186,10 +186,13 @@ class _Scope:
     Each scope has its own nodes, results, and fail-fast state, as each Argo DAG or Steps node does.
     """
 
-    def __init__(self, graph: GraphTemplate, path: tuple[str, ...], inputs: dict[str, str]) -> None:
+    def __init__(
+        self, graph: GraphTemplate, path: tuple[str, ...], inputs: dict[str, str], workflow_status: str | None = None
+    ) -> None:
         self.graph = graph
         self.path = path
         self.inputs = inputs
+        self.workflow_status = workflow_status
         self.pending: dict[str, Node] = dict(graph.nodes)
         self.running: set[str] = set()
         self.results: dict[str, TaskResult] = {}
@@ -352,6 +355,8 @@ class _Scope:
     def context(self, parameters: Mapping[str, str]) -> dict[str, str]:
         context = {f"inputs.parameters.{k}": v for k, v in self.inputs.items()}
         context.update({f"workflow.parameters.{k}": v for k, v in parameters.items()})
+        if self.workflow_status is not None:
+            context["workflow.status"] = self.workflow_status
         for name, result in self.results.items():
             if result.result is not None:
                 context[f"{self.graph.reference_prefix}.{name}.outputs.result"] = result.result
@@ -399,7 +404,12 @@ class _Run:
             self._execute_scope(root, pool)
             tasks = root.ordered_results()
             if self.plan.on_exit is not None:
-                on_exit = _Scope(self.plan.on_exit, ("onExit",), self.on_exit_inputs)
+                workflow_status = (
+                    Phase.FAILED.value
+                    if any(task.phase in (Phase.FAILED, Phase.ERROR) for task in tasks.values())
+                    else Phase.SUCCEEDED.value
+                )
+                on_exit = _Scope(self.plan.on_exit, ("onExit",), self.on_exit_inputs, workflow_status=workflow_status)
                 self._execute_scope(on_exit, pool)
                 tasks.update(on_exit.ordered_results())
 
@@ -594,7 +604,7 @@ class _Run:
             return
         inputs = {p.name: arguments[p.name] if p.name in arguments else str(p.default) for p in graph.inputs}
         logger.info("task %r started template %r", ".".join(path), graph.name)
-        scope.children[node.name] = _Scope(graph, path, inputs)
+        scope.children[node.name] = _Scope(graph, path, inputs, workflow_status=scope.workflow_status)
 
     def _scope_result(self, scope: _Scope) -> TaskResult:
         not_succeeded = [

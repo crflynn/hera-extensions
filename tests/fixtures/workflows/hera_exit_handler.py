@@ -1,7 +1,7 @@
 """A Script-based adaptation of Hera's pinned exit_handlers example.
 
-The Steps exit handler runs after success or failure. Container tasks and
-`workflow.status` conditions from the upstream example are outside this fixture.
+The Steps exit handler branches on `workflow.status`. Container tasks and other
+workflow variables from the upstream example are outside this fixture.
 Source: https://github.com/argoproj-labs/hera/blob/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows/upstream/exit_handlers.py
 """
 
@@ -26,6 +26,16 @@ def notify():
     print("cleanup")
 
 
+@script()
+def celebrate():
+    print("hooray")
+
+
+@script()
+def cry():
+    print("boohoo")
+
+
 with Workflow(
     generate_name="hera-exit-handler-",
     entrypoint="main-fail",
@@ -37,3 +47,5 @@ with Workflow(
         succeed(name="succeed")
     with Steps(name="exit-handler"):
         notify(name="notify")
+        celebrate(name="celebrate", when="{{workflow.status}} == Succeeded")
+        cry(name="cry", when="{{workflow.status}} != Succeeded")

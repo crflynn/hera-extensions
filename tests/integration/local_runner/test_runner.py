@@ -155,6 +155,8 @@ def test_hera_on_exit_runs_after_failure(executor):
     assert result.tasks["fail"].phase is Phase.FAILED
     assert result.tasks["onExit.notify"].phase is Phase.SUCCEEDED
     assert result.tasks["onExit.notify"].result == "cleanup"
+    assert result.tasks["onExit.celebrate"].phase is Phase.SKIPPED
+    assert result.tasks["onExit.cry"].phase is Phase.SUCCEEDED
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
@@ -168,6 +170,8 @@ def test_hera_on_exit_runs_after_success(executor):
     assert result.tasks["succeed"].phase is Phase.SUCCEEDED
     assert result.tasks["onExit.notify"].phase is Phase.SUCCEEDED
     assert result.tasks["onExit.notify"].result == "cleanup"
+    assert result.tasks["onExit.celebrate"].phase is Phase.SUCCEEDED
+    assert result.tasks["onExit.cry"].phase is Phase.SKIPPED
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

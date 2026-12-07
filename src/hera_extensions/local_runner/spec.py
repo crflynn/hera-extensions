@@ -63,7 +63,7 @@ _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
-    r"""\s*\{\{\s*((?:item(?:\.[A-Za-z_][A-Za-z0-9_.-]*)?|tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|steps\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
+    r"""\s*\{\{\s*((?:item(?:\.[A-Za-z_][A-Za-z0-9_.-]*)?|tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|steps\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.status|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
 _TASK_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*tasks\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
 _STEP_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*steps\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
@@ -303,6 +303,7 @@ class _Checker:
         self.kinds: dict[str, Literal["dag", "steps", "script"] | None] = {}
         self.scripts: dict[str, ScriptTemplate | None] = {}
         self.graphs: dict[str, GraphTemplate] = {}
+        self.allow_workflow_status = False
 
     def issue(self, location: str, message: str) -> None:
         self.issues.append(Issue(location=location, message=message))
@@ -446,14 +447,17 @@ class _Checker:
             elif on_exit_name not in self.templates:
                 self.issue("spec.onExit", f"template {on_exit_name!r} does not exist")
             else:
-                on_exit_kind = self.template_kind(on_exit_name)
-                if on_exit_kind == "script":
-                    on_exit_script = self.script(on_exit_name)
-                    if on_exit_script is not None:
-                        on_exit = _script_graph(on_exit_name, on_exit_script)
-                elif on_exit_kind is not None:
-                    on_exit = self.graph(on_exit_name, [])
-
+                try:
+                    on_exit_kind = self.template_kind(on_exit_name)
+                    self.allow_workflow_status = on_exit_kind == "steps"
+                    if on_exit_kind == "script":
+                        on_exit_script = self.script(on_exit_name)
+                        if on_exit_script is not None:
+                            on_exit = _script_graph(on_exit_name, on_exit_script)
+                    elif on_exit_kind is not None:
+                        on_exit = self.graph(on_exit_name, [])
+                finally:
+                    self.allow_workflow_status = False
         return Plan(
             entrypoint=entrypoint,
             workflow_parameters=workflow_parameters,
@@ -1130,6 +1134,10 @@ class _Checker:
             if reference.startswith("="):
                 self.issue(location, f"expression tag {{{{{reference}}}}} is not supported yet")
                 continue
+            if reference == "workflow.status":
+                if not self.allow_workflow_status or not location.endswith(".when"):
+                    self.issue(location, "{{workflow.status}} is supported only in onExit Steps when conditions")
+                continue
             kind = templating.classify(reference)
             if kind is None:
                 self.issue(location, f"unsupported variable {{{{{reference}}}}}")
@@ -1311,8 +1319,11 @@ def _parse_when(expression: Any) -> WhenCondition | None:
     if match is None:
         return None
     value = next(group for group in match.groups()[2:] if group is not None)
+    reference = match.group(1)
+    if reference == "workflow.status" and value not in ("Succeeded", "Failed"):
+        return None
     operator = cast(Literal["==", "!="], match.group(2))
-    return WhenCondition(reference=match.group(1), operator=operator, value=value)
+    return WhenCondition(reference=reference, operator=operator, value=value)
 
 
 def _ancestors(nodes: dict[str, Node]) -> dict[str, set[str]]:

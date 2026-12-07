@@ -195,6 +195,19 @@ def test_steps_when_supports_prior_step_results_inputs_workflow_parameters_and_i
     assert plan.root.nodes["item-branch[0]"].when.reference == "item"
 
 
+def test_workflow_status_is_rejected_outside_on_exit():
+    manifest = hera_steps_when.workflow.to_dict()
+    steps_template = template(manifest, "s")
+    step = next(step for group in steps_template["steps"] for step in group if step["name"] == "from-step")
+    step["when"] = "{{workflow.status}} == Succeeded"
+
+    issues = plan_issues(manifest)
+
+    assert any(
+        "{{workflow.status}} is supported only in onExit Steps when conditions" in issue.message for issue in issues
+    )
+
+
 def test_steps_when_result_references_require_a_prior_group():
     manifest = hera_steps_when.workflow.to_dict()
     steps_template = template(manifest, "s")
@@ -317,7 +330,9 @@ def test_workflow_on_exit_uses_steps_template():
     assert plan.on_exit is not None
     assert plan.on_exit.name == "exit-handler"
     assert plan.on_exit.kind == "steps"
-    assert set(plan.on_exit.nodes) == {"notify"}
+    assert set(plan.on_exit.nodes) == {"notify", "celebrate", "cry"}
+    assert plan.on_exit.nodes["celebrate"].when is not None
+    assert plan.on_exit.nodes["celebrate"].when.reference == "workflow.status"
 
 
 def test_steps_with_dynamic_sequence_count_uses_workflow_parameter():
