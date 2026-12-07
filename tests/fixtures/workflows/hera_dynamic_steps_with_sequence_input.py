@@ -1,0 +1,35 @@
+"""Dynamic Steps sequence count from an input, adapted from Hera's loops_sequence example.
+
+Source: https://github.com/argoproj-labs/hera/blob/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows/upstream/loops_sequence.py
+"""
+
+from hera.workflows import Steps
+from hera.workflows import Workflow
+from hera.workflows import script
+from hera.workflows.models import Inputs
+from hera.workflows.models import Parameter
+from hera.workflows.models import Sequence
+
+
+@script()
+def say(message: str):
+    print(message)
+
+
+@script()
+def finish():
+    print("done")
+
+
+with Workflow(
+    generate_name="hera-dynamic-steps-sequence-input-",
+    entrypoint="s",
+    arguments={"count": "3"},
+) as workflow:
+    with Steps(name="s", inputs=Inputs(parameters=[Parameter(name="count")])):
+        say(
+            name="sequence-param",
+            with_sequence=Sequence(count="{{inputs.parameters.count}}", start="200"),
+            arguments={"message": "{{item}}"},
+        )
+        finish(name="finish")

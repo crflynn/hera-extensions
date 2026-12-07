@@ -21,6 +21,7 @@ from fixtures.workflows import hera_dynamic_steps_with_param
 from fixtures.workflows import hera_dynamic_steps_with_param_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
+from fixtures.workflows import hera_dynamic_steps_with_sequence_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence_parameter
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
@@ -335,6 +336,15 @@ def test_hera_dynamic_steps_with_sequence_bounds_use_prior_step_results(executor
 @pytest.mark.parametrize("executor", EXECUTORS)
 def test_hera_dynamic_steps_with_sequence_uses_workflow_parameter(executor):
     result = run(hera_dynamic_steps_with_sequence_parameter.workflow, executor=executor, max_parallel=2)
+
+    assert result.succeeded
+    assert [result.tasks[f"sequence-param[{index}]"].result for index in range(3)] == ["200", "201", "202"]
+    assert result.tasks["finish"].result == "done"
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_dynamic_steps_with_sequence_uses_declared_input(executor):
+    result = run(hera_dynamic_steps_with_sequence_input.workflow, executor=executor, max_parallel=2)
 
     assert result.succeeded
     assert [result.tasks[f"sequence-param[{index}]"].result for index in range(3)] == ["200", "201", "202"]

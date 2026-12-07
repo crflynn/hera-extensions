@@ -223,6 +223,7 @@ class Node(_Frozen):
     with_sequence_spec: dict[str, Any] | None = None
     with_sequence_sources: dict[Literal["count", "start", "end"], str] | None = None
     with_sequence_parameters: dict[Literal["count", "start", "end"], str] | None = None
+    with_sequence_inputs: dict[Literal["count", "start", "end"], str] | None = None
 
 
 class GraphTemplate(_Frozen):
@@ -514,6 +515,7 @@ class _Checker:
                         or node.with_param_input is not None
                         or node.with_sequence_sources is not None
                         or node.with_sequence_parameters is not None
+                        or node.with_sequence_inputs is not None
                     ),
                 )
             if node.with_param_from is not None:
@@ -554,6 +556,16 @@ class _Checker:
                         results=ancestors[node.name],
                         graph_nodes=graph_nodes,
                     )
+            if node.with_sequence_inputs is not None:
+                for field, parameter in node.with_sequence_inputs.items():
+                    self.check_references(
+                        f"{{{{inputs.parameters.{parameter}}}}}",
+                        f"{node_location}.withSequence.{field}",
+                        inputs=input_names,
+                        prefix=prefix,
+                        results=ancestors[node.name],
+                        graph_nodes=graph_nodes,
+                    )
             if node.when is not None:
                 if callee_kind != "script":
                     self.issue(f"{node_location}.when", "when conditions are supported only on script tasks")
@@ -570,6 +582,7 @@ class _Checker:
                         or node.with_param_input is not None
                         or node.with_sequence_sources is not None
                         or node.with_sequence_parameters is not None
+                        or node.with_sequence_inputs is not None
                     ),
                 )
 
@@ -780,10 +793,10 @@ class _Checker:
                 fanout_field = "withSequence"
                 sequence = task[fanout_field]
                 dynamic_sources = _dynamic_sequence_sources(sequence)
-                if _dynamic_sequence_parameters(sequence) is not None:
+                if _dynamic_sequence_parameters(sequence) is not None or _dynamic_sequence_inputs(sequence) is not None:
                     self.issue(
                         f"{task_location}.withSequence",
-                        "DAG withSequence bounds from workflow parameters are not supported",
+                        "DAG withSequence bounds from workflow or input parameters are not supported",
                     )
                     continue
                 if dynamic_sources is not None:
@@ -920,6 +933,7 @@ class _Checker:
                 with_sequence_spec: dict[str, Any] | None = None
                 with_sequence_sources: dict[Literal["count", "start", "end"], str] | None = None
                 with_sequence_parameters: dict[Literal["count", "start", "end"], str] | None = None
+                with_sequence_inputs: dict[Literal["count", "start", "end"], str] | None = None
                 with_param_from = None
                 with_param_input = None
                 if "withItems" in step:
@@ -937,13 +951,15 @@ class _Checker:
                     sequence = step["withSequence"]
                     dynamic_sources = _dynamic_sequence_sources(sequence, prefix="steps")
                     dynamic_parameters = _dynamic_sequence_parameters(sequence)
-                    if dynamic_sources is not None and dynamic_parameters is not None:
+                    dynamic_inputs = _dynamic_sequence_inputs(sequence)
+                    if sum(source is not None for source in (dynamic_sources, dynamic_parameters, dynamic_inputs)) > 1:
                         self.issue(
                             f"{step_location}.withSequence",
-                            "mixing step results and workflow parameters in dynamic sequence fields is not supported",
+                            "mixing step results and workflow or input parameters "
+                            "in dynamic sequence fields is not supported",
                         )
                         continue
-                    dynamic_fields = set(dynamic_sources or dynamic_parameters or ())
+                    dynamic_fields = set(dynamic_sources or dynamic_parameters or dynamic_inputs or ())
                     if dynamic_fields:
                         if len(dynamic_fields) > 1:
                             self.issue(
@@ -954,8 +970,10 @@ class _Checker:
                         field = next(iter(dynamic_fields))
                         if dynamic_sources is not None:
                             with_sequence_sources = {field: dynamic_sources[field]}
-                        else:
+                        elif dynamic_parameters is not None:
                             with_sequence_parameters = {field: dynamic_parameters[field]}
+                        else:
+                            with_sequence_inputs = {field: dynamic_inputs[field]}
                         with_sequence_spec = dict(sequence)
                         static_sequence = dict(sequence)
                         if field == "count":
@@ -1001,6 +1019,7 @@ class _Checker:
                         with_param_from=with_param_from,
                         with_param_input=with_param_input,
                         with_sequence_parameters=with_sequence_parameters,
+                        with_sequence_inputs=with_sequence_inputs,
                     )
                     current.add(expanded_name)
             previous = frozenset(current) if current else previous
@@ -1225,6 +1244,20 @@ def _dynamic_sequence_parameters(value: Any) -> dict[Literal["count", "start", "
         if kind is not None and kind[0] == "workflow":
             parameters[field] = kind[1]
     return parameters or None
+
+
+def _dynamic_sequence_inputs(value: Any) -> dict[Literal["count", "start", "end"], str] | None:
+    if not isinstance(value, Mapping):
+        return None
+    fields: tuple[Literal["count", "start", "end"], ...] = ("count", "start", "end")
+    inputs: dict[Literal["count", "start", "end"], str] = {}
+    for field in fields:
+        if field not in value:
+            continue
+        input_name = _dynamic_input_source(value[field])
+        if input_name is not None:
+            inputs[field] = input_name
+    return inputs or None
 
 
 def _parse_when(expression: Any) -> WhenCondition | None:

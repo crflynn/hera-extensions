@@ -15,6 +15,7 @@ from fixtures.workflows import hera_dynamic_steps_with_param
 from fixtures.workflows import hera_dynamic_steps_with_param_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
+from fixtures.workflows import hera_dynamic_steps_with_sequence_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence_parameter
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_retry_strategy
@@ -306,6 +307,16 @@ def test_steps_with_dynamic_sequence_workflow_parameter_must_be_declared():
         issue.location.endswith(".withSequence.count") and "undeclared workflow parameter" in issue.message
         for issue in issues
     )
+
+
+def test_steps_with_dynamic_sequence_count_uses_declared_input():
+    plan, issues = build_plan(load_spec(hera_dynamic_steps_with_sequence_input.workflow))
+
+    assert issues == []
+    assert plan is not None
+    node = plan.root.nodes["sequence-param"]
+    assert node.with_sequence_inputs == {"count": "count"}
+    assert node.with_sequence_spec == {"count": "{{inputs.parameters.count}}", "start": "200"}
 
 
 def test_steps_with_dynamic_with_param_uses_prior_step_result():

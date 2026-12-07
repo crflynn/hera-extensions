@@ -21,7 +21,7 @@ It never ignores a field without telling you.
 | DAG Script task `when` comparing a task result, DAG input, or declared workflow parameter to a string literal with `==` or `!=` | Supported subset |
 | Steps Script task `when` comparisons on a prior step result, Steps input, workflow parameter, or fan-out item using `==` or `!=` | Supported subset |
 | Steps `withItems` over static lists that may mix supported scalar values and objects with supported scalar fields | Supported subset |
-| Steps `withSequence` with static integer bounds or one bounded dynamic integer field (`count`, `start`, or `end`) from a prior step result or declared workflow parameter, and at most 10,000 items | Supported subset |
+| Steps `withSequence` with static integer bounds or one bounded dynamic integer field (`count`, `start`, or `end`) from a prior step result, declared workflow parameter, or declared Steps input, and at most 10,000 items | Supported subset |
 | DAG `withItems` over non-empty static lists of supported values; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
 | DAG `withSequence` with non-empty static bounds, supported integer formatting, and at most 10,000 items, or one or two dynamic integer fields (`count`, `start`, or `end`) from ancestor task results with valid `count`/`end` combinations and a supported literal format, and at most 10,000 items; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
 | DAG `withParam` over non-empty literal JSON arrays of supported values or a prior task's JSON-array result with at most 10,000 items; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` conditions aggregate across items | Supported subset |
@@ -29,7 +29,7 @@ It never ignores a field without telling you.
 | DAG fan-out `depends` for `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, or `.Errored` | Supported subset |
 | DAG fan-out `when` comparisons on `{{item}}` or `{{item.<field>}}` using `==` or `!=` | Supported subset |
 | Script template `retryStrategy.limit` up to 10 retries after nonzero exits; no backoff, executor errors are not retried | Supported subset |
-| DAG `depends` statuses other than `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored`; dynamically referenced DAG `withSequence.format` values or bound sources other than an ancestor task result; dynamic Steps `withParam` sources other than a prior step result or declared input, multiple dynamic `withSequence` fields, or bound sources other than a prior step result or declared workflow parameter; expression tags (`{{=...}}`); other `when` sources or forms | Phase 2 |
+| DAG `depends` statuses other than `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored`; dynamically referenced DAG `withSequence.format` values or bound sources other than an ancestor task result; dynamic Steps `withParam` sources other than a prior step result or declared input, multiple dynamic Steps `withSequence` fields, or bound sources other than a prior step result, declared workflow parameter, or declared Steps input; expression tags (`{{=...}}`); other `when` sources or forms | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | Not supported |

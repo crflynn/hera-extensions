@@ -21,6 +21,7 @@ from fixtures.workflows import hera_dynamic_steps_with_param
 from fixtures.workflows import hera_dynamic_steps_with_param_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence
 from fixtures.workflows import hera_dynamic_steps_with_sequence_bounds
+from fixtures.workflows import hera_dynamic_steps_with_sequence_input
 from fixtures.workflows import hera_dynamic_steps_with_sequence_parameter
 from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
@@ -72,6 +73,7 @@ SUPPORTED = [
     hera_dynamic_steps_with_sequence,
     hera_dynamic_steps_with_sequence_bounds,
     hera_dynamic_steps_with_sequence_parameter,
+    hera_dynamic_steps_with_sequence_input,
     hera_dynamic_steps_with_param_input,
     hera_diamond,
     hera_nested_dag,
