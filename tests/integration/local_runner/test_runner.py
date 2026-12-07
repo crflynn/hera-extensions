@@ -6,6 +6,7 @@ import socket
 from concurrent.futures import CancelledError
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from typing import Any
 
 import pytest
 from fixtures.workflows import argo_continue_on
@@ -331,11 +332,16 @@ def test_in_process_executor_rejects_template_timeout():
 
 
 def test_argo_script_template_timeout_stops_subprocess_and_runs_on_exit():
-    result = run(argo_template_timeout_duration.workflow, executor="subprocess")
+    workflow: dict[str, Any] = copy.deepcopy(argo_template_timeout_duration.workflow)
+    script = workflow["spec"]["templates"][0]
+    script["timeout"] = "1.5s"
+    script["script"]["source"] = "import time\nprint('started', flush=True)\ntime.sleep(5)\nprint('finished')"
+    result = run(workflow, executor="subprocess")
 
     assert result.phase is Phase.FAILED
     assert result.tasks["sleep"].phase is Phase.FAILED
-    assert result.tasks["sleep"].message == "template timeout 3s exceeded"
+    assert result.tasks["sleep"].message == "template timeout 1.5s exceeded"
+    assert result.tasks["sleep"].stdout == "started\n"
     assert result.tasks["onExit.notify"].result == "Failed"
 
 

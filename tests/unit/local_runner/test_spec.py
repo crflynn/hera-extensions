@@ -53,6 +53,9 @@ from fixtures.workflows import unsupported_template_recursion
 from fixtures.workflows import unsupported_when
 from fixtures.workflows import unsupported_with_items
 
+from hera_extensions.local_runner import UnsupportedWorkflowError
+from hera_extensions.local_runner import run
+from hera_extensions.local_runner import validate
 from hera_extensions.local_runner.spec import build_plan
 from hera_extensions.local_runner.spec import load_spec
 from hera_extensions.validation import Issue
@@ -453,6 +456,100 @@ def test_steps_with_items_requires_a_static_supported_list():
     assert "spec.templates[loop-example].steps[0][print-message-loop-with-items-list].withItems" in [
         issue.location for issue in issues
     ]
+
+
+@pytest.fixture(params=["dag", "steps"])
+def nested_loop_call(request):
+    if request.param == "dag":
+        manifest = nested_dag.workflow.to_dict()
+        main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
+        call = next(task for task in main["dag"]["tasks"] if task["name"] == "again")
+        return manifest, call, "spec.templates[main].dag.tasks", "[again]"
+    manifest = nested_steps.workflow.to_dict()
+    main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
+    call = next(step for step in main["steps"][1] if step["name"] == "side")
+    return manifest, call, "spec.templates[main].steps", "[side]"
+
+
+def assert_preflight_rejection(manifest, expected, monkeypatch):
+    def unexpected_executor(executor):
+        pytest.fail("preflight must reject the workflow before creating an executor")
+
+    monkeypatch.setattr("hera_extensions.local_runner.runner._make_executor", unexpected_executor)
+    issues = validate(manifest)
+    assert issues[0] == expected
+    assert [issue for issue in issues if issue.source == "local"] == [expected]
+    with pytest.raises(UnsupportedWorkflowError) as raised:
+        run(manifest)
+    assert raised.value.issues == issues
+
+
+@pytest.mark.parametrize("value", [None, [], "invalid"])
+def test_with_sequence_requires_an_object(nested_loop_call, monkeypatch, value):
+    manifest, call, path, name = nested_loop_call
+    call["withSequence"] = value
+    if path.endswith(".steps"):
+        path += "[1]"
+    expected = Issue(location=f"{path}{name}.withSequence", message=f"expected an object, got {type(value).__name__}")
+    assert_preflight_rejection(manifest, expected, monkeypatch)
+
+
+def test_with_sequence_reports_unknown_keys_before_invalid_format(nested_loop_call):
+    manifest, call, path, name = nested_loop_call
+    call["withSequence"] = {"extra": True, "count": "1", "format": "%s"}
+    if path.endswith(".steps"):
+        path += "[1]"
+    location = f"{path}{name}.withSequence"
+
+    assert plan_issues(manifest) == [
+        Issue(location=f"{location}.extra", message="field is not supported by the local runner"),
+        Issue(
+            location=f"{location}.format", message="only one integer %d or %X directive with literal text is supported"
+        ),
+    ]
+
+
+def test_dag_rejects_empty_static_fanout():
+    manifest = hera_static_dag_fanout.workflow.to_dict()
+    dag = next(template for template in manifest["spec"]["templates"] if template["name"] == "d")
+    task = next(task for task in dag["dag"]["tasks"] if task["name"] == "consume")
+    task["withParam"] = "[]"
+    task["arguments"]["parameters"][0]["value"] = "1"
+
+    assert plan_issues(manifest) == [
+        Issue(location="spec.templates[d].dag.tasks[consume].withParam", message="DAG fan-out lists must not be empty"),
+    ]
+
+
+def test_steps_skip_empty_static_fanout_group():
+    manifest = hera_static_fanout.workflow.to_dict()
+    template = next(template for template in manifest["spec"]["templates"] if template["name"] == "loop-example")
+    (first,), (empty,), (next_step,) = template["steps"][:3]
+    empty["withItems"] = []
+
+    plan, issues = build_plan(load_spec(manifest))
+
+    assert issues == []
+    assert plan is not None
+    assert not any(name.startswith(empty["name"]) for name in plan.root.nodes)
+    assert plan.root.nodes[f"{next_step['name']}[0]"].dependencies == {f"{first['name']}[{i}]" for i in range(2)}
+
+
+@pytest.mark.parametrize(
+    ("field", "loop", "value"),
+    [
+        ("withParam", "{{workflow.parameters.loop}}", '["item"]'),
+        ("withSequence", {"count": "{{workflow.parameters.loop}}"}, "1"),
+        ("withSequence", {"count": "1", "format": "{{workflow.parameters.loop}}"}, "%02d"),
+    ],
+    ids=["with-param", "sequence-bound", "sequence-format-only"],
+)
+def test_dynamic_fanout_requires_a_script_template(nested_loop_call, monkeypatch, field, loop, value):
+    manifest, call, path, name = nested_loop_call
+    manifest["spec"]["arguments"] = {"parameters": [{"name": "loop", "value": value}]}
+    call[field] = loop
+    expected = Issue(location=f"{path}{name}", message="fan-out is supported only for script templates")
+    assert_preflight_rejection(manifest, expected, monkeypatch)
 
 
 def test_steps_with_sequence_limits_expansion_size():

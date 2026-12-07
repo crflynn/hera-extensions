@@ -40,11 +40,11 @@ class SubprocessExecutor:
         """
         return self._run(source, task_dir, timeout_seconds=None)
 
-    def run_with_timeout(self, source: str, task_dir: Path, timeout_seconds: int) -> ProcessOutcome:
+    def run_with_timeout(self, source: str, task_dir: Path, timeout_seconds: float) -> ProcessOutcome:
         """Run one script and terminate it if it exceeds `timeout_seconds`."""
         return self._run(source, task_dir, timeout_seconds=timeout_seconds)
 
-    def _run(self, source: str, task_dir: Path, *, timeout_seconds: int | None) -> ProcessOutcome:
+    def _run(self, source: str, task_dir: Path, *, timeout_seconds: float | None) -> ProcessOutcome:
         script = write_script(source, task_dir)
         with self._lock:
             if self._cancelled:

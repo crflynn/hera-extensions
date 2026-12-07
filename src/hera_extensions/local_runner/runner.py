@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import platform
 import sys
 import tempfile
@@ -10,7 +9,6 @@ import threading
 import time
 from collections.abc import Mapping
 from concurrent.futures import FIRST_COMPLETED
-from concurrent.futures import CancelledError
 from concurrent.futures import Future
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait
@@ -18,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from typing import Literal
 
+from hera_extensions.local_runner import _attempts
+from hera_extensions.local_runner import _fanout
 from hera_extensions.local_runner import constructors
 from hera_extensions.local_runner import templating
 from hera_extensions.local_runner.exceptions import UnsupportedWorkflowError
@@ -31,10 +31,6 @@ from hera_extensions.local_runner.results import WorkflowResult
 from hera_extensions.local_runner.spec import GraphTemplate
 from hera_extensions.local_runner.spec import Node
 from hera_extensions.local_runner.spec import Plan
-from hera_extensions.local_runner.spec import RetryBackoff
-from hera_extensions.local_runner.spec import _is_supported_item_list
-from hera_extensions.local_runner.spec import _sequence_items
-from hera_extensions.local_runner.spec import _SequenceError
 from hera_extensions.local_runner.spec import build_plan
 from hera_extensions.local_runner.spec import load_spec
 from hera_extensions.logging import logger
@@ -43,21 +39,7 @@ from hera_extensions.validation import ValidationSettings
 from hera_extensions.validation import validate as validate_static
 
 DEFAULT_MAX_PARALLEL = 4
-MAX_RESULT_BYTES = 256 * 1024
-"""Argo keeps at most the last 256 kB of a script's stdout as `outputs.result`."""
-MAX_DYNAMIC_FANOUT_ITEMS = 10_000
 CANCELLATION_POLL_INTERVAL = 0.05
-
-
-def _retry_backoff_delay(backoff: RetryBackoff, attempts: int) -> float:
-    delay = backoff.duration_seconds
-    for _ in range(attempts - 1):
-        delay *= backoff.factor
-        if backoff.cap_seconds is not None and delay >= backoff.cap_seconds:
-            return backoff.cap_seconds
-    if backoff.cap_seconds is not None:
-        return min(delay, backoff.cap_seconds)
-    return delay
 
 
 def validate(workflow: Any, *, validation: ValidationSettings | None = None) -> list[Issue]:
@@ -100,7 +82,7 @@ def run(
             `"in-process"` runs tasks one at a time in this interpreter for debugging.
             An object that implements `Executor` runs tasks your own way.
             For Workflow or Script template deadlines, it must implement
-            `run_with_timeout(source, task_dir, timeout_seconds)`.
+            `run_with_timeout(source, task_dir, timeout_seconds)` and accept fractional seconds.
         max_parallel: The most tasks that run at the same time. Ready tasks start in name order.
         workdir: A directory to keep task files in. Each run gets a new subdirectory.
             When omitted, a temporary directory is used and deleted after the run.
@@ -296,7 +278,8 @@ class _Scope:
                 name=item_name,
                 template=node.template,
                 arguments=node.arguments,
-                dependencies=frozenset(),
+                dependencies=node.dependencies,
+                depends=node.depends,
                 when=node.when,
                 item=item,
             )
@@ -394,6 +377,9 @@ class _Scope:
             prerequisite = self.pending.get(name)
             if prerequisite is not None:
                 pending.extend(prerequisite.dependencies)
+            elif name in self.dynamic_fanouts:
+                # An expanded prerequisite is not terminal until its items finish.
+                pending.extend(self.dynamic_fanouts[name][1])
         return needed
 
     def omit_blocked(self) -> None:
@@ -436,16 +422,24 @@ class _Scope:
         self.pending_since.clear()
         self._complete_dynamic_fanouts()
 
-    def context(self, parameters: Mapping[str, str]) -> dict[str, str]:
-        context = {f"inputs.parameters.{k}": v for k, v in self.inputs.items()}
-        context.update({f"workflow.parameters.{k}": v for k, v in parameters.items()})
-        if self.workflow_status is not None:
-            context["workflow.status"] = self.workflow_status
-        for name, result in self.results.items():
-            context[f"{self.graph.reference_prefix}.{name}.status"] = result.phase.value
-            if result.result is not None:
-                context[f"{self.graph.reference_prefix}.{name}.outputs.result"] = result.result
-        return context
+    def reference(self, reference: str, parameters: Mapping[str, str]) -> str:
+        if reference == "workflow.status" and self.workflow_status is not None:
+            return self.workflow_status
+        match templating.classify(reference):
+            case ("input", name):
+                value = self.inputs.get(name)
+            case ("workflow", name):
+                value = parameters.get(name)
+            case (prefix, name, field) if prefix == self.graph.reference_prefix:
+                result = self.results.get(name)
+                value = None
+                if result is not None:
+                    value = result.phase.value if field == "status" else result.result
+            case _:
+                value = None
+        if value is None:
+            raise KeyError(reference)
+        return value
 
     def ordered_results(self) -> dict[str, TaskResult]:
         """Return every result in this scope and its children, each parent before its children."""
@@ -565,15 +559,11 @@ class _Run:
                     ),
                 )
 
-    def _raise_if_cancelled(self) -> None:
-        if self.cancel_event is not None and self.cancel_event.is_set():
-            raise CancelledError("workflow run cancelled")
-
     def _execute_scope(self, scope: _Scope, pool: ThreadPoolExecutor) -> None:
         running: dict[Future[TaskResult], tuple[_Scope, str]] = {}
         try:
             while True:
-                self._raise_if_cancelled()
+                _attempts.raise_if_cancelled(self.cancel_event)
                 self._expire_pending(scope)
                 self._start_ready(scope, pool, running)
                 if scope.done:
@@ -623,23 +613,13 @@ class _Run:
             for _, scope, node in ready:
                 scope.mark_pending_start(node.name)
             for _, scope, node in ready:
-                self._raise_if_cancelled()
+                _attempts.raise_if_cancelled(self.cancel_event)
                 if self.plan.is_graph(node):
                     scope.take_pending(node.name)
                     scope.running.add(node.name)
                     self._open_child(scope, node)
                     changed = True
-                elif (
-                    node.with_param_from is not None
-                    or node.with_param_input is not None
-                    or node.with_param_parameter is not None
-                    or node.with_sequence_sources is not None
-                    or node.with_sequence_parameters is not None
-                    or node.with_sequence_inputs is not None
-                    or node.with_sequence_format_parameter is not None
-                    or node.with_sequence_format_source is not None
-                    or node.with_sequence_format_input is not None
-                ):
+                elif node.is_dynamic_fanout:
                     scope.take_pending(node.name)
                     if not self._expand_dynamic_fanout(scope, node):
                         changed = True
@@ -649,13 +629,29 @@ class _Run:
                         changed = True
                 elif len(running) < self.max_parallel:
                     scope.take_pending(node.name)
-                    scope.running.add(node.name)
-                    running[pool.submit(self._run_node, scope, node)] = (scope, node.name)
+                    task = self._prepare_task(scope, node)
+                    if isinstance(task, TaskResult):
+                        scope.record(node.name, task)
+                        changed = True
+                        if scope.stop_scheduling:
+                            break
+                    else:
+                        scope.running.add(node.name)
+                        future = pool.submit(_attempts.run_attempts, task, self.executor, self.cancel_event)
+                        running[future] = (scope, node.name)
+            if changed:
+                continue
+
+            parents_to_recheck: set[_Scope] = set()
             for scope in reversed(scopes):
+                if scope in parents_to_recheck or not scope.done:
+                    continue
                 parent = self._parent(root, scope)
-                if parent is not None and scope.done:
+                if parent is not None:
                     scope.finish()
                     parent.record(scope.path[-1], self._scope_result(scope))
+                    # Completing a child can make a parent's recovery branch ready.
+                    parents_to_recheck.add(parent)
                     changed = True
 
     def _open_scopes(self, root: _Scope) -> list[_Scope]:
@@ -689,15 +685,7 @@ class _Run:
             )
             return False
 
-        if (
-            node.with_sequence_sources is not None
-            or node.with_sequence_parameters is not None
-            or node.with_sequence_inputs is not None
-            or node.with_sequence_format_parameter is not None
-            or node.with_sequence_format_source is not None
-            or node.with_sequence_format_input is not None
-        ):
-            assert node.with_sequence_spec is not None
+        if node.with_sequence_spec is not None:
             sequence = dict(node.with_sequence_spec)
             if node.with_sequence_sources is not None:
                 for field, source_task in node.with_sequence_sources.items():
@@ -735,8 +723,8 @@ class _Run:
                     return fail(f"withSequence format input parameter {node.with_sequence_format_input!r} has no value")
                 sequence["format"] = value
             try:
-                items = _sequence_items(sequence, dynamic=True)
-            except _SequenceError as error:
+                items = _fanout.sequence_items(sequence, dynamic=True)
+            except _fanout.FanoutError as error:
                 return fail(str(error))
             scope.expand_dynamic_fanout(node, items)
             return True
@@ -756,27 +744,21 @@ class _Run:
                 return fail(f"withParam source {node.with_param_from!r} has no result")
             result = source.result
         try:
-            items = json.loads(result)
-        except (ValueError, RecursionError) as error:
-            return fail(f"withParam result is not valid JSON: {error}")
-        if not _is_supported_item_list(items):
-            message = (
-                "withParam result must be a JSON array of supported scalar values "
-                "or objects with supported scalar fields"
-            )
-        elif len(items) > MAX_DYNAMIC_FANOUT_ITEMS:
-            message = f"withParam result cannot contain more than {MAX_DYNAMIC_FANOUT_ITEMS:,} items"
-        else:
-            scope.expand_dynamic_fanout(node, items)
-            return True
-        return fail(message)
+            items = _fanout.dynamic_param_items(result)
+        except _fanout.FanoutError as error:
+            return fail(str(error))
+        scope.expand_dynamic_fanout(node, items)
+        return True
 
     def _open_child(self, scope: _Scope, node: Node) -> None:
         graph = self.plan.graphs[node.template]
         path = (*scope.path, node.name)
+
+        def lookup(reference: str) -> str:
+            return scope.reference(reference, self.parameters)
+
         try:
-            context = scope.context(self.parameters)
-            arguments = {name: templating.substitute(value, context) for name, value in node.arguments.items()}
+            arguments = {name: templating.substitute(value, lookup) for name, value in node.arguments.items()}
         except Exception as error:  # an internal error, not a task failure
             logger.exception("task %r could not start", scope.qualified(node.name))
             scope.record(
@@ -821,19 +803,24 @@ class _Run:
             duration_seconds=time.monotonic() - scope.started,
         )
 
-    def _run_node(self, scope: _Scope, node: Node) -> TaskResult:
+    def _prepare_task(self, scope: _Scope, node: Node) -> _attempts.TaskInvocation | TaskResult:
         script = self.plan.scripts[node.template]
         task_name = scope.qualified(node.name)
         started = time.monotonic()
-        try:
-            context = scope.context(self.parameters)
+
+        def lookup(reference: str) -> str:
             if node.item is not None:
-                context["item"] = templating.parameter_value(node.item)
-                if isinstance(node.item, dict):
-                    for key, value in node.item.items():
-                        context[f"item.{key}"] = templating.parameter_value(value)
+                if reference == "item":
+                    return templating.parameter_value(node.item)
+                if reference.startswith("item.") and isinstance(node.item, dict):
+                    value = node.item.get(reference.removeprefix("item."))
+                    if value is not None:
+                        return templating.parameter_value(value)
+            return scope.reference(reference, self.parameters)
+
+        try:
             if node.when is not None:
-                result = context[node.when.reference]
+                result = lookup(node.when.reference)
                 matches = result == node.when.value
                 if node.when.operator == "!=":
                     matches = not matches
@@ -850,118 +837,28 @@ class _Run:
                         message=message,
                         duration_seconds=0,
                     )
-            arguments = {name: templating.substitute(value, context) for name, value in node.arguments.items()}
+            arguments = {name: templating.substitute(value, lookup) for name, value in node.arguments.items()}
             inputs = {p.name: arguments[p.name] if p.name in arguments else str(p.default) for p in script.inputs}
             if script.entrypoint is not None:
                 source = constructors.runner_source(script.entrypoint, inputs)
             else:
                 source_values = {f"inputs.parameters.{name}": value for name, value in inputs.items()}
                 source_values.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})
-                if "workflow.status" in context:
-                    source_values["workflow.status"] = context["workflow.status"]
-                source = templating.substitute(script.source, source_values)
-            workflow_deadline_applies = self.workflow_deadline is not None and scope.workflow_status == "Running"
-            run_with_timeout = getattr(self.executor, "run_with_timeout", None)
-            if (
-                script.active_deadline_seconds is not None
-                or script.timeout_seconds is not None
-                or workflow_deadline_applies
-            ) and not callable(run_with_timeout):
-                raise RuntimeError(
-                    "executor does not support activeDeadlineSeconds or template timeout; use SubprocessExecutor"
-                )
-            retry_started = time.monotonic()
-            outcome = None
-            workflow_deadline_limited = False
-            template_timeout_limited = False
-            workflow_deadline_expired_before_attempt = False
-            template_timeout_expired_before_attempt = False
-            for attempt in range(script.retry_limit + 1):
-                self._raise_if_cancelled()
-                attempt_timeout_seconds = script.active_deadline_seconds
-                attempt_workflow_deadline_limited = False
-                attempt_template_timeout_limited = False
-                if workflow_deadline_applies:
-                    assert self.workflow_deadline is not None
-                    remaining_seconds = int(self.workflow_deadline - time.monotonic())
-                    if remaining_seconds <= 0:
-                        workflow_deadline_expired_before_attempt = True
-                        break
-                    if attempt_timeout_seconds is None or remaining_seconds <= attempt_timeout_seconds:
-                        attempt_timeout_seconds = remaining_seconds
-                        attempt_workflow_deadline_limited = True
-                # Argo's template timeout spans attempts and backoff; activeDeadlineSeconds is per attempt.
-                if script.timeout_seconds is not None:
-                    remaining_seconds = int(script.timeout_seconds - (time.monotonic() - started))
-                    if remaining_seconds <= 1:
-                        template_timeout_expired_before_attempt = True
-                        break
-                    if attempt_timeout_seconds is None or remaining_seconds < attempt_timeout_seconds:
-                        attempt_timeout_seconds = remaining_seconds
-                        attempt_template_timeout_limited = True
-                workflow_deadline_limited = attempt_workflow_deadline_limited
-                template_timeout_limited = attempt_template_timeout_limited
-                retry_error = None
-                try:
-                    if attempt_timeout_seconds is None:
-                        outcome = self.executor.run(source, self.run_dir.joinpath(*scope.path, node.name))
-                    else:
-                        outcome = run_with_timeout(
-                            source,
-                            self.run_dir.joinpath(*scope.path, node.name),
-                            attempt_timeout_seconds,
-                        )
-                except Exception as error:
-                    retry_error = error
-                    if script.retry_policy not in {"Always", "OnError"} or attempt == script.retry_limit:
-                        raise
-                else:
-                    if (
-                        (outcome.exit_code == 0 and not outcome.timed_out)
-                        or attempt == script.retry_limit
-                        or script.retry_policy == "OnError"
-                        or (outcome.timed_out and attempt_workflow_deadline_limited)
-                        or (outcome.timed_out and attempt_template_timeout_limited)
-                    ):
-                        break
-                backoff = script.retry_backoff
-                if backoff is None:
-                    continue
-                delay = _retry_backoff_delay(backoff, attempt + 1)
-                if (
-                    backoff.max_duration_seconds is not None
-                    and time.monotonic() - retry_started + delay >= backoff.max_duration_seconds
-                ):
-                    if retry_error is not None:
-                        raise retry_error
-                    break
-                if workflow_deadline_applies and self.workflow_deadline is not None:
-                    delay = min(delay, max(0.0, self.workflow_deadline - time.monotonic()))
-                if script.timeout_seconds is not None:
-                    delay = min(delay, max(0.0, script.timeout_seconds - (time.monotonic() - started)))
-                if delay > 0:
-                    if self.cancel_event is None:
-                        time.sleep(delay)
-                    else:
-                        self.cancel_event.wait(delay)
-            if outcome is None:
-                if workflow_deadline_expired_before_attempt:
-                    message = (
-                        f"workflow activeDeadlineSeconds {self.plan.active_deadline_seconds} "
-                        "expired before task start"
-                    )
-                else:
-                    message = f"template timeout {script.timeout_seconds:g}s expired before task start"
-                return TaskResult(
-                    name=task_name,
-                    template=node.template,
-                    phase=Phase.FAILED,
-                    inputs=inputs,
-                    message=message,
-                    duration_seconds=time.monotonic() - started,
-                )
+                if scope.workflow_status is not None:
+                    source_values["workflow.status"] = scope.workflow_status
+                source = templating.substitute(script.source, source_values.__getitem__)
+            return _attempts.TaskInvocation(
+                name=task_name,
+                script=script,
+                source=source,
+                inputs=inputs,
+                task_dir=self.run_dir.joinpath(*scope.path, node.name),
+                started=started,
+                workflow_deadline=self.workflow_deadline if scope.workflow_status == "Running" else None,
+                workflow_active_deadline_seconds=self.plan.active_deadline_seconds,
+            )
         except Exception as error:  # an internal error, not a task failure
-            self._raise_if_cancelled()
+            _attempts.raise_if_cancelled(self.cancel_event)
             logger.exception("task %r could not run", task_name)
             return TaskResult(
                 name=task_name,
@@ -970,31 +867,6 @@ class _Run:
                 message=f"{type(error).__name__}: {error}",
                 duration_seconds=time.monotonic() - started,
             )
-        succeeded = outcome.exit_code == 0 and not outcome.timed_out
-        if workflow_deadline_expired_before_attempt:
-            message = f"workflow activeDeadlineSeconds {self.plan.active_deadline_seconds} expired before retry"
-        elif template_timeout_expired_before_attempt:
-            message = f"template timeout {script.timeout_seconds:g}s expired before retry"
-        elif outcome.timed_out and workflow_deadline_limited:
-            message = f"workflow activeDeadlineSeconds {self.plan.active_deadline_seconds} exceeded"
-        elif outcome.timed_out and template_timeout_limited:
-            message = f"template timeout {script.timeout_seconds:g}s exceeded"
-        elif outcome.timed_out:
-            message = f"activeDeadlineSeconds {script.active_deadline_seconds} exceeded"
-        else:
-            message = None if succeeded else f"exit code {outcome.exit_code}"
-        return TaskResult(
-            name=task_name,
-            template=node.template,
-            phase=Phase.SUCCEEDED if succeeded else Phase.FAILED,
-            inputs=inputs,
-            result=_result(outcome.stdout) if succeeded else None,
-            stdout=outcome.stdout,
-            stderr=outcome.stderr,
-            exit_code=outcome.exit_code,
-            message=message,
-            duration_seconds=time.monotonic() - started,
-        )
 
     def _warnings(self) -> tuple[str, ...]:
         host = f"host Python {platform.python_version()} ({sys.executable})"
@@ -1004,14 +876,3 @@ class _Run:
             declared = f"declares image {image!r}" if image else "declares no image"
             warnings.append(f"template {name!r} {declared}; ran with {host} and the host environment")
         return tuple(warnings)
-
-
-def _result(stdout: str) -> str:
-    # Matches Argo's WorkflowExecutor.CaptureScriptResult: remove exactly one trailing "\n",
-    # then keep only the last 256 kB. Argo slices bytes, so a cut can split a UTF-8 character.
-    result = stdout.removesuffix("\n")
-    encoded = result.encode()
-    if len(encoded) <= MAX_RESULT_BYTES:
-        return result
-    logger.warning("task output is larger than 256 kB; only the last 256 kB were kept, as in Argo")
-    return encoded[-MAX_RESULT_BYTES:].decode(errors="replace")

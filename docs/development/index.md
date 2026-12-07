@@ -16,8 +16,10 @@ The README lists every `just` command.
 
 | Module | Responsibility |
 | --- | --- |
-| `runner` | `run()` and `validate()`, workflow arguments, and the scheduler |
+| `runner` | `run()` and `validate()`, workflow arguments, task preparation, and scheduling |
 | `spec` | Loading the manifest, checking it against the accepted fields, and building the plan |
+| `_fanout` | Shared parsing and item expansion for `withItems`, `withParam`, and `withSequence` |
+| `_attempts` | Executor calls, retries, deadlines, and script results for a prepared task |
 | `templating` | The supported `{{...}}` references and their substitution |
 | `executors.base` | The `Executor` protocol, `ProcessOutcome`, and `write_script()` |
 | `executors.process` | `SubprocessExecutor` |

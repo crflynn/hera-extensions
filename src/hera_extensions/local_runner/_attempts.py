@@ -1,0 +1,172 @@
+"""Execute a prepared script invocation and capture its task result."""
+
+from __future__ import annotations
+
+import time
+from concurrent.futures import CancelledError
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Event
+
+from hera_extensions.local_runner.executors import Executor
+from hera_extensions.local_runner.results import Phase
+from hera_extensions.local_runner.results import TaskResult
+from hera_extensions.local_runner.spec import RetryBackoff
+from hera_extensions.local_runner.spec import ScriptTemplate
+from hera_extensions.logging import logger
+
+_MAX_RESULT_BYTES = 256 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class TaskInvocation:
+    name: str
+    script: ScriptTemplate
+    source: str
+    inputs: dict[str, str]  # Prepared by the scheduler and not changed after submission.
+    task_dir: Path
+    started: float
+    workflow_deadline: float | None
+    workflow_active_deadline_seconds: int | None
+
+
+def raise_if_cancelled(cancel_event: Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise CancelledError("workflow run cancelled")
+
+
+def run_attempts(task: TaskInvocation, executor: Executor, cancel_event: Event | None) -> TaskResult:
+    script = task.script
+    try:
+        shared_deadline = task.workflow_deadline
+        deadline_label = None
+        if shared_deadline is not None:
+            deadline_label = f"workflow activeDeadlineSeconds {task.workflow_active_deadline_seconds}"
+        # The template timeout spans attempts and backoff; activeDeadlineSeconds is per attempt.
+        if script.timeout_seconds is not None:
+            template_deadline = task.started + script.timeout_seconds
+            if shared_deadline is None or template_deadline < shared_deadline:
+                shared_deadline = template_deadline
+                deadline_label = f"template timeout {script.timeout_seconds:g}s"
+        run_with_timeout = getattr(executor, "run_with_timeout", None)
+        if (script.active_deadline_seconds is not None or shared_deadline is not None) and not callable(
+            run_with_timeout
+        ):
+            raise RuntimeError(
+                "executor does not support activeDeadlineSeconds or template timeout; use SubprocessExecutor"
+            )
+        retry_started = time.monotonic()
+        outcome = None
+        shared_deadline_limited = False
+        shared_deadline_expired = False
+        for attempt in range(script.retry_limit + 1):
+            raise_if_cancelled(cancel_event)
+            attempt_timeout_seconds: float | None = script.active_deadline_seconds
+            shared_deadline_limited = False
+            if shared_deadline is not None:
+                remaining_seconds = shared_deadline - time.monotonic()
+                if remaining_seconds <= 0:
+                    shared_deadline_expired = True
+                    break
+                if attempt_timeout_seconds is None or remaining_seconds <= attempt_timeout_seconds:
+                    attempt_timeout_seconds = remaining_seconds
+                    shared_deadline_limited = True
+            retry_error = None
+            try:
+                if attempt_timeout_seconds is None:
+                    outcome = executor.run(task.source, task.task_dir)
+                else:
+                    assert callable(run_with_timeout)  # Checked before entering the attempt loop.
+                    outcome = run_with_timeout(task.source, task.task_dir, attempt_timeout_seconds)
+            except Exception as error:
+                retry_error = error
+                if script.retry_policy not in {"Always", "OnError"} or attempt == script.retry_limit:
+                    raise
+            else:
+                if (
+                    (outcome.exit_code == 0 and not outcome.timed_out)
+                    or attempt == script.retry_limit
+                    or script.retry_policy == "OnError"
+                    or (outcome.timed_out and shared_deadline_limited)
+                ):
+                    break
+            backoff = script.retry_backoff
+            if backoff is None:
+                continue
+            delay = _retry_backoff_delay(backoff, attempt + 1)
+            if (
+                backoff.max_duration_seconds is not None
+                and time.monotonic() - retry_started + delay >= backoff.max_duration_seconds
+            ):
+                if retry_error is not None:
+                    raise retry_error
+                break
+            if shared_deadline is not None:
+                delay = min(delay, max(0.0, shared_deadline - time.monotonic()))
+            if delay > 0:
+                if cancel_event is None:
+                    time.sleep(delay)
+                else:
+                    cancel_event.wait(delay)
+        if outcome is None:
+            return TaskResult(
+                name=task.name,
+                template=script.name,
+                phase=Phase.FAILED,
+                inputs=task.inputs,
+                message=f"{deadline_label} expired before task start",
+                duration_seconds=time.monotonic() - task.started,
+            )
+    except Exception as error:  # an internal error, not a task failure
+        raise_if_cancelled(cancel_event)
+        logger.exception("task %r could not run", task.name)
+        return TaskResult(
+            name=task.name,
+            template=script.name,
+            phase=Phase.ERROR,
+            message=f"{type(error).__name__}: {error}",
+            duration_seconds=time.monotonic() - task.started,
+        )
+    succeeded = outcome.exit_code == 0 and not outcome.timed_out
+    if shared_deadline_expired:
+        message = f"{deadline_label} expired before retry"
+    elif outcome.timed_out and shared_deadline_limited:
+        message = f"{deadline_label} exceeded"
+    elif outcome.timed_out:
+        message = f"activeDeadlineSeconds {script.active_deadline_seconds} exceeded"
+    else:
+        message = None if succeeded else f"exit code {outcome.exit_code}"
+    return TaskResult(
+        name=task.name,
+        template=script.name,
+        phase=Phase.SUCCEEDED if succeeded else Phase.FAILED,
+        inputs=task.inputs,
+        result=_result(outcome.stdout) if succeeded else None,
+        stdout=outcome.stdout,
+        stderr=outcome.stderr,
+        exit_code=outcome.exit_code,
+        message=message,
+        duration_seconds=time.monotonic() - task.started,
+    )
+
+
+def _retry_backoff_delay(backoff: RetryBackoff, attempts: int) -> float:
+    delay = backoff.duration_seconds
+    for _ in range(attempts - 1):
+        delay *= backoff.factor
+        if backoff.cap_seconds is not None and delay >= backoff.cap_seconds:
+            return backoff.cap_seconds
+    if backoff.cap_seconds is not None:
+        return min(delay, backoff.cap_seconds)
+    return delay
+
+
+def _result(stdout: str) -> str:
+    # Matches Argo's WorkflowExecutor.CaptureScriptResult: remove exactly one trailing "\n",
+    # then keep only the last 256 kB. Argo slices bytes, so a cut can split a UTF-8 character.
+    result = stdout.removesuffix("\n")
+    encoded = result.encode()
+    if len(encoded) <= _MAX_RESULT_BYTES:
+        return result
+    logger.warning("task output is larger than 256 kB; only the last 256 kB were kept, as in Argo")
+    return encoded[-_MAX_RESULT_BYTES:].decode(errors="replace")

@@ -19,6 +19,7 @@ from typing import cast
 from pydantic import BaseModel
 from pydantic import ConfigDict
 
+from hera_extensions.local_runner import _fanout
 from hera_extensions.local_runner import constructors
 from hera_extensions.local_runner import templating
 from hera_extensions.validation import Issue
@@ -82,48 +83,12 @@ _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
     r"""\s*\{\{\s*((?:item(?:\.[A-Za-z_][A-Za-z0-9_.-]*)?|tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:outputs\.result|status)|steps\.[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:outputs\.result|status)|workflow\.status|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
-_TASK_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*tasks\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
-_STEP_RESULT_REFERENCE = re.compile(r"\s*\{\{\s*steps\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.result\s*\}\}\s*\Z")
-_DYNAMIC_SEQUENCE_REFERENCE = re.compile(r"\s*\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}\s*\Z")
-_INPUT_PARAMETER_REFERENCE = re.compile(r"\s*\{\{\s*inputs\.parameters\.([A-Za-z0-9_][A-Za-z0-9_.-]*)\s*\}\}\s*\Z")
 _DEPENDS_TOKEN = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:AnySucceeded|AllFailed|Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
 )
-_ItemScalar = str | int | bool | float
 _DependsPhase = Literal["Succeeded", "Failed", "Skipped", "Omitted", "Errored", "AnySucceeded", "AllFailed"]
 _RetryPolicy = Literal["Always", "OnError", "OnFailure"]
-_MAX_SEQUENCE_ITEMS = 10_000
-_MAX_SEQUENCE_INTEGER = 2**63 - 1
-_SEQUENCE_INTEGER = re.compile(r"[0-9]+\Z")
-_MAX_SEQUENCE_FORMAT_WIDTH = 64
-_SEQUENCE_FORMAT = re.compile(r"([^%]*)%(0?)([1-9][0-9]*)?([dX])([^%]*)\Z")
-
-
-def _is_supported_item_scalar(value: Any) -> bool:
-    return isinstance(value, str) or type(value) in (int, bool) or (type(value) is float and math.isfinite(value))
-
-
-def _is_supported_item(value: Any) -> bool:
-    return _is_supported_item_scalar(value) or (
-        isinstance(value, Mapping)
-        and all(isinstance(key, str) and _is_supported_item_scalar(item) for key, item in value.items())
-    )
-
-
-def _is_supported_item_list(value: Any) -> bool:
-    return isinstance(value, list) and all(_is_supported_item(item) for item in value)
-
-
-def _sequence_integer(value: Any) -> int | None:
-    if type(value) is int:
-        return value if 0 <= value <= _MAX_SEQUENCE_INTEGER else None
-    if not isinstance(value, str) or not _SEQUENCE_INTEGER.fullmatch(value):
-        return None
-    try:
-        parsed = int(value)
-    except ValueError:
-        return None
-    return parsed if parsed <= _MAX_SEQUENCE_INTEGER else None
+_UNSIGNED_INTEGER = re.compile(r"[0-9]+\Z")
 
 
 def _retry_limit(value: Any) -> int | None:
@@ -158,7 +123,7 @@ def _retry_policy(value: Any) -> _RetryPolicy | None:
 def _retry_duration_seconds(value: Any) -> float | None:
     if not isinstance(value, str) or not value:
         return None
-    if _SEQUENCE_INTEGER.fullmatch(value):
+    if _UNSIGNED_INTEGER.fullmatch(value):
         try:
             seconds = float(int(value))
         except (OverflowError, ValueError):
@@ -183,63 +148,10 @@ def _retry_duration_seconds(value: Any) -> float | None:
 
 
 def _template_timeout_seconds(value: Any) -> float | None:
-    if not isinstance(value, str) or not value or _SEQUENCE_INTEGER.fullmatch(value):
+    if not isinstance(value, str) or not value or _UNSIGNED_INTEGER.fullmatch(value):
         return None
     seconds = _retry_duration_seconds(value)
     return seconds if seconds is not None and seconds > 0 else None
-
-
-class _SequenceError(ValueError):
-    def __init__(self, message: str, *, field: str | None = None) -> None:
-        super().__init__(message)
-        self.field = field
-
-
-def _sequence_items(sequence: Mapping[str, Any], *, dynamic: bool = False) -> list[int | str]:
-    format_match = None
-    format_spec = None
-    if "format" in sequence:
-        format_value = sequence["format"]
-        format_match = _SEQUENCE_FORMAT.fullmatch(format_value) if isinstance(format_value, str) else None
-        if format_match is None:
-            raise _SequenceError(
-                "only one integer %d or %X directive with literal text is supported",
-                field="format",
-            )
-        zero_pad, width, kind = format_match.group(2, 3, 4)
-        if (zero_pad and width is None) or (
-            width is not None and (len(width) > 2 or int(width) > _MAX_SEQUENCE_FORMAT_WIDTH)
-        ):
-            raise _SequenceError(f"format width must be between 1 and {_MAX_SEQUENCE_FORMAT_WIDTH}", field="format")
-        format_spec = f"{zero_pad}{width or ''}{kind}"
-
-    has_count = "count" in sequence
-    has_end = "end" in sequence
-    if has_count == has_end:
-        raise _SequenceError("specify exactly one of count or end")
-
-    start = _sequence_integer(sequence.get("start", "0"))
-    limit_name = "count" if has_count else "end"
-    limit = _sequence_integer(sequence.get(limit_name))
-    if start is None or limit is None:
-        raise _SequenceError("start and count/end must be non-negative 64-bit integers")
-
-    if has_count:
-        count = limit
-    else:
-        if limit < start:
-            raise _SequenceError("end must be greater than or equal to start")
-        count = limit - start + 1
-
-    if count > _MAX_SEQUENCE_ITEMS:
-        kind = "dynamic" if dynamic else "static"
-        raise _SequenceError(f"{kind} withSequence cannot expand more than {_MAX_SEQUENCE_ITEMS:,} items")
-    if count and start + count - 1 > _MAX_SEQUENCE_INTEGER:
-        raise _SequenceError("sequence values must fit in a non-negative 64-bit integer")
-    if format_match is None:
-        return list(range(start, start + count))
-    prefix, _, _, _, suffix = format_match.groups()
-    return [f"{prefix}{value:{format_spec}}{suffix}" for value in range(start, start + count)]
 
 
 class _Frozen(BaseModel):
@@ -299,7 +211,7 @@ class Node(_Frozen):
     continue_on_error: bool = False
     depends: tuple[DependsToken, ...] | None = None
     when: WhenCondition | None = None
-    item: _ItemScalar | dict[str, _ItemScalar] | None = None
+    item: _fanout.ItemScalar | dict[str, _fanout.ItemScalar] | None = None
     with_param_from: str | None = None
     with_param_input: str | None = None
     with_param_parameter: str | None = None
@@ -310,6 +222,20 @@ class Node(_Frozen):
     with_sequence_format_source: str | None = None
     with_sequence_format_input: str | None = None
     with_sequence_inputs: dict[Literal["count", "start", "end"], str] | None = None
+
+    @property
+    def is_dynamic_fanout(self) -> bool:
+        return (
+            self.with_param_from is not None
+            or self.with_param_input is not None
+            or self.with_param_parameter is not None
+            or self.with_sequence_sources is not None
+            or self.with_sequence_parameters is not None
+            or self.with_sequence_inputs is not None
+            or self.with_sequence_format_parameter is not None
+            or self.with_sequence_format_source is not None
+            or self.with_sequence_format_input is not None
+        )
 
 
 class GraphTemplate(_Frozen):
@@ -403,29 +329,6 @@ class _Checker:
             if key not in allowed:
                 self.issue(f"{location}.{key}", "field is not supported by the local runner")
         return dict(value)
-
-    def sequence_items(self, value: Any, location: str) -> list[int | str] | None:
-        sequence = self.keys(value, {"count", "end", "format", "start"}, location)
-        try:
-            return _sequence_items(sequence)
-        except _SequenceError as error:
-            error_location = f"{location}.{error.field}" if error.field is not None else location
-            self.issue(error_location, str(error))
-            return None
-
-    def literal_items(self, value: Any, location: str) -> list[Any] | None:
-        try:
-            items = json.loads(value) if isinstance(value, str) else None
-        except (ValueError, RecursionError):
-            items = None
-        if not _is_supported_item_list(items):
-            self.issue(
-                location,
-                "only literal JSON arrays of supported scalar values or objects with "
-                "supported scalar fields are supported",
-            )
-            return None
-        return items
 
     def expand_fanout_depends(
         self,
@@ -623,7 +526,7 @@ class _Checker:
                 self.issue(f"{node_location}.template", f"template {node.template!r} does not exist")
                 continue
             callee_kind = self.template_kind(node.template)
-            if node.item is not None and callee_kind != "script":
+            if callee_kind != "script" and (node.item is not None or node.is_dynamic_fanout):
                 self.issue(node_location, "fan-out is supported only for script templates")
             callee_inputs: tuple[InputParameter, ...] | None = None
             if callee_kind == "script":
@@ -650,17 +553,7 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                     item=node.item,
-                    allow_dynamic_item=(
-                        node.with_param_from is not None
-                        or node.with_param_input is not None
-                        or node.with_param_parameter is not None
-                        or node.with_sequence_sources is not None
-                        or node.with_sequence_parameters is not None
-                        or node.with_sequence_inputs is not None
-                        or node.with_sequence_format_parameter is not None
-                        or node.with_sequence_format_source is not None
-                        or node.with_sequence_format_input is not None
-                    ),
+                    allow_dynamic_item=node.is_dynamic_fanout,
                 )
             if node.with_param_from is not None:
                 self.check_references(
@@ -757,17 +650,7 @@ class _Checker:
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
                     item=node.item,
-                    allow_dynamic_item=(
-                        node.with_param_from is not None
-                        or node.with_param_input is not None
-                        or node.with_param_parameter is not None
-                        or node.with_sequence_sources is not None
-                        or node.with_sequence_parameters is not None
-                        or node.with_sequence_inputs is not None
-                        or node.with_sequence_format_parameter is not None
-                        or node.with_sequence_format_source is not None
-                        or node.with_sequence_format_input is not None
-                    ),
+                    allow_dynamic_item=node.is_dynamic_fanout,
                 )
 
         graph = GraphTemplate(
@@ -1048,126 +931,26 @@ class _Checker:
 
         expanded_names = {name: [name] for name in raw}
         fanout_items: dict[str, list[Any]] = {}
-        dynamic_fanout_sources: dict[str, str] = {}
-        dynamic_fanout_inputs: dict[str, str] = {}
-        dynamic_fanout_parameters: dict[str, str] = {}
-        dynamic_sequence_specs: dict[str, dict[str, Any]] = {}
-        dynamic_sequence_sources: dict[str, dict[Literal["count", "start", "end"], str]] = {}
-        dynamic_sequence_parameters: dict[str, dict[Literal["count", "start", "end"], str]] = {}
-        dynamic_sequence_inputs: dict[str, dict[Literal["count", "start", "end"], str]] = {}
-        dynamic_sequence_format_parameters: dict[str, str] = {}
-        dynamic_sequence_format_sources: dict[str, str] = {}
-        dynamic_sequence_format_inputs: dict[str, str] = {}
+        dynamic_fanouts: dict[str, _fanout.DynamicFields] = {}
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
-            fanout_fields = ("withItems", "withParam", "withSequence")
-            if sum(field in task for field in fanout_fields) > 1:
-                self.issue(task_location, "withItems, withParam, and withSequence cannot be used together")
+            fanout = _fanout.normalize_fanout(task, prefix="tasks", location=task_location, issue=self.issue)
+            if fanout is None:
                 continue
-            if "withItems" in task:
-                fanout_field = "withItems"
-                items = task[fanout_field]
-                if not _is_supported_item_list(items):
-                    self.issue(
-                        f"{task_location}.withItems",
-                        "only static lists of supported scalar values or objects with "
-                        "supported scalar fields are supported",
-                    )
-                    continue
-            elif "withParam" in task:
-                fanout_field = "withParam"
-                dynamic_source = _task_result_source(task[fanout_field])
-                dynamic_input = _dynamic_input_source(task[fanout_field])
-                dynamic_parameter = _dynamic_workflow_parameter_source(task[fanout_field])
-                if dynamic_source is not None:
-                    dynamic_fanout_sources[name] = dynamic_source
-                    continue
-                if dynamic_input is not None:
-                    dynamic_fanout_inputs[name] = dynamic_input
-                    continue
-                if dynamic_parameter is not None:
-                    dynamic_fanout_parameters[name] = dynamic_parameter
-                    continue
-                items = self.literal_items(task[fanout_field], f"{task_location}.withParam")
-                if items is None:
-                    continue
-            elif "withSequence" in task:
-                fanout_field = "withSequence"
-                sequence = task[fanout_field]
-                dynamic_sources = _dynamic_sequence_sources(sequence)
-                dynamic_parameters = _dynamic_sequence_parameters(sequence)
-                dynamic_inputs = _dynamic_sequence_inputs(sequence)
-                dynamic_format_parameter = _dynamic_workflow_parameter_source(sequence.get("format"))
-                dynamic_format_source = _task_result_source(sequence.get("format"))
-                dynamic_format_input = _dynamic_input_source(sequence.get("format"))
-                dynamic_fields = set(dynamic_sources or ()) | set(dynamic_parameters or ()) | set(dynamic_inputs or ())
-                if (
-                    dynamic_fields
-                    or dynamic_format_source is not None
-                    or dynamic_format_parameter is not None
-                    or dynamic_format_input is not None
-                ):
-                    if len(dynamic_fields) > 2:
-                        self.issue(
-                            f"{task_location}.withSequence",
-                            "at most two dynamic sequence bounds are supported",
-                        )
-                        continue
-                    static_sequence = dict(sequence)
-                    if (
-                        dynamic_format_parameter is not None
-                        or dynamic_format_source is not None
-                        or dynamic_format_input is not None
-                    ):
-                        static_sequence["format"] = "%d"
-                    if {"start", "end"} <= dynamic_fields:
-                        static_sequence["start"] = "0"
-                        static_sequence["end"] = "0"
-                    if "count" in dynamic_fields:
-                        static_sequence["count"] = "1"
-                    if "start" in dynamic_fields and "end" not in dynamic_fields:
-                        static_sequence["start"] = static_sequence.get("end", "0")
-                    if "end" in dynamic_fields and "start" not in dynamic_fields:
-                        static_sequence["end"] = static_sequence.get("start", "0")
-                    if self.sequence_items(static_sequence, f"{task_location}.withSequence") is None:
-                        continue
-                    dynamic_sequence_specs[name] = dict(sequence)
-                    if dynamic_sources is not None:
-                        dynamic_sequence_sources[name] = dynamic_sources
-                    if dynamic_parameters is not None:
-                        dynamic_sequence_parameters[name] = dynamic_parameters
-                    if dynamic_inputs is not None:
-                        dynamic_sequence_inputs[name] = dynamic_inputs
-                    if dynamic_format_parameter is not None:
-                        dynamic_sequence_format_parameters[name] = dynamic_format_parameter
-                    if dynamic_format_source is not None:
-                        dynamic_sequence_format_sources[name] = dynamic_format_source
-                    if dynamic_format_input is not None:
-                        dynamic_sequence_format_inputs[name] = dynamic_format_input
-                    continue
-                items = self.sequence_items(sequence, f"{task_location}.withSequence")
-                if items is None:
-                    continue
-            else:
+            if fanout.dynamic is not None:
+                dynamic_fanouts[name] = fanout.dynamic
+                continue
+            items = fanout.items
+            if items is None:
                 continue
             if not items:
-                self.issue(f"{task_location}.{fanout_field}", "DAG fan-out lists must not be empty")
+                self.issue(f"{task_location}.{fanout.field}", "DAG fan-out lists must not be empty")
                 continue
             fanout_items[name] = items
             expanded_names[name] = [f"{name}[{index}]" for index in range(len(items))]
 
         fanout_names = set(fanout_items)
-        dynamic_fanout_names = (
-            set(dynamic_fanout_sources)
-            | set(dynamic_fanout_inputs)
-            | set(dynamic_fanout_parameters)
-            | set(dynamic_sequence_sources)
-            | set(dynamic_sequence_parameters)
-            | set(dynamic_sequence_inputs)
-            | set(dynamic_sequence_format_parameters)
-            | set(dynamic_sequence_format_sources)
-            | set(dynamic_sequence_format_inputs)
-        )
+        dynamic_fanout_names = set(dynamic_fanouts)
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
             continue_on_failed, continue_on_error = self.continue_on(
@@ -1242,16 +1025,7 @@ class _Checker:
                     continue_on_failed=continue_on_failed,
                     continue_on_error=continue_on_error,
                     item=item,
-                    with_param_from=dynamic_fanout_sources.get(name),
-                    with_param_input=dynamic_fanout_inputs.get(name),
-                    with_param_parameter=dynamic_fanout_parameters.get(name),
-                    with_sequence_spec=dynamic_sequence_specs.get(name),
-                    with_sequence_sources=dynamic_sequence_sources.get(name),
-                    with_sequence_parameters=dynamic_sequence_parameters.get(name),
-                    with_sequence_inputs=dynamic_sequence_inputs.get(name),
-                    with_sequence_format_parameter=dynamic_sequence_format_parameters.get(name),
-                    with_sequence_format_source=dynamic_sequence_format_sources.get(name),
-                    with_sequence_format_input=dynamic_sequence_format_inputs.get(name),
+                    **dynamic_fanouts.get(name, _fanout.NO_DYNAMIC_FIELDS),
                 )
         return nodes
 
@@ -1291,113 +1065,14 @@ class _Checker:
                             " in a fan-out compared with a string literal using == or != are supported,"
                             " including whole expression tags for parameter comparisons",
                         )
-                fanout_fields = ("withItems", "withParam", "withSequence")
-                if sum(field in step for field in fanout_fields) > 1:
-                    self.issue(step_location, "withItems, withParam, and withSequence cannot be used together")
+                fanout = _fanout.normalize_fanout(step, prefix="steps", location=step_location, issue=self.issue)
+                if fanout is None:
                     continue
-                with_sequence_spec: dict[str, Any] | None = None
-                with_sequence_sources: dict[Literal["count", "start", "end"], str] | None = None
-                with_sequence_parameters: dict[Literal["count", "start", "end"], str] | None = None
-                with_sequence_inputs: dict[Literal["count", "start", "end"], str] | None = None
-                with_sequence_format_parameter: str | None = None
-                with_sequence_format_source: str | None = None
-                with_sequence_format_input: str | None = None
-                with_param_from = None
-                with_param_input = None
-                with_param_parameter = None
-                if "withItems" in step:
-                    items = step["withItems"]
-                    supported_items = _is_supported_item_list(items)
-                    if not supported_items:
-                        self.issue(
-                            f"{step_location}.withItems",
-                            "only static lists of supported scalar values or objects with "
-                            "supported scalar fields are supported",
-                        )
-                        continue
-                    expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
-                elif "withSequence" in step:
-                    sequence = step["withSequence"]
-                    dynamic_sources = _dynamic_sequence_sources(sequence, prefix="steps")
-                    dynamic_parameters = _dynamic_sequence_parameters(sequence)
-                    dynamic_inputs = _dynamic_sequence_inputs(sequence)
-                    dynamic_format_parameter = _dynamic_workflow_parameter_source(sequence.get("format"))
-                    dynamic_format_source = _step_result_source(sequence.get("format"))
-                    dynamic_format_input = _dynamic_input_source(sequence.get("format"))
-                    dynamic_fields = (
-                        set(dynamic_sources or ()) | set(dynamic_parameters or ()) | set(dynamic_inputs or ())
-                    )
-                    if len(dynamic_fields) > 2:
-                        self.issue(
-                            f"{step_location}.withSequence",
-                            "at most two dynamic sequence bounds are supported",
-                        )
-                        continue
-                    if (
-                        dynamic_fields
-                        or dynamic_format_source is not None
-                        or dynamic_format_parameter is not None
-                        or dynamic_format_input is not None
-                    ):
-                        if dynamic_sources is not None:
-                            with_sequence_sources = dynamic_sources
-                        if dynamic_parameters is not None:
-                            with_sequence_parameters = dynamic_parameters
-                        if dynamic_inputs is not None:
-                            with_sequence_inputs = dynamic_inputs
-                        if dynamic_format_parameter is not None:
-                            with_sequence_format_parameter = dynamic_format_parameter
-                        if dynamic_format_source is not None:
-                            with_sequence_format_source = dynamic_format_source
-                        if dynamic_format_input is not None:
-                            with_sequence_format_input = dynamic_format_input
-                        with_sequence_spec = dict(sequence)
-                        static_sequence = dict(sequence)
-                        if (
-                            dynamic_format_source is not None
-                            or dynamic_format_parameter is not None
-                            or dynamic_format_input is not None
-                        ):
-                            static_sequence["format"] = "%d"
-                        for field in dynamic_fields:
-                            if field == "count":
-                                static_sequence["count"] = "1"
-                            elif field == "start":
-                                static_sequence["start"] = (
-                                    "0" if "end" in dynamic_fields else static_sequence.get("end", "0")
-                                )
-                            else:
-                                static_sequence["end"] = (
-                                    "0" if "start" in dynamic_fields else static_sequence.get("start", "0")
-                                )
-                        if self.sequence_items(static_sequence, f"{step_location}.withSequence") is None:
-                            continue
-                        expanded = [(name, None)]
-                    else:
-                        items = self.sequence_items(sequence, f"{step_location}.withSequence")
-                        if items is None:
-                            continue
-                        expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
-                elif "withParam" in step:
-                    dynamic_source = _step_result_source(step["withParam"])
-                    dynamic_input = _dynamic_input_source(step["withParam"])
-                    dynamic_parameter = _dynamic_workflow_parameter_source(step["withParam"])
-                    if dynamic_source is not None:
-                        with_param_from = dynamic_source
-                        expanded = [(name, None)]
-                    elif dynamic_input is not None:
-                        with_param_input = dynamic_input
-                        expanded = [(name, None)]
-                    elif dynamic_parameter is not None:
-                        with_param_parameter = dynamic_parameter
-                        expanded = [(name, None)]
-                    else:
-                        items = self.literal_items(step["withParam"], f"{step_location}.withParam")
-                        if items is None:
-                            continue
-                        expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
-                else:
-                    expanded = [(name, None)]
+                expanded = (
+                    [(f"{name}[{index}]", item) for index, item in enumerate(fanout.items)]
+                    if fanout.items is not None
+                    else [(name, None)]
+                )
                 for expanded_name, item in expanded:
                     nodes[expanded_name] = Node(
                         name=expanded_name,
@@ -1408,16 +1083,7 @@ class _Checker:
                         continue_on_error=continue_on_error,
                         when=when,
                         item=item,
-                        with_sequence_spec=with_sequence_spec,
-                        with_sequence_sources=with_sequence_sources,
-                        with_param_from=with_param_from,
-                        with_param_input=with_param_input,
-                        with_param_parameter=with_param_parameter,
-                        with_sequence_parameters=with_sequence_parameters,
-                        with_sequence_inputs=with_sequence_inputs,
-                        with_sequence_format_parameter=with_sequence_format_parameter,
-                        with_sequence_format_source=with_sequence_format_source,
-                        with_sequence_format_input=with_sequence_format_input,
+                        **(fanout.dynamic or _fanout.NO_DYNAMIC_FIELDS),
                     )
                     current.add(expanded_name)
             previous = frozenset(current) if current else previous
@@ -1464,7 +1130,7 @@ class _Checker:
         prefix: str | None,
         results: set[str],
         graph_nodes: set[str],
-        item: _ItemScalar | dict[str, _ItemScalar] | None = None,
+        item: _fanout.ItemScalar | dict[str, _fanout.ItemScalar] | None = None,
         allow_dynamic_item: bool = False,
     ) -> None:
         for reference in templating.references(text):
@@ -1624,85 +1290,6 @@ def _success_condition(dependencies: Any) -> tuple[DependsToken, ...]:
         if index:
             tokens.append(DependsToken(kind="and"))
     return tuple(tokens)
-
-
-def _task_result_source(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    match = _TASK_RESULT_REFERENCE.fullmatch(value)
-    return None if match is None else match.group(1)
-
-
-def _step_result_source(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    match = _STEP_RESULT_REFERENCE.fullmatch(value)
-    return None if match is None else match.group(1)
-
-
-def _dynamic_input_source(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    match = _INPUT_PARAMETER_REFERENCE.fullmatch(value)
-    return None if match is None else match.group(1)
-
-
-def _dynamic_workflow_parameter_source(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    match = _DYNAMIC_SEQUENCE_REFERENCE.fullmatch(value)
-    if match is None:
-        return None
-    kind = templating.classify(match.group(1))
-    return kind[1] if kind is not None and kind[0] == "workflow" else None
-
-
-def _dynamic_sequence_sources(
-    value: Any, *, prefix: Literal["tasks", "steps"] = "tasks"
-) -> dict[Literal["count", "start", "end"], str] | None:
-    if not isinstance(value, Mapping):
-        return None
-    fields: tuple[Literal["count", "start", "end"], ...] = ("count", "start", "end")
-    sources: dict[Literal["count", "start", "end"], str] = {}
-    for field in fields:
-        if field not in value:
-            continue
-        source = _task_result_source(value[field]) if prefix == "tasks" else _step_result_source(value[field])
-        if source is not None:
-            sources[field] = source
-    return sources or None
-
-
-def _dynamic_sequence_parameters(value: Any) -> dict[Literal["count", "start", "end"], str] | None:
-    if not isinstance(value, Mapping):
-        return None
-    fields: tuple[Literal["count", "start", "end"], ...] = ("count", "start", "end")
-    parameters: dict[Literal["count", "start", "end"], str] = {}
-    for field in fields:
-        if field not in value or not isinstance(value[field], str):
-            continue
-        match = _DYNAMIC_SEQUENCE_REFERENCE.fullmatch(value[field])
-        if match is None:
-            continue
-        reference = match.group(1)
-        kind = templating.classify(reference)
-        if kind is not None and kind[0] == "workflow":
-            parameters[field] = kind[1]
-    return parameters or None
-
-
-def _dynamic_sequence_inputs(value: Any) -> dict[Literal["count", "start", "end"], str] | None:
-    if not isinstance(value, Mapping):
-        return None
-    fields: tuple[Literal["count", "start", "end"], ...] = ("count", "start", "end")
-    inputs: dict[Literal["count", "start", "end"], str] = {}
-    for field in fields:
-        if field not in value:
-            continue
-        input_name = _dynamic_input_source(value[field])
-        if input_name is not None:
-            inputs[field] = input_name
-    return inputs or None
 
 
 def _parse_when(expression: Any, *, workflow_status_values: tuple[str, ...] = ()) -> WhenCondition | None:

@@ -27,12 +27,14 @@ def test_classify(reference, expected):
 
 
 def test_substitute_replaces_known_references():
-    assert templating.substitute("x={{ inputs.parameters.x }}", {"inputs.parameters.x": "1"}) == "x=1"
+    values = {"inputs.parameters.x": "1"}
+    assert templating.substitute("x={{ inputs.parameters.x }}", values.__getitem__) == "x=1"
 
 
 def test_substitute_rejects_unknown_references():
+    values: dict[str, str] = {}
     with pytest.raises(templating.TemplateError, match="unresolved"):
-        templating.substitute("{{inputs.parameters.y}}", {})
+        templating.substitute("{{inputs.parameters.y}}", values.__getitem__)
 
 
 @pytest.mark.parametrize(("value", "expected"), [("text", "text"), (3, "3"), (True, "true"), ([1, 2], "[1, 2]")])

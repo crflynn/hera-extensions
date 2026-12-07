@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable
 
 _TAG = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
 _NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
@@ -95,8 +95,8 @@ def classify(reference: str) -> tuple[str, str] | tuple[str, str, str] | None:
     return None
 
 
-def substitute(text: str, values: Mapping[str, str]) -> str:
-    """Replace each `{{reference}}` in `text` with `values[reference]`."""
+def substitute(text: str, lookup: Callable[[str], str]) -> str:
+    """Replace each `{{reference}}` in `text` with its value from `lookup`."""
 
     def replace(match: re.Match[str]) -> str:
         reference = match.group(1).strip()
@@ -107,7 +107,7 @@ def substitute(text: str, values: Mapping[str, str]) -> str:
                 raise TemplateError(f"unsupported expression tag {{{{{reference}}}}}")
             reference = _reference(expression)
         try:
-            value = values[reference]
+            value = lookup(reference)
         except KeyError:
             raise TemplateError(f"unresolved reference {{{{{reference}}}}}") from None
         if expression is not None and (operator := expression["operator"]) is not None:

@@ -4,7 +4,9 @@ import json
 import threading
 import time
 from concurrent.futures import CancelledError
+from itertools import count
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fixtures.workflows import argo_retry_backoff
@@ -187,7 +189,7 @@ def test_cancel_event_prevents_retrying_a_failed_attempt(fixture):
 
 def test_script_retry_backoff_uses_exponential_delays_capped_by_argo_limit(monkeypatch):
     delays = []
-    monkeypatch.setattr("hera_extensions.local_runner.runner.time.sleep", delays.append)
+    monkeypatch.setattr("hera_extensions.local_runner._attempts.time.sleep", delays.append)
     executor = RetryExecutor([1, 1, 0])
 
     result = run(argo_retry_backoff.workflow, executor=executor)
@@ -199,7 +201,7 @@ def test_script_retry_backoff_uses_exponential_delays_capped_by_argo_limit(monke
 
 def test_script_retry_backoff_max_duration_stops_retrying_before_deadline(monkeypatch):
     delays = []
-    monkeypatch.setattr("hera_extensions.local_runner.runner.time.sleep", delays.append)
+    monkeypatch.setattr("hera_extensions.local_runner._attempts.time.sleep", delays.append)
     manifest = argo_retry_backoff.workflow.to_dict()
     script_template = next(
         template for template in manifest["spec"]["templates"] if template.get("name") == "retry-script"
@@ -217,7 +219,7 @@ def test_script_retry_backoff_max_duration_stops_retrying_before_deadline(monkey
 @pytest.mark.parametrize("retry_policy", ["Always", "OnError"])
 def test_error_retry_policies_retry_executor_errors(retry_policy, monkeypatch):
     delays = []
-    monkeypatch.setattr("hera_extensions.local_runner.runner.time.sleep", delays.append)
+    monkeypatch.setattr("hera_extensions.local_runner._attempts.time.sleep", delays.append)
     manifest = argo_retry_backoff.workflow.to_dict()
     script_template = next(
         template for template in manifest["spec"]["templates"] if template.get("name") == "retry-script"
@@ -241,7 +243,7 @@ def test_error_retry_policies_retry_executor_errors(retry_policy, monkeypatch):
 
 def test_on_error_retry_policy_does_not_retry_failed_processes(monkeypatch):
     delays = []
-    monkeypatch.setattr("hera_extensions.local_runner.runner.time.sleep", delays.append)
+    monkeypatch.setattr("hera_extensions.local_runner._attempts.time.sleep", delays.append)
     manifest = argo_retry_backoff.workflow.to_dict()
     script_template = next(
         template for template in manifest["spec"]["templates"] if template.get("name") == "retry-script"
@@ -269,6 +271,90 @@ def test_script_retry_limit_does_not_retry_executor_errors():
     assert executor.started == ["retry-script"]
 
 
+@pytest.mark.parametrize(
+    ("workflow_limit", "template_timeout", "attempt_limit", "expected"),
+    [
+        (1, None, None, 1),
+        (None, "500ms", None, 0.5),
+        (3, "500ms", 1, 0.5),
+        (1, "3s", 2, 1),
+        (3, "2s", 1, 1),
+    ],
+)
+def test_script_uses_shortest_applicable_deadline(
+    monkeypatch, workflow_limit, template_timeout, attempt_limit, expected
+):
+    manifest = script_entrypoint.workflow.to_dict()
+    spec = manifest["spec"]
+    script = spec["templates"][0]
+    if workflow_limit is not None:
+        spec["activeDeadlineSeconds"] = workflow_limit
+    if template_timeout is not None:
+        script["timeout"] = template_timeout
+    if attempt_limit is not None:
+        script["activeDeadlineSeconds"] = attempt_limit
+    ticks = count(100_000)
+    clock = SimpleNamespace(monotonic=lambda: next(ticks) / 1000)
+    monkeypatch.setattr("hera_extensions.local_runner.runner.time", clock)
+    monkeypatch.setattr("hera_extensions.local_runner._attempts.time", clock)
+    budgets: list[float] = []
+
+    class TimedExecutor(FakeExecutor):
+        def run_with_timeout(self, source: str, task_dir: Path, timeout_seconds: float) -> ProcessOutcome:
+            budgets.append(timeout_seconds)
+            return self.run(source, task_dir)
+
+    result = run(manifest, executor=TimedExecutor())
+
+    assert result.succeeded
+    assert budgets == pytest.approx([expected], abs=0.02)
+
+
+def test_template_timeout_bounds_attempts_and_backoff_but_not_exit_handler(monkeypatch):
+    manifest = script_entrypoint.workflow.to_dict()
+    script = manifest["spec"]["templates"][0]
+    script.update(
+        activeDeadlineSeconds=1,
+        timeout="2500ms",
+        retryStrategy={"limit": "4", "backoff": {"duration": "100ms", "cap": "100ms"}},
+    )
+    manifest["spec"]["onExit"] = "notify"
+    manifest["spec"]["templates"].append(
+        {
+            "name": "notify",
+            "timeout": "200ms",
+            "script": {"image": "python:3.12", "command": ["python"], "source": "print('{{workflow.status}}')"},
+        }
+    )
+    now = 100.0
+    budgets: list[tuple[str, float]] = []
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    clock = SimpleNamespace(monotonic=lambda: now, sleep=sleep)
+    monkeypatch.setattr("hera_extensions.local_runner.runner.time", clock)
+    monkeypatch.setattr("hera_extensions.local_runner._attempts.time", clock)
+
+    class TimingOutExecutor(FakeExecutor):
+        def run_with_timeout(self, source: str, task_dir: Path, timeout_seconds: float) -> ProcessOutcome:
+            nonlocal now
+            budgets.append((task_dir.name, timeout_seconds))
+            if task_dir.name == "notify":
+                return self.run(source, task_dir)
+            now += timeout_seconds
+            return ProcessOutcome(exit_code=-1, stdout="", stderr="", timed_out=True)
+
+    result = run(manifest, executor=TimingOutExecutor())
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["add"].message == "template timeout 2.5s exceeded"
+    assert result.tasks["onExit.notify"].phase is Phase.SUCCEEDED
+    assert [name for name, _ in budgets] == ["add", "add", "add", "notify"]
+    assert [seconds for _, seconds in budgets] == pytest.approx([1, 1, 0.3, 0.2])
+
+
 class ErrorOnFanoutItemsExecutor(FakeExecutor):
     def run(self, source: str, task_dir: Path) -> ProcessOutcome:
         if task_dir.name in {"errored-items[0]", "mixed-items[1]"}:
@@ -282,6 +368,72 @@ def test_errored_dependency_runs_recovery_task():
     assert result.phase is Phase.ERROR
     assert result.tasks["b"].phase is Phase.ERROR
     assert result.tasks["after-errored"].phase is Phase.SUCCEEDED
+
+
+def test_missing_result_during_preparation_runs_error_recovery_without_an_attempt():
+    manifest = dag_task_results.workflow.to_dict()
+    first, second, third = next(
+        template["dag"]["tasks"] for template in manifest["spec"]["templates"] if "dag" in template
+    )
+    second.pop("dependencies", None)
+    second["depends"] = f"{first['name']}.Failed"
+    third.pop("dependencies", None)
+    third["depends"] = f"{second['name']}.Errored"
+    third["arguments"]["parameters"][0]["value"] = "1"
+    executor = FakeExecutor(exit_codes={"first": 1})
+
+    result = run(manifest, executor=executor, max_parallel=1)
+
+    assert result.phase is Phase.ERROR
+    assert result.tasks["second"].phase is Phase.ERROR
+    assert result.tasks["second"].message == "TemplateError: unresolved reference {{tasks.first.outputs.result}}"
+    assert result.tasks["third"].phase is Phase.SUCCEEDED
+    assert executor.started == ["first", "third"]
+
+
+@pytest.mark.parametrize("dynamic", [False, True], ids=["static", "dynamic"])
+@pytest.mark.parametrize("prerequisite", [False, True], ids=["recovery-action", "recovery-prerequisite"])
+def test_fail_fast_runs_fanout_items_needed_for_recovery(dynamic, prerequisite):
+    loop = {"name": "c-loop", "template": "work", "depends": "a-broken.Failed"}
+    arguments = {}
+    if dynamic:
+        loop["withParam"] = "{{workflow.parameters.items}}"
+        arguments = {"parameters": [{"name": "items", "value": "[1, 2]"}]}
+    else:
+        loop["withItems"] = [1, 2]
+    tasks = [{"name": "a-broken", "template": "work"}, loop, {"name": "z-unrelated", "template": "work"}]
+    expected = ["a-broken", "c-loop[0]", "c-loop[1]"]
+    if prerequisite:
+        loop["depends"] = "b-prepare.Succeeded"
+        tasks.extend(
+            [
+                {"name": "b-prepare", "template": "work"},
+                {"name": "d-recover", "template": "work", "depends": "a-broken.Failed || c-loop.Succeeded"},
+            ]
+        )
+        expected = ["a-broken", "b-prepare", "c-loop[0]", "c-loop[1]", "d-recover"]
+    manifest = {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {"generateName": "fanout-recovery-"},
+        "spec": {
+            "entrypoint": "main",
+            "arguments": arguments,
+            "templates": [
+                {"name": "main", "dag": {"tasks": tasks}},
+                {"name": "work", "script": {"image": "python:3.12", "command": ["python"], "source": "print('ok')"}},
+            ],
+        },
+    }
+    executor = FakeExecutor(exit_codes={"a-broken": 1})
+
+    result = run(manifest, executor=executor, max_parallel=1)
+
+    assert result.phase is Phase.FAILED
+    assert executor.started == expected
+    assert result.tasks["c-loop[0]"].phase is Phase.SUCCEEDED
+    assert result.tasks["c-loop[1]"].phase is Phase.SUCCEEDED
+    assert result.tasks["z-unrelated"].phase is Phase.OMITTED
 
 
 def test_dag_fanout_errored_statuses_and_mixed_failure_precedence():
@@ -502,6 +654,41 @@ def test_nested_template_failure_fails_the_calling_task():
     assert result.tasks["call.sibling"].phase is Phase.SUCCEEDED
     assert result.tasks["later"].phase is Phase.OMITTED
     assert sorted(fake.started) == ["broken", "sibling"]
+
+
+def test_nested_failure_runs_recovery_before_finishing_the_parent_scope():
+    manifest = {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {"generateName": "nested-recovery-"},
+        "spec": {
+            "entrypoint": "main",
+            "templates": [
+                {"name": "main", "dag": {"tasks": [{"name": "outer", "template": "outer-dag"}]}},
+                {
+                    "name": "outer-dag",
+                    "dag": {
+                        "tasks": [
+                            {"name": "inner", "template": "inner-dag"},
+                            {"name": "recover", "template": "work", "depends": "inner.Failed"},
+                            {"name": "unrelated", "template": "work", "depends": "recover.Succeeded"},
+                        ]
+                    },
+                },
+                {"name": "inner-dag", "dag": {"tasks": [{"name": "broken", "template": "work"}]}},
+                {"name": "work", "script": {"image": "python:3.12", "command": ["python"], "source": "print('ok')"}},
+            ],
+        },
+    }
+    executor = FakeExecutor(exit_codes={"broken": 1})
+
+    result = run(manifest, executor=executor, max_parallel=1)
+
+    assert result.phase is Phase.FAILED
+    assert executor.started == ["broken", "recover"]
+    assert result.tasks["outer"].phase is Phase.FAILED
+    assert result.tasks["outer.recover"].phase is Phase.SUCCEEDED
+    assert result.tasks["outer.unrelated"].phase is Phase.OMITTED
 
 
 def test_nested_template_tasks_run_in_their_own_directories():

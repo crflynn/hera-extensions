@@ -6,7 +6,9 @@ Each module defines `workflow` and documents the behavior that tests expect from
 
 from fixtures.workflows import argo_continue_on
 from fixtures.workflows import argo_exit_handler_dag
+from fixtures.workflows import argo_expression_string_comparison
 from fixtures.workflows import argo_expression_variable_reference
+from fixtures.workflows import argo_expression_when
 from fixtures.workflows import argo_pending_timeout
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_task_status_when
@@ -71,7 +73,9 @@ from fixtures.workflows import workflow_parameters
 
 SUPPORTED = [
     argo_continue_on,
+    argo_expression_string_comparison,
     argo_expression_variable_reference,
+    argo_expression_when,
     argo_exit_handler_dag,
     argo_retry_backoff,
     argo_pending_timeout,
