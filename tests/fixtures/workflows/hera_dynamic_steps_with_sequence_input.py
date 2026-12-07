@@ -36,6 +36,15 @@ with Workflow(
             arguments={"message": "{{item}}"},
         )
         say(
+            name="sequence-input-format",
+            with_sequence=Sequence(
+                count="{{inputs.parameters.count}}",
+                start="{{inputs.parameters.start}}",
+                format="{{inputs.parameters.format}}",
+            ),
+            arguments={"message": "{{item}}"},
+        )
+        say(
             name="sequence-format",
             with_sequence=Sequence(
                 count="3",

@@ -62,4 +62,13 @@ with Workflow(
             ),
             arguments={"message": "{{item}}"},
         )
+        say(
+            name="format-result-bounds",
+            with_sequence=Sequence(
+                count=generated.result,
+                start="2",
+                format=generated_format.result,
+            ),
+            arguments={"message": "{{item}}"},
+        )
         finish(name="finish")

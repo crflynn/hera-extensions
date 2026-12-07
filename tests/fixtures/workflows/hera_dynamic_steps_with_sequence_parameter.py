@@ -22,12 +22,21 @@ def finish():
 with Workflow(
     generate_name="hera-dynamic-steps-sequence-parameter-",
     entrypoint="s",
-    arguments={"count": "3", "start": "200"},
+    arguments={"count": "3", "start": "200", "format": "item-%02d"},
 ) as workflow:
     with Steps(name="s"):
         say(
             name="sequence-param",
             with_sequence=Sequence(count="{{workflow.parameters.count}}", start="{{workflow.parameters.start}}"),
+            arguments={"message": "{{item}}"},
+        )
+        say(
+            name="sequence-param-format",
+            with_sequence=Sequence(
+                count="{{workflow.parameters.count}}",
+                start="{{workflow.parameters.start}}",
+                format="{{workflow.parameters.format}}",
+            ),
             arguments={"message": "{{item}}"},
         )
         finish(name="finish")

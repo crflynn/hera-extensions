@@ -409,6 +409,11 @@ def test_hera_dynamic_steps_with_sequence_uses_prior_step_result(executor):
         "item-03",
         "item-04",
     ]
+    assert [result.tasks[f"format-result-bounds[{index}]"].result for index in range(3)] == [
+        "item-02",
+        "item-03",
+        "item-04",
+    ]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
@@ -439,6 +444,12 @@ def test_hera_dynamic_steps_with_sequence_uses_workflow_parameter(executor):
     assert [result.tasks[f"sequence-param[{index}]"].result for index in range(3)] == ["200", "201", "202"]
     assert result.tasks["finish"].result == "done"
 
+    assert [result.tasks[f"sequence-param-format[{index}]"].result for index in range(3)] == [
+        "item-200",
+        "item-201",
+        "item-202",
+    ]
+
 
 @pytest.mark.parametrize("executor", EXECUTORS)
 def test_hera_dynamic_steps_with_sequence_uses_declared_input(executor):
@@ -452,6 +463,11 @@ def test_hera_dynamic_steps_with_sequence_uses_declared_input(executor):
         "item-04",
     ]
     assert result.tasks["finish"].result == "done"
+    assert [result.tasks[f"sequence-input-format[{index}]"].result for index in range(3)] == [
+        "item-200",
+        "item-201",
+        "item-202",
+    ]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
