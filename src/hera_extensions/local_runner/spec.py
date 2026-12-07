@@ -298,7 +298,7 @@ class _Checker:
                     prefix=prefix,
                     results=ancestors[node.name],
                     graph_nodes=graph_nodes,
-                    allow_item=node.item is not None,
+                    item=node.item,
                 )
             if node.when is not None:
                 if callee_kind != "script":
@@ -591,10 +591,16 @@ class _Checker:
         prefix: str | None,
         results: set[str],
         graph_nodes: set[str],
-        allow_item: bool = False,
+        item: str | dict[str, str] | None = None,
     ) -> None:
         for reference in templating.references(text):
-            if allow_item and reference == "item":
+            if item is not None and reference == "item":
+                continue
+            if isinstance(item, dict) and reference.startswith("item."):
+                field = reference[len("item.") :]
+                if field in item:
+                    continue
+                self.issue(location, f"{{{{{reference}}}}} refers to an undeclared item field")
                 continue
             if reference.startswith("="):
                 self.issue(location, f"expression tag {{{{{reference}}}}} is not supported yet")

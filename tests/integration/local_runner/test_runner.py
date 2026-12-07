@@ -12,6 +12,7 @@ from fixtures.workflows import dag_task_failure
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import hera_diamond
+from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_nested_dag
 from fixtures.workflows import hera_nested_steps
 from fixtures.workflows import hera_static_fanout
@@ -136,6 +137,16 @@ def test_hera_static_fanout_runs_each_item(executor):
     assert result.tasks["print-message-loop-with-items-dict[0]"].result == "{'message': 'hello world'}"
     assert result.tasks["print-message-loop-with-items-dict[1]"].result == "{'message': 'goodbye world'}"
     assert result.tasks["print-message-loop-with-items-dict[0]"].inputs == {"message": '{"message": "hello world"}'}
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+def test_hera_maps_static_item_fields_to_script_arguments(executor):
+    result = run(hera_item_field_mapping.workflow, executor=executor)
+
+    assert result.succeeded
+    assert result.tasks["test-key-mapping[0]"].inputs == {"key_1": "value:1-1", "key_2": "value:2-1"}
+    assert result.tasks["test-key-mapping[0]"].result == "value:1-1, value:2-1"
+    assert result.tasks["test-key-mapping[3]"].result == "value:1-4, value:2-4"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

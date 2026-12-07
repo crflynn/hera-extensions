@@ -6,6 +6,7 @@ from fixtures.workflows import dag_dependencies_list
 from fixtures.workflows import dag_fail_fast_disabled
 from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_task_results
+from fixtures.workflows import hera_item_field_mapping
 from fixtures.workflows import hera_static_fanout
 from fixtures.workflows import hera_when
 from fixtures.workflows import inline_script_return
@@ -158,6 +159,17 @@ def test_steps_with_items_requires_a_static_supported_list():
     assert "spec.templates[loop-example].steps[0][print-message-loop-with-items-list].withItems" in [
         issue.location for issue in issues
     ]
+
+
+def test_static_object_items_reject_undeclared_field_references():
+    manifest = hera_item_field_mapping.workflow.to_dict()
+    template = next(template for template in manifest["spec"]["templates"] if template["name"] == "steps")
+    step = next(step for group in template["steps"] for step in group)
+    step["withItems"][0].pop("key_1")
+
+    issues = plan_issues(manifest)
+
+    assert any("{{item.key_1}} refers to an undeclared item field" in issue.message for issue in issues)
 
 
 def test_inline_script_return_is_rejected_with_a_hint():

@@ -458,6 +458,9 @@ class _Run:
             context = scope.context(self.parameters)
             if node.item is not None:
                 context["item"] = templating.parameter_value(node.item)
+                if isinstance(node.item, dict):
+                    for key, value in node.item.items():
+                        context[f"item.{key}"] = value
             if node.when is not None:
                 result = context[node.when.reference]
                 matches = result == node.when.value
