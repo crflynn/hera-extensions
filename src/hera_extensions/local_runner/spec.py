@@ -1185,7 +1185,8 @@ class _Checker:
                     self.issue(
                         f"{task_location}.when",
                         "task outputs, workflow/input parameters, item values, and workflow.status in allowed contexts"
-                        " with == or != comparisons against a string literal are supported",
+                        " with == or != comparisons against a string literal are supported, including whole expression"
+                        " tags for parameter comparisons",
                     )
 
             raw_dependencies: set[str] = set()
@@ -1287,7 +1288,8 @@ class _Checker:
                         self.issue(
                             f"{step_location}.when",
                             "only step outputs.result, declared workflow/input parameters, or item values"
-                            " in a fan-out compared with a string literal using == or != are supported",
+                            " in a fan-out compared with a string literal using == or != are supported,"
+                            " including whole expression tags for parameter comparisons",
                         )
                 fanout_fields = ("withItems", "withParam", "withSequence")
                 if sum(field in step for field in fanout_fields) > 1:
@@ -1706,6 +1708,9 @@ def _dynamic_sequence_inputs(value: Any) -> dict[Literal["count", "start", "end"
 def _parse_when(expression: Any, *, workflow_status_values: tuple[str, ...] = ()) -> WhenCondition | None:
     if not isinstance(expression, str):
         return None
+    if comparison := templating.parameter_comparison(expression):
+        reference, operator, value = comparison
+        return WhenCondition(reference=reference, operator="==" if operator == "==" else "!=", value=value)
     match = _WHEN.fullmatch(expression)
     if match is None:
         return None

@@ -30,6 +30,7 @@ _STATUS = re.compile(rf"(tasks|steps)\.({_NAME})\.status")
 _EXPRESSION_IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
 _EXPRESSION = re.compile(
     rf"(?P<reference>(?P<parameter>(?:inputs|workflow)\.parameters\.{_EXPRESSION_IDENTIFIER})|"
+    r"""(?P<indexed_scope>inputs|workflow)\.parameters\[(?P<quote>['"])(?P<key>[A-Za-z0-9_-]+)(?P=quote)\]|"""
     rf"workflow\.status|(?:tasks|steps)\.{_EXPRESSION_IDENTIFIER}\.(?:outputs\.result|status)|"
     rf"item(?:\.{_EXPRESSION_IDENTIFIER})?)"
     r"""(?:\s*(?P<operator>==|!=)\s*(?P<literal>'[^'\r\n\\]*'|"[^"\r\n\\]*"))?"""
@@ -52,15 +53,33 @@ def references(text: str) -> list[str]:
 
 def _parse_expression(reference: str) -> re.Match[str] | None:
     match = _EXPRESSION.fullmatch(reference[1:].strip())
-    if match is not None and match["operator"] is not None and match["parameter"] is None:
-        return None
+    if match is not None and match["operator"] is not None:
+        if match["parameter"] is None and match["indexed_scope"] is None:
+            return None
     return match
+
+
+def _reference(match: re.Match[str]) -> str:
+    if (scope := match["indexed_scope"]) is not None:
+        return f"{scope}.parameters.{match['key']}"
+    return match["reference"]
 
 
 def expression_reference(reference: str) -> str | None:
     """Return the variable reference in a supported expression tag."""
     match = _parse_expression(reference) if reference.startswith("=") else None
-    return match["reference"] if match is not None else None
+    return _reference(match) if match is not None else None
+
+
+def parameter_comparison(tag: str) -> tuple[str, str, str] | None:
+    """Parse a whole expression tag that compares a string parameter to a literal."""
+    tag = tag.strip()
+    if not tag.startswith("{{=") or (match := _TAG.match(tag)) is None or match.end() != len(tag):
+        return None
+    expression = _parse_expression(match[1])
+    if expression is None or (operator := expression["operator"]) is None:
+        return None
+    return _reference(expression), operator, expression["literal"][1:-1]
 
 
 def classify(reference: str) -> tuple[str, str] | tuple[str, str, str] | None:
@@ -86,7 +105,7 @@ def substitute(text: str, values: Mapping[str, str]) -> str:
             expression = _parse_expression(reference)
             if expression is None:
                 raise TemplateError(f"unsupported expression tag {{{{{reference}}}}}")
-            reference = expression["reference"]
+            reference = _reference(expression)
         try:
             value = values[reference]
         except KeyError:

@@ -8,6 +8,7 @@ from fixtures.workflows import argo_continue_on
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_expression_string_comparison
 from fixtures.workflows import argo_expression_variable_reference
+from fixtures.workflows import argo_expression_when
 from fixtures.workflows import argo_pending_timeout
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_task_status_when
@@ -259,6 +260,17 @@ def test_argo_expression_string_comparison_runs(executor, message, argument, out
     assert result.succeeded
     assert result.tasks["emit"].inputs == {"message": argument}
     assert result.tasks["emit"].result == output
+
+
+@pytest.mark.parametrize("executor", EXECUTORS)
+@pytest.mark.parametrize(("message", "branch"), [("example", "matches"), ("she's here", "dag.differs")])
+def test_argo_expression_when_handles_quotes(executor, message, branch):
+    result = run(argo_expression_when.workflow, {"may-contain-quotes": message}, executor=executor)
+
+    assert result.succeeded
+    assert result.tasks[branch].result == "selected"
+    other_branch = "dag.differs" if branch == "matches" else "matches"
+    assert result.tasks[other_branch].phase is Phase.SKIPPED
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

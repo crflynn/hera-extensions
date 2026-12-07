@@ -6,6 +6,7 @@ from fixtures import workflows
 from fixtures.workflows import argo_continue_on
 from fixtures.workflows import argo_exit_handler_dag
 from fixtures.workflows import argo_expression_variable_reference
+from fixtures.workflows import argo_expression_when
 from fixtures.workflows import argo_pending_timeout
 from fixtures.workflows import argo_retry_backoff
 from fixtures.workflows import argo_task_status_when
@@ -281,6 +282,16 @@ def test_when_rejects_undeclared_input_parameters():
     issues = plan_issues(manifest)
 
     assert "spec.templates[branch].dag.tasks[input-side].when" in [issue.location for issue in issues]
+
+
+def test_expression_when_rejects_an_undeclared_indexed_parameter():
+    manifest = copy.deepcopy(argo_expression_when.workflow)
+    step = manifest["spec"]["templates"][0]["steps"][0][0]
+    step["when"] = "{{=inputs.parameters['not-declared'] == 'example'}}"
+
+    assert any(
+        issue.location.endswith(".when") and "undeclared input" in issue.message for issue in plan_issues(manifest)
+    )
 
 
 def test_when_supports_not_equal_comparison():
