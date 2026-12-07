@@ -3,6 +3,7 @@
 Sources:
 - https://github.com/argoproj-labs/hera/blob/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows/loops/basic_fanout.py
 - https://github.com/argoproj-labs/hera/blob/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows/loops/with_sequence.py
+- https://github.com/argoproj-labs/hera/blob/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows/loops/dynamic_fanout.py
 """
 
 from hera.workflows import Steps
@@ -64,6 +65,11 @@ with Workflow(generate_name="hera-static-fanout-", entrypoint="loop-example") as
             name="print-message-loop-with-sequence-format",
             arguments={"message": "{{item}}"},
             with_sequence=Sequence(start="1", end="3", format="2020-05-%02X"),
+        )
+        print_message(
+            name="print-message-loop-with-param",
+            arguments={"message": "{{item}}"},
+            with_param='["hello", 2, {"message": "world"}]',
         )
 # Hera's builder rejects mixed dictionary/scalar lists; adapt a generated manifest to cover Argo's item shape.
 mixed_items_workflow = workflow.to_dict()

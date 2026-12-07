@@ -205,6 +205,19 @@ def test_steps_with_sequence_rejects_dynamic_bounds_and_format(field, value, mes
     assert any(message in issue.message for issue in issues)
 
 
+def test_steps_with_param_rejects_dynamic_values():
+    manifest = hera_static_fanout.workflow.to_dict()
+    template = next(template for template in manifest["spec"]["templates"] if template["name"] == "loop-example")
+    step = next(
+        step for group in template["steps"] for step in group if step["name"] == "print-message-loop-with-param"
+    )
+    step["withParam"] = "{{tasks.generate.outputs.result}}"
+
+    issues = plan_issues(manifest)
+
+    assert any(issue.location.endswith(".withParam") for issue in issues)
+
+
 def test_static_object_items_reject_undeclared_field_references():
     manifest = hera_item_field_mapping.workflow.to_dict()
     template = next(template for template in manifest["spec"]["templates"] if template["name"] == "steps")

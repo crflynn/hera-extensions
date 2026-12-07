@@ -46,7 +46,7 @@ _INPUTS_KEYS = {"parameters"}
 _INPUT_PARAMETER_KEYS = {"name", "value", "default", "description"}
 _DAG_KEYS = {"tasks", "failFast"}
 _TASK_KEYS = {"name", "template", "arguments", "depends", "dependencies", "when"}
-_STEP_KEYS = {"name", "template", "arguments", "withItems", "withSequence"}
+_STEP_KEYS = {"name", "template", "arguments", "withItems", "withParam", "withSequence"}
 _ARGUMENTS_KEYS = {"parameters"}
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -66,6 +66,17 @@ _SEQUENCE_FORMAT = re.compile(r"([^%]*)%(0?)([1-9][0-9]*)?([dX])([^%]*)\Z")
 
 def _is_supported_item_scalar(value: Any) -> bool:
     return isinstance(value, str) or type(value) in (int, bool) or (type(value) is float and math.isfinite(value))
+
+
+def _is_supported_item(value: Any) -> bool:
+    return _is_supported_item_scalar(value) or (
+        isinstance(value, Mapping)
+        and all(isinstance(key, str) and _is_supported_item_scalar(item) for key, item in value.items())
+    )
+
+
+def _is_supported_item_list(value: Any) -> bool:
+    return isinstance(value, list) and all(_is_supported_item(item) for item in value)
 
 
 def _sequence_integer(value: Any) -> int | None:
@@ -597,21 +608,13 @@ class _Checker:
                     continue
                 seen_names.add(name)
                 arguments = self.arguments(step.get("arguments", {}), f"{step_location}.arguments")
-                if "withItems" in step and "withSequence" in step:
-                    self.issue(step_location, "withItems and withSequence cannot be used together")
+                fanout_fields = ("withItems", "withParam", "withSequence")
+                if sum(field in step for field in fanout_fields) > 1:
+                    self.issue(step_location, "withItems, withParam, and withSequence cannot be used together")
                     continue
                 if "withItems" in step:
                     items = step["withItems"]
-                    supported_items = isinstance(items, list) and all(
-                        _is_supported_item_scalar(item)
-                        or (
-                            isinstance(item, Mapping)
-                            and all(
-                                isinstance(key, str) and _is_supported_item_scalar(value) for key, value in item.items()
-                            )
-                        )
-                        for item in items
-                    )
+                    supported_items = _is_supported_item_list(items)
                     if not supported_items:
                         self.issue(
                             f"{step_location}.withItems",
@@ -623,6 +626,19 @@ class _Checker:
                 elif "withSequence" in step:
                     items = self.sequence_items(step["withSequence"], f"{step_location}.withSequence")
                     if items is None:
+                        continue
+                    expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
+                elif "withParam" in step:
+                    try:
+                        items = json.loads(step["withParam"]) if isinstance(step["withParam"], str) else None
+                    except (ValueError, RecursionError):
+                        items = None
+                    if not _is_supported_item_list(items):
+                        self.issue(
+                            f"{step_location}.withParam",
+                            "only literal JSON arrays of supported scalar values or objects with "
+                            "supported scalar fields are supported",
+                        )
                         continue
                     expanded = [(f"{name}[{index}]", item) for index, item in enumerate(items)]
                 else:

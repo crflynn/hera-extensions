@@ -21,7 +21,8 @@ It never ignores a field without telling you.
 | DAG Script task `when` comparing a task result, DAG input, or declared workflow parameter to a string literal with `==` or `!=` | Supported subset |
 | Steps `withItems` over static lists that may mix supported scalar values and objects with supported scalar fields | Supported subset |
 | Steps `withSequence` with static integer bounds and at most 10,000 items | Supported subset |
-| `depends` with other statuses or negated groups, DAG `withItems`, unsupported or dynamic Steps `withItems`/`withSequence`, `withParam`, expression tags (`{{=...}}`), other `when` sources or forms | Phase 2 |
+| Steps `withParam` over literal JSON arrays of supported values | Supported subset |
+| `depends` with other statuses or negated groups, DAG `withItems`/`withParam`, unsupported or dynamic Steps `withItems`/`withSequence`/`withParam`, expression tags (`{{=...}}`), other `when` sources or forms | Phase 2 |
 | Retries, timeouts, exit handlers | Phase 2 |
 | Output parameters, artifacts, volumes, including Hera annotated outputs | Phase 3 |
 | Container templates | Phase 3 |
@@ -106,6 +107,8 @@ The supported `withSequence` subset expands `start` through `end` inclusively, o
 Each sequence expands to at most 10,000 items.
 Formatting supports one `%d` or `%X` directive, with optional width and zero-padding, in text that contains no other `%` characters.
 Other formats and templated bounds are unsupported.
+Static Steps `withParam` accepts literal JSON arrays of supported scalar values and objects with supported scalar fields.
+The runner expands each array item into a separate task.
 The result keys use `<step-name>[<zero-based-index>]`.
 
 ## Nested templates

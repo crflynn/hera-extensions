@@ -171,6 +171,12 @@ def test_hera_static_fanout_runs_each_item(executor):
     assert result.tasks["print-message-loop-with-sequence-format[0]"].result == "2020-05-01"
     assert result.tasks["print-message-loop-with-sequence-format[2]"].inputs == {"message": "2020-05-03"}
     assert result.tasks["print-message-loop-with-sequence-format[2]"].result == "2020-05-03"
+    assert result.tasks["print-message-loop-with-param[0]"].inputs == {"message": "hello"}
+    assert result.tasks["print-message-loop-with-param[0]"].result == "hello"
+    assert result.tasks["print-message-loop-with-param[1]"].inputs == {"message": "2"}
+    assert result.tasks["print-message-loop-with-param[1]"].result == "2"
+    assert result.tasks["print-message-loop-with-param[2]"].inputs == {"message": '{"message": "world"}'}
+    assert result.tasks["print-message-loop-with-param[2]"].result == "{'message': 'world'}"
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
