@@ -52,7 +52,9 @@ _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
     r"""\s*\{\{\s*((?:tasks\.[A-Za-z0-9][A-Za-z0-9_.-]*\.outputs\.result|workflow\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*|inputs\.parameters\.[A-Za-z0-9_][A-Za-z0-9_.-]*))\s*\}\}\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z0-9_.:/-]+))\s*\Z"""
 )
-_DEPENDS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted))?|&&|\|\||[()!]")
+_DEPENDS_TOKEN = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.(?:Succeeded|Failed|Skipped|Omitted|Errored))?|&&|\|\||[()!]"
+)
 
 
 class _Frozen(BaseModel):
@@ -86,7 +88,7 @@ class DependsToken(_Frozen):
 
     kind: Literal["status", "and", "or", "not"]
     task: str | None = None
-    phase: Literal["Succeeded", "Failed", "Skipped", "Omitted"] | None = None
+    phase: Literal["Succeeded", "Failed", "Skipped", "Omitted", "Errored"] | None = None
 
 
 class Node(_Frozen):
@@ -662,8 +664,8 @@ def _parse_depends(expression: Any) -> tuple[DependsToken, ...] | None:
         task, separator, phase = token.partition(".")
         if not _TASK_NAME.fullmatch(task):
             return None
-        status: Literal["Succeeded", "Failed"] = (
-            cast(Literal["Succeeded", "Failed"], phase) if separator else "Succeeded"
+        status: Literal["Succeeded", "Failed", "Skipped", "Omitted", "Errored"] = (
+            cast(Literal["Succeeded", "Failed", "Skipped", "Omitted", "Errored"], phase) if separator else "Succeeded"
         )
         result = [DependsToken(kind="status", task=task, phase=status)]
         if negated:

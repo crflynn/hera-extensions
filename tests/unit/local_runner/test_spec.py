@@ -151,7 +151,7 @@ def test_depends_rejects_unimplemented_status_qualifiers():
     manifest = hera_when.workflow.to_dict()
     main = next(template for template in manifest["spec"]["templates"] if template["name"] == "branch")
     handler = next(task for task in main["dag"]["tasks"] if task["name"] == "after-skipped")
-    handler["depends"] = "tails.Errored"
+    handler["depends"] = "tails.Daemoned"
 
     issues = plan_issues(manifest)
 

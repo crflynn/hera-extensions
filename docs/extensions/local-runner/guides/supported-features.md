@@ -74,7 +74,7 @@ For string-valued object items, `{{item.<key>}}` maps the matching field to a sc
 ## Dependencies and failures
 
 In a DAG, the runner waits until every task named by `depends` has finished, then evaluates the condition.
-The runner supports `.Succeeded`, `.Failed`, `.Skipped`, and `.Omitted`, joined by `&&`, `||`, and parentheses; `!` negates one status term, not a parenthesized expression, and `&&` has higher precedence than `||`.
+The runner supports `.Succeeded`, `.Failed`, `.Skipped`, `.Omitted`, and `.Errored`, joined by `&&`, `||`, and parentheses; `!` negates one status term, not a parenthesized expression, and `&&` has higher precedence than `||`.
 `dependencies: [a, b]` means `a && b`.
 
 When a DAG task fails, the next behavior depends on `failFast`:
@@ -86,7 +86,8 @@ When a DAG task fails, the next behavior depends on `failFast`:
 Tasks whose dependency condition is false are omitted.
 The workflow fails if any task fails or has an error.
 
-After a failure, a matching explicit `.Failed` expression can start.
+After a task failure or error, a matching explicit `.Failed` or `.Errored` expression can start.
+An explicit `.Errored` term matches a task in the runner's internal `Error` phase.
 The runner can start unstarted prerequisites needed to evaluate a matching `||` expression.
 This exception is a narrow local rule and does not claim Argo-version equivalence.
 

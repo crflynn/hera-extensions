@@ -10,6 +10,7 @@ from fixtures.workflows import dag_fan_in
 from fixtures.workflows import dag_parallel_tasks
 from fixtures.workflows import dag_task_failure
 from fixtures.workflows import dag_task_results
+from fixtures.workflows import hera_complex_deps
 from fixtures.workflows import inline_script_return
 from fixtures.workflows import nested_dag
 from fixtures.workflows import nested_failure
@@ -107,6 +108,21 @@ def test_dag_failure_stops_scheduling_new_tasks():
     assert result.tasks["broken"].result is None
     assert result.tasks["after"].phase is Phase.OMITTED
     assert "after" not in fake.started
+
+
+class ErrorOnTaskExecutor(FakeExecutor):
+    def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+        if task_dir.name == "b":
+            raise RuntimeError("executor could not start task")
+        return super().run(source, task_dir)
+
+
+def test_errored_dependency_runs_recovery_task():
+    result = run(hera_complex_deps.workflow, executor=ErrorOnTaskExecutor(), max_parallel=1)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["b"].phase is Phase.ERROR
+    assert result.tasks["after-errored"].phase is Phase.SUCCEEDED
 
 
 def test_steps_failure_finishes_the_group_and_omits_later_groups():

@@ -24,6 +24,7 @@ with Workflow(generate_name="complex-deps-", entrypoint="d") as workflow:
             depends="b.Failed && !b.Succeeded",
         )
         foo(name="after-not-failed", arguments={"p": 0.8}, depends="!b.Failed")
+        foo(name="after-errored", arguments={"p": 0.8}, depends="b.Errored")
 
         a >> [b, c]
         [a, (b | c)] >> d

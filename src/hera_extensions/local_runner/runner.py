@@ -210,7 +210,9 @@ class _Scope:
         for token in node.depends:
             if token.kind == "status":
                 assert token.task is not None and token.phase is not None
-                values.append(self.results[token.task].phase.value == token.phase)
+                actual_phase = self.results[token.task].phase
+                matches = actual_phase is Phase.ERROR if token.phase == "Errored" else actual_phase.value == token.phase
+                values.append(matches)
             elif token.kind == "not":
                 values.append(not values.pop())
             else:
@@ -220,15 +222,16 @@ class _Scope:
         return values[-1] if values else True
 
     def _recovery_candidate(self, node: Node) -> bool:
-        """Whether an explicit failure branch or OR expression can still match after a failure."""
+        """Whether an explicit failure/error branch or OR expression can still match after failure or error."""
         if node.depends is None:
             return False
         has_recovery_operator = any(
-            token.kind in ("or", "not") or (token.kind == "status" and token.phase == "Failed")
+            token.kind in ("or", "not") or (token.kind == "status" and token.phase in ("Failed", "Errored"))
             for token in node.depends
         )
         return has_recovery_operator and any(
-            name in self.results and self.results[name].phase is Phase.FAILED for name in node.dependencies
+            name in self.results and self.results[name].phase in (Phase.FAILED, Phase.ERROR)
+            for name in node.dependencies
         )
 
     def _recoverable_dependencies(self) -> set[str]:
