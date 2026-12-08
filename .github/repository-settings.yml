@@ -1,6 +1,12 @@
 repository:
   description: "Run a documented subset of Hera workflows locally without Argo or Kubernetes."
-  homepage: https://crflynn.github.io/hera-extensions/
+  visibility: public
+  default_branch: main
+  has_issues: true
+  has_projects: true
+  has_wiki: false
+  has_discussions: false
+  has_downloads: false
   allow_merge_commit: false
   allow_rebase_merge: false
   allow_squash_merge: true
@@ -23,6 +29,9 @@ labels:
   - name: stale-exempt
     color: d4c5f9
     description: Exclude this pull request from stale automation
+
+environments:
+  - name: release
 
 rulesets:
   - name: protect-main
