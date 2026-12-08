@@ -109,7 +109,7 @@ Before merging the first release pull request:
 PyPI Trusted Publishing uses short-lived credentials supplied by GitHub Actions, so no PyPI API token is needed.
 If the build or PyPI upload fails after GitHub creates the release, correct the cause and rerun the failed jobs from the original workflow run.
 
-`.github/repository-settings.yml` defines squash-only merges, default-branch protection, labels, and the `release` environment.
+`.github/repository-settings.yml` sets squash commits to use the pull request title and description, defines default-branch protection, and manages repository labels.
 The `apply-settings` workflow previews settings changes on pull requests and applies the trusted default-branch version after a push.
 Set the `REPOSITORY_SETTINGS_TOKEN` Actions secret to a token with `Administration: write` and `Issues: write`.
 The pull request workflow reads the proposed settings file in dry-run mode and does not execute pull request code.
