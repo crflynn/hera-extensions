@@ -50,9 +50,9 @@ rulesets:
       - type: required_status_checks
         parameters:
           required_status_checks:
-            - context: Test / test
-            - context: Format / format
-            - context: Conventional Commits / Validate PR commit messages
+            - context: test
+            - context: format
+            - context: Validate PR commit messages
           strict_required_status_checks_policy: true
       - type: deletion
       - type: non_fast_forward
