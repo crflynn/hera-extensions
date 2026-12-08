@@ -95,6 +95,8 @@ The phases are an implementation proposal, not delivery commitments. Each phase 
 | 4. Extended templates and adapters | Additional Argo/Hera features | Evaluate HTTP, Data, ContainerSet, and other Hera-supported template types one by one. Add local adapters only where their semantics are meaningful and safe. Any external side effect or cluster interaction requires an explicit adapter and opt-in. | Each added template has a feature-specific contract and tests; remaining unsupported features are listed rather than implied to work. |
 Phase 1 intentionally starts with Python-backed tasks, not every Argo container template. Its parallel scheduling covers independent DAG tasks and explicit parallel Steps groups, not loop-based fan-out. Running Python on the host differs from running it in the declared image. Phase 3 addresses container execution but still cannot reproduce Kubernetes networking, volumes, identity, scheduling, or policy by default.
 
+The proposed [Phase 3 workspace and artifact design](phase-3-workspace-artifacts.md) defines local file hand-off and identifies product decisions that remain open.
+
 ### Initial compatibility boundaries
 
 | Argo/Hera feature area | Initial treatment | Notes |

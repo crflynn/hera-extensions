@@ -42,6 +42,7 @@ nav = [
     { "Phase 0 notes" = "design/phase-0.md" },
     { "Phase 1 notes" = "design/phase-1.md" },
     { "Templating extension" = "design/templating.md" },
+    { "Phase 3 workspace and artifacts" = "design/phase-3-workspace-artifacts.md" },
     { "Argo and Kubernetes validation" = "design/server-validation.md" },
   ] },
 ]
