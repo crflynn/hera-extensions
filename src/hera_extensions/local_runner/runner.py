@@ -12,6 +12,7 @@ from concurrent.futures import FIRST_COMPLETED
 from concurrent.futures import Future
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from typing import Literal
@@ -216,10 +217,8 @@ class _Scope:
         self.workflow_status = workflow_status
         self.started = time.monotonic()
         self.pending: dict[str, Node] = dict(graph.nodes)
-        self.pending_since: dict[str, float | None] = {
-            name: self.started if graph.kind != "steps" or not node.dependencies else None
-            for name, node in graph.nodes.items()
-        }
+        self.pending_since: dict[str, float | None] = {name: None for name in graph.nodes}
+        self.prepared: dict[str, _attempts.TaskInvocation] = {}
         self.running: set[str] = set()
         self.results: dict[str, TaskResult] = {}
         self.children: dict[str, _Scope] = {}
@@ -259,6 +258,7 @@ class _Scope:
 
     def take_pending(self, name: str) -> Node:
         self.pending_since.pop(name, None)
+        self.prepared.pop(name, None)
         return self.pending.pop(name)
 
     def pending_timeout_candidates(self) -> set[str]:
@@ -281,7 +281,7 @@ class _Scope:
                 when=node.when,
                 item=item,
             )
-            self.pending_since[item_name] = time.monotonic()
+            self.pending_since[item_name] = None
         self._complete_dynamic_fanouts()
 
     def _complete_dynamic_fanouts(self) -> None:
@@ -395,6 +395,7 @@ class _Scope:
                         name=self.qualified(name), template=node.template, phase=Phase.OMITTED, message=message
                     )
                     self.pending_since.pop(name, None)
+                    self.prepared.pop(name, None)
                     del self.pending[name]
                     changed = True
 
@@ -418,6 +419,7 @@ class _Scope:
             )
         self.pending.clear()
         self.pending_since.clear()
+        self.prepared.clear()
         self._complete_dynamic_fanouts()
 
     def reference(self, reference: str, parameters: Mapping[str, str]) -> str:
@@ -620,8 +622,6 @@ class _Run:
                 key=lambda item: item[0],
             )
             for _, scope, node in ready:
-                scope.mark_pending_start(node.name)
-            for _, scope, node in ready:
                 self._raise_if_cancelled()
                 if self.plan.is_graph(node):
                     scope.take_pending(node.name)
@@ -636,20 +636,29 @@ class _Run:
                             break
                     else:
                         changed = True
-                elif len(running) < self.max_parallel:
-                    scope.take_pending(node.name)
-                    task = self._prepare_task(scope, node)
-                    if isinstance(task, TaskResult):
-                        scope.record(node.name, task)
-                        changed = True
-                        if scope.stop_scheduling:
-                            break
-                    else:
+                else:
+                    task = scope.prepared.get(node.name)
+                    if task is None:
+                        task = self._prepare_task(scope, node)
+                        if isinstance(task, TaskResult):
+                            scope.take_pending(node.name)
+                            scope.record(node.name, task)
+                            changed = True
+                            if scope.stop_scheduling:
+                                break
+                            continue
+                        scope.prepared[node.name] = task
+
+                    if len(running) < self.max_parallel:
+                        scope.take_pending(node.name)
+                        task = replace(task, started=time.monotonic())
                         scope.running.add(node.name)
                         future = pool.submit(
                             _attempts.run_attempts, task, self.executor, self.cancel_event, self._stop_event
                         )
                         running[future] = (scope, node.name)
+                    else:
+                        scope.mark_pending_start(node.name)
             if changed:
                 continue
 

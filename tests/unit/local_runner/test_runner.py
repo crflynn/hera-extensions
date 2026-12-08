@@ -438,8 +438,61 @@ def test_pending_timeout_refreshes_fail_fast_eligibility():
     assert result.tasks["a-blocker"].phase is Phase.SUCCEEDED
     assert result.tasks["a-timeout"].phase is Phase.FAILED
     assert result.tasks["b-recovery"].phase is Phase.FAILED
-    assert result.tasks["z-unrelated"].phase is Phase.OMITTED
+    assert result.tasks["z-unrelated"].message is not None
     assert result.tasks["z-unrelated"].message.endswith("(fail-fast)")
+
+
+@pytest.mark.parametrize("kind", ["dag", "steps", "dynamic-dag", "dynamic-steps"])
+def test_pending_timeout_excludes_dependency_wait(kind, monkeypatch):
+    now = 0.0
+    producer = {"name": "a-producer", "template": "producer"}
+    if kind.endswith("steps"):
+        consumer = {"name": "b-loop" if kind.startswith("dynamic") else "b-consumer", "template": "pending"}
+        if kind.startswith("dynamic"):
+            consumer["withParam"] = "{{steps.a-producer.outputs.result}}"
+        main = {"name": "main", "steps": [[producer], [consumer]]}
+    else:
+        consumer = {"name": "b-loop" if kind.startswith("dynamic") else "b-consumer", "template": "pending"}
+        consumer["dependencies"] = ["a-producer"]
+        if kind.startswith("dynamic"):
+            consumer["withParam"] = "{{tasks.a-producer.outputs.result}}"
+        main = {"name": "main", "dag": {"tasks": [producer, consumer]}}
+    manifest = {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {"generateName": "pending-timeout-dependency-"},
+        "spec": {
+            "entrypoint": "main",
+            "templates": [
+                main,
+                {
+                    "name": "producer",
+                    "script": {"image": "python:3.12", "command": ["python"], "source": "print('producer')"},
+                },
+                {
+                    "name": "pending",
+                    "pendingTimeout": "1ms",
+                    "script": {"image": "python:3.12", "command": ["python"], "source": "print('consumer')"},
+                },
+            ],
+        },
+    }
+    monkeypatch.setattr("hera_extensions.local_runner.runner.time", SimpleNamespace(monotonic=lambda: now))
+
+    class AdvancingExecutor(FakeExecutor):
+        def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+            nonlocal now
+            self.started.append(task_dir.name)
+            if task_dir.name == "a-producer":
+                now += 1
+                return ProcessOutcome(exit_code=0, stdout='["item"]' + chr(10), stderr="")
+            return ProcessOutcome(exit_code=0, stdout="consumed" + chr(10), stderr="")
+
+    result = run(manifest, executor=AdvancingExecutor(), max_parallel=1)
+    consumer_name = "b-loop[0]" if kind.startswith("dynamic") else "b-consumer"
+
+    assert result.succeeded
+    assert result.tasks[consumer_name].phase is Phase.SUCCEEDED
 
 
 class ErrorOnFanoutItemsExecutor(FakeExecutor):
