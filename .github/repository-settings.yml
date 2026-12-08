@@ -23,9 +23,6 @@ labels:
     color: d4c5f9
     description: Exclude this pull request from stale automation
 
-environments:
-  - name: release
-
 rulesets:
   - name: protect-default-branch
     target: branch
