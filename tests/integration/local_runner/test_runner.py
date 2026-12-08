@@ -204,7 +204,6 @@ def test_argo_dag_exit_handler_branches_on_workflow_status(executor):
     assert result.tasks["onExit.cry"].result == "boohoo"
 
 
-
 @pytest.mark.parametrize(
     ("executor", "phase", "status", "branch"),
     [
@@ -244,7 +243,6 @@ def test_argo_task_and_step_status_references(executor):
     assert result.tasks["steps-container.step-status-argument"].result == "Succeeded"
     assert result.tasks["dag-expression-status-argument"].result == "Succeeded"
     assert result.tasks["steps-container.step-expression-status-argument"].result == "Succeeded"
-
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)
@@ -299,7 +297,7 @@ def test_argo_template_timeout_terminates_subprocess():
 
 
 def test_cancel_event_terminates_an_active_subprocess():
-    workflow = copy.deepcopy(argo_template_timeout.workflow)
+    workflow: dict[str, Any] = copy.deepcopy(argo_template_timeout.workflow)
     script = workflow["spec"]["templates"][0]
     del script["activeDeadlineSeconds"]
     cancel_event = Event()
@@ -328,7 +326,9 @@ def test_in_process_executor_rejects_template_timeout():
     result = run(argo_template_timeout.workflow, executor="in-process")
 
     assert result.tasks["sleep"].phase is Phase.ERROR
-    assert "executor does not support activeDeadlineSeconds" in result.tasks["sleep"].message
+    message = result.tasks["sleep"].message
+    assert message is not None
+    assert "executor does not support activeDeadlineSeconds" in message
 
 
 def test_argo_script_template_timeout_stops_subprocess_and_runs_on_exit():
@@ -350,9 +350,10 @@ def test_in_process_executor_cannot_enforce_script_template_timeout():
 
     assert result.phase is Phase.ERROR
     assert result.tasks["sleep"].phase is Phase.ERROR
-    assert "executor does not support" in result.tasks["sleep"].message
+    message = result.tasks["sleep"].message
+    assert message is not None
+    assert "executor does not support" in message
     assert result.tasks["onExit.notify"].result == "Error"
-
 
 
 def test_argo_workflow_deadline_stops_entrypoint_but_runs_on_exit():
@@ -370,7 +371,9 @@ def test_in_process_executor_cannot_enforce_workflow_deadline():
 
     assert result.phase is Phase.ERROR
     assert result.tasks["sleep"].phase is Phase.ERROR
-    assert "executor does not support activeDeadlineSeconds" in result.tasks["sleep"].message
+    message = result.tasks["sleep"].message
+    assert message is not None
+    assert "executor does not support activeDeadlineSeconds" in message
     assert result.tasks["onExit.notify"].result == "Error"
 
 

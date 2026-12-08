@@ -20,6 +20,7 @@ from hera.workflows.models import Backoff
 )
 def retry_script():
     import sys
+
     print("failed")
     sys.exit(1)
 

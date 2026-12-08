@@ -32,9 +32,7 @@ workflow = {
                         {
                             "name": "notify",
                             "template": "report-status",
-                            "arguments": {
-                                "parameters": [{"name": "status", "value": "{{workflow.status}}"}]
-                            },
+                            "arguments": {"parameters": [{"name": "status", "value": "{{workflow.status}}"}]},
                         },
                         {"name": "error", "template": "branch-error", "when": "{{workflow.status}} == Error"},
                         {"name": "failed", "template": "branch-failed", "when": "{{workflow.status}} == Failed"},

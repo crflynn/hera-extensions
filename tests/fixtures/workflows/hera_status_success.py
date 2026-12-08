@@ -23,5 +23,6 @@ def failure():
 with Workflow(generate_name="conditional-status-success-", entrypoint="d") as workflow:
     with DAG(name="d"):
         task = random()
+        assert task is not None
         task.on_success(success())
         task.on_failure(failure())

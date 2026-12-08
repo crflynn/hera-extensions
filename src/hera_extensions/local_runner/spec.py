@@ -184,6 +184,7 @@ class ScriptTemplate(_Frozen):
     entrypoint: str | None = None
     """`<module>:<function>` for a Hera runner-constructor script; `None` for an inline script."""
 
+
 class WhenCondition(_Frozen):
     """A workflow-context string comparison condition."""
 
@@ -1161,11 +1162,7 @@ class _Checker:
                 graph_argument = "arguments.parameters[" in location
                 if not location.endswith(".source") and (
                     prefix not in {"steps", "tasks"}
-                    or (
-                        not location.endswith(".when")
-                        and not graph_argument
-                        and not self.allow_workflow_status
-                    )
+                    or (not location.endswith(".when") and not graph_argument and not self.allow_workflow_status)
                 ):
                     self.issue(
                         location,
@@ -1180,7 +1177,7 @@ class _Checker:
                 self.issue(location, f"{{{{{reference}}}}} refers to an undeclared input")
             elif kind[0] == "workflow" and kind[1] not in self.globals:
                 self.issue(location, f"{{{{{reference}}}}} refers to an undeclared workflow parameter")
-            elif kind[0] in ("tasks", "steps"):
+            elif len(kind) == 3:
                 if kind[0] != prefix:
                     self.issue(location, f"{{{{{reference}}}}} is not available here")
                 elif kind[2] == "status":

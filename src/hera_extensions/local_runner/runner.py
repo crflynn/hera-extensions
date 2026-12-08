@@ -251,9 +251,7 @@ class _Scope:
             node = self.graph.nodes.get(name.partition("[")[0])
         if node is None:
             return False
-        return (phase is Phase.FAILED and node.continue_on_failed) or (
-            phase is Phase.ERROR and node.continue_on_error
-        )
+        return (phase is Phase.FAILED and node.continue_on_failed) or (phase is Phase.ERROR and node.continue_on_error)
 
     def mark_pending_start(self, name: str) -> None:
         if self.pending_since[name] is None:

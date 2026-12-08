@@ -19,17 +19,13 @@ workflow = {
                             "name": "dag-status-argument",
                             "template": "show-status",
                             "depends": "produce.Succeeded",
-                            "arguments": {
-                                "parameters": [{"name": "status", "value": "{{tasks.produce.status}}"}]
-                            },
+                            "arguments": {"parameters": [{"name": "status", "value": "{{tasks.produce.status}}"}]},
                         },
                         {
                             "name": "dag-expression-status-argument",
                             "template": "show-status",
                             "depends": "produce.Succeeded",
-                            "arguments": {
-                                "parameters": [{"name": "status", "value": "{{=tasks.produce.status}}"}]
-                            },
+                            "arguments": {"parameters": [{"name": "status", "value": "{{=tasks.produce.status}}"}]},
                         },
                         {
                             "name": "dag-match",
@@ -65,16 +61,12 @@ workflow = {
                         {
                             "name": "step-status-argument",
                             "template": "show-status",
-                            "arguments": {
-                                "parameters": [{"name": "status", "value": "{{steps.choose.status}}"}]
-                            },
+                            "arguments": {"parameters": [{"name": "status", "value": "{{steps.choose.status}}"}]},
                         },
                         {
                             "name": "step-expression-status-argument",
                             "template": "show-status",
-                            "arguments": {
-                                "parameters": [{"name": "status", "value": "{{=steps.choose.status}}"}]
-                            },
+                            "arguments": {"parameters": [{"name": "status", "value": "{{=steps.choose.status}}"}]},
                         },
                     ],
                 ],

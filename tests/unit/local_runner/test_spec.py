@@ -1,5 +1,6 @@
 import copy
 import pkgutil
+from typing import Any
 
 import pytest
 from fixtures import workflows
@@ -104,7 +105,7 @@ def test_script_pending_timeout_is_in_plan():
 
 @pytest.mark.parametrize("value", ["0s", "1", "invalid", 1, True])
 def test_script_pending_timeout_requires_a_positive_duration_string(value):
-    original = argo_pending_timeout.workflow
+    original: dict[str, Any] = argo_pending_timeout.workflow
     manifest = {
         **original,
         "spec": {
@@ -121,7 +122,7 @@ def test_script_pending_timeout_requires_a_positive_duration_string(value):
 
 @pytest.mark.parametrize("value", ["0s", "1", "invalid", 1, True])
 def test_script_timeout_requires_a_positive_duration_string(value):
-    original = argo_template_timeout_duration.workflow
+    original: dict[str, Any] = argo_template_timeout_duration.workflow
     manifest = {
         **original,
         "spec": {
@@ -146,7 +147,7 @@ def test_workflow_active_deadline_seconds_is_in_plan():
 
 @pytest.mark.parametrize("value", [0, -1, True, "2", 2.5])
 def test_workflow_active_deadline_seconds_requires_a_positive_integer(value):
-    original = argo_workflow_timeout.workflow
+    original: dict[str, Any] = argo_workflow_timeout.workflow
     manifest = {
         **original,
         "spec": {**original["spec"], "activeDeadlineSeconds": value},
@@ -154,22 +155,19 @@ def test_workflow_active_deadline_seconds_requires_a_positive_integer(value):
 
     assert "spec.activeDeadlineSeconds" in [issue.location for issue in plan_issues(manifest)]
 
+
 @pytest.mark.parametrize("value", [0, -1, True, "1", 1.5])
 def test_script_active_deadline_seconds_requires_a_positive_integer(value):
-    original = argo_template_timeout.workflow
+    original: dict[str, Any] = argo_template_timeout.workflow
     manifest = {
         **original,
         "spec": {
             **original["spec"],
-            "templates": [
-                {**template, "activeDeadlineSeconds": value} for template in original["spec"]["templates"]
-            ],
+            "templates": [{**template, "activeDeadlineSeconds": value} for template in original["spec"]["templates"]],
         },
     }
 
-    assert "spec.templates[sleep].activeDeadlineSeconds" in [
-        issue.location for issue in plan_issues(manifest)
-    ]
+    assert "spec.templates[sleep].activeDeadlineSeconds" in [issue.location for issue in plan_issues(manifest)]
 
 
 def test_graph_active_deadline_seconds_is_rejected():
@@ -177,9 +175,7 @@ def test_graph_active_deadline_seconds_is_rejected():
     main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
     main["activeDeadlineSeconds"] = 1
 
-    assert "spec.templates[main].activeDeadlineSeconds" in [
-        issue.location for issue in plan_issues(manifest)
-    ]
+    assert "spec.templates[main].activeDeadlineSeconds" in [issue.location for issue in plan_issues(manifest)]
 
 
 @pytest.mark.parametrize(("field", "value"), [("timeout", "3s"), ("pendingTimeout", "3s")])
@@ -288,7 +284,7 @@ def test_when_rejects_undeclared_input_parameters():
 
 
 def test_expression_when_rejects_an_undeclared_indexed_parameter():
-    manifest = copy.deepcopy(argo_expression_when.workflow)
+    manifest: dict[str, Any] = copy.deepcopy(argo_expression_when.workflow)
     step = manifest["spec"]["templates"][0]["steps"][0][0]
     step["when"] = "{{=inputs.parameters['not-declared'] == 'example'}}"
 
@@ -302,7 +298,9 @@ def test_when_supports_not_equal_comparison():
 
     assert issues == []
     assert plan is not None
-    assert plan.graphs["branch"].nodes["not-tails"].when.operator == "!="
+    when = plan.graphs["branch"].nodes["not-tails"].when
+    assert when is not None
+    assert when.operator == "!="
 
 
 def test_script_retry_strategy_limit_is_supported_and_bounded():
@@ -370,10 +368,18 @@ def test_steps_when_supports_prior_step_results_inputs_workflow_parameters_and_i
 
     assert issues == []
     assert plan is not None
-    assert plan.root.nodes["from-step"].when.reference == "steps.choose.outputs.result"
-    assert plan.root.nodes["from-input"].when.reference == "inputs.parameters.side"
-    assert plan.root.nodes["from-workflow"].when.reference == "workflow.parameters.side"
-    assert plan.root.nodes["item-branch[0]"].when.reference == "item"
+    from_step = plan.root.nodes["from-step"].when
+    assert from_step is not None
+    assert from_step.reference == "steps.choose.outputs.result"
+    from_input = plan.root.nodes["from-input"].when
+    assert from_input is not None
+    assert from_input.reference == "inputs.parameters.side"
+    from_workflow = plan.root.nodes["from-workflow"].when
+    assert from_workflow is not None
+    assert from_workflow.reference == "workflow.parameters.side"
+    item_branch = plan.root.nodes["item-branch[0]"].when
+    assert item_branch is not None
+    assert item_branch.reference == "item"
 
 
 def test_workflow_status_succeeded_is_rejected_outside_on_exit():
@@ -569,6 +575,7 @@ def test_steps_with_dynamic_sequence_count_uses_prior_step_result():
     plan, issues = build_plan(load_spec(hera_dynamic_steps_with_sequence.workflow))
 
     assert issues == []
+    assert plan is not None
     node = plan.root.nodes["t2"]
     assert node.with_sequence_sources == {"count": "t1"}
     assert node.dependencies == {"t1"}
@@ -738,9 +745,15 @@ def test_argo_workflow_on_exit_dag_conditions_use_workflow_status():
     assert plan is not None
     assert plan.on_exit is not None
     assert plan.on_exit.kind == "dag"
-    assert plan.on_exit.nodes["celebrate"].when.reference == "workflow.status"
-    assert plan.on_exit.nodes["cry"].when.value == "Failed"
-    assert plan.root.nodes["fail"].when.reference == "workflow.status"
+    celebrate = plan.on_exit.nodes["celebrate"].when
+    assert celebrate is not None
+    assert celebrate.reference == "workflow.status"
+    cry = plan.on_exit.nodes["cry"].when
+    assert cry is not None
+    assert cry.value == "Failed"
+    fail = plan.root.nodes["fail"].when
+    assert fail is not None
+    assert fail.reference == "workflow.status"
     assert plan.on_exit.nodes["notify"].arguments["status"] == "{{workflow.status}}"
     assert "{{workflow.status}}" in plan.scripts["notify"].source
 
@@ -759,8 +772,12 @@ def test_argo_task_and_step_status_when_references_are_supported():
 
     assert issues == []
     assert plan is not None
-    assert plan.root.nodes["dag-match"].when.reference == "tasks.produce.status"
-    assert plan.graphs["steps-template"].nodes["step-match"].when.reference == "steps.choose.status"
+    dag_match = plan.root.nodes["dag-match"].when
+    assert dag_match is not None
+    assert dag_match.reference == "tasks.produce.status"
+    step_match = plan.graphs["steps-template"].nodes["step-match"].when
+    assert step_match is not None
+    assert step_match.reference == "steps.choose.status"
 
 
 def test_argo_task_and_step_status_arguments_are_supported():
@@ -769,10 +786,7 @@ def test_argo_task_and_step_status_arguments_are_supported():
     assert issues == []
     assert plan is not None
     assert plan.root.nodes["dag-status-argument"].arguments["status"] == "{{tasks.produce.status}}"
-    assert (
-        plan.graphs["steps-template"].nodes["step-status-argument"].arguments["status"]
-        == "{{steps.choose.status}}"
-    )
+    assert plan.graphs["steps-template"].nodes["step-status-argument"].arguments["status"] == "{{steps.choose.status}}"
 
 
 def test_argo_task_and_step_status_expression_arguments_are_supported():
@@ -780,10 +794,7 @@ def test_argo_task_and_step_status_expression_arguments_are_supported():
 
     assert issues == []
     assert plan is not None
-    assert (
-        plan.root.nodes["dag-expression-status-argument"].arguments["status"]
-        == "{{=tasks.produce.status}}"
-    )
+    assert plan.root.nodes["dag-expression-status-argument"].arguments["status"] == "{{=tasks.produce.status}}"
     assert (
         plan.graphs["steps-template"].nodes["step-expression-status-argument"].arguments["status"]
         == "{{=steps.choose.status}}"
@@ -791,7 +802,7 @@ def test_argo_task_and_step_status_expression_arguments_are_supported():
 
 
 def test_task_status_expression_argument_requires_a_prior_task():
-    manifest = copy.deepcopy(argo_task_status_when.workflow)
+    manifest: dict[str, Any] = copy.deepcopy(argo_task_status_when.workflow)
     main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
     later = next(task for task in main["dag"]["tasks"] if task["name"] == "dag-skip")
     later["name"] = "later"
@@ -802,7 +813,7 @@ def test_task_status_expression_argument_requires_a_prior_task():
 
 
 def test_task_status_argument_requires_a_prior_task():
-    manifest = copy.deepcopy(argo_task_status_when.workflow)
+    manifest: dict[str, Any] = copy.deepcopy(argo_task_status_when.workflow)
     main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
     task = next(task for task in main["dag"]["tasks"] if task["name"] == "dag-status-argument")
     task["arguments"]["parameters"][0]["value"] = "{{tasks.dag-skip.status}}"
@@ -811,7 +822,7 @@ def test_task_status_argument_requires_a_prior_task():
 
 
 def test_task_status_when_requires_a_prior_task():
-    manifest = copy.deepcopy(argo_task_status_when.workflow)
+    manifest: dict[str, Any] = copy.deepcopy(argo_task_status_when.workflow)
     main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
     task = next(task for task in main["dag"]["tasks"] if task["name"] == "dag-match")
     task["when"] = "{{tasks.dag-skip.status}} == Succeeded"
@@ -829,16 +840,14 @@ def test_argo_direct_expression_variable_references_are_supported():
 
 
 def test_computed_expression_tags_are_rejected():
-    original = argo_expression_variable_reference.workflow
+    original: dict[str, Any] = argo_expression_variable_reference.workflow
     spec = dict(original["spec"])
     templates = []
     for template in spec["templates"]:
         if template["name"] == "main":
             template = dict(template)
             task = dict(template["dag"]["tasks"][0])
-            task["arguments"] = {
-                "parameters": [{"name": "message", "value": "{{=workflow.parameters.message + '!'}}"}]
-            }
+            task["arguments"] = {"parameters": [{"name": "message", "value": "{{=workflow.parameters.message + '!'}}"}]}
             template["dag"] = {**template["dag"], "tasks": [task]}
         templates.append(template)
     manifest = {**original, "spec": {**spec, "templates": templates}}
@@ -983,6 +992,7 @@ def test_steps_with_dynamic_with_param_uses_prior_step_result():
     plan, issues = build_plan(load_spec(hera_dynamic_steps_with_param.workflow))
 
     assert issues == []
+    assert plan is not None
     node = plan.root.nodes["consume"]
     assert node.with_param_from == "generate"
     assert node.dependencies == {"generate"}
@@ -1035,6 +1045,7 @@ def test_steps_with_dynamic_sequence_bounds_use_prior_step_results():
     plan, issues = build_plan(load_spec(hera_dynamic_steps_with_sequence_bounds.workflow))
 
     assert issues == []
+    assert plan is not None
     start_range = plan.root.nodes["start-range"]
     assert start_range.with_sequence_sources == {"start": "t1"}
     assert start_range.dependencies == {"t1"}
@@ -1108,6 +1119,7 @@ def test_dag_with_param_accepts_prior_task_result():
     plan, issues = build_plan(load_spec(manifest))
 
     assert issues == []
+    assert plan is not None
     assert plan.root.nodes["consume"].with_param_from == "generate"
 
 
@@ -1115,6 +1127,7 @@ def test_dynamic_dag_with_param_uses_prior_task_result():
     plan, issues = build_plan(load_spec(hera_dynamic_dag_fanout.workflow))
 
     assert issues == []
+    assert plan is not None
     assert plan.root.nodes["consume"].with_param_from == "generate"
     assert plan.root.nodes["consume"].dependencies == {"generate"}
 
@@ -1162,6 +1175,7 @@ def test_dynamic_dag_with_sequence_count_uses_prior_task_result():
     plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence.workflow))
 
     assert issues == []
+    assert plan is not None
     node = plan.root.nodes["t2"]
     assert node.with_sequence_sources == {"count": "t1"}
     assert node.dependencies == {"t1"}
@@ -1185,6 +1199,7 @@ def test_dynamic_dag_with_sequence_bounds_use_task_results():
     plan, issues = build_plan(load_spec(hera_dynamic_dag_with_sequence_bounds.workflow))
 
     assert issues == []
+    assert plan is not None
     for task_name, field in (("start-range", "start"), ("end-range", "end")):
         node = plan.root.nodes[task_name]
         assert node.with_sequence_sources == {field: "t1"}
@@ -1422,7 +1437,7 @@ def test_argo_continue_on_flags_are_supported():
 
 
 def test_argo_continue_on_flags_must_be_booleans():
-    manifest = copy.deepcopy(argo_continue_on.workflow)
+    manifest: dict[str, Any] = copy.deepcopy(argo_continue_on.workflow)
     main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
     task = next(task for task in main["dag"]["tasks"] if task["name"] == "dag-fail")
     task["continueOn"]["failed"] = 1
