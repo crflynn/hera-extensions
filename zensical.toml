@@ -1,4 +1,5 @@
 [project]
+site_url = "https://crflynn.github.io/hera-extensions/"
 site_name = "Hera Extensions"
 site_description = "Workflow execution, offline validation, Helm templating, cron schedules, and Argo template tags for Hera."
 nav = [
