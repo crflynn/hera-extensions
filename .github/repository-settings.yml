@@ -48,8 +48,3 @@ rulesets:
       - type: deletion
       - type: non_fast_forward
       - type: required_linear_history
-pages:
-  enabled: true
-  build_type: workflow
-  public: true
-  https_enforced: true
