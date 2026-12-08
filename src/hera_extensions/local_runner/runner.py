@@ -541,15 +541,18 @@ class _Run:
     def _expire_pending(self, root: _Scope) -> None:
         now = time.monotonic()
         for scope in self._open_scopes(root):
-            for name in sorted(scope.pending):
-                if name not in scope.pending_timeout_candidates():
-                    continue
-                node = scope.pending.get(name)
-                if node is None:
-                    continue
+            timed_pending = []
+            for name, node in scope.pending.items():
                 timeout = self._pending_timeout(node)
                 since = scope.pending_since.get(name)
-                if timeout is None or since is None or since + timeout > now:
+                if timeout is not None and since is not None:
+                    timed_pending.append((name, node, timeout, since))
+            if not timed_pending:
+                continue
+
+            candidates = scope.pending_timeout_candidates()
+            for name, node, timeout, since in sorted(timed_pending):
+                if name not in candidates or since + timeout > now:
                     continue
                 scope.take_pending(name)
                 scope.record(
@@ -562,6 +565,7 @@ class _Run:
                         duration_seconds=now - since,
                     ),
                 )
+                candidates = scope.pending_timeout_candidates()
 
     def _execute_scope(self, scope: _Scope, pool: ThreadPoolExecutor) -> None:
         running: dict[Future[TaskResult], tuple[_Scope, str]] = {}

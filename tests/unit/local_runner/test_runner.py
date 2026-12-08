@@ -401,6 +401,47 @@ def test_template_timeout_bounds_attempts_and_backoff_but_not_exit_handler(monke
     assert [seconds for _, seconds in budgets] == pytest.approx([1, 1, 0.3, 0.2])
 
 
+def test_pending_timeout_refreshes_fail_fast_eligibility():
+    manifest = {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {"generateName": "pending-timeout-recovery-"},
+        "spec": {
+            "entrypoint": "main",
+            "templates": [
+                {
+                    "name": "main",
+                    "dag": {
+                        "tasks": [
+                            {"name": "a-blocker", "template": "blocker"},
+                            {"name": "a-timeout", "template": "pending"},
+                            {"name": "b-recovery", "template": "pending", "depends": "a-timeout.Failed"},
+                            {"name": "z-unrelated", "template": "pending"},
+                        ]
+                    },
+                },
+                {
+                    "name": "blocker",
+                    "script": {"image": "python:3.12", "command": ["python"], "source": "print('blocker')"},
+                },
+                {
+                    "name": "pending",
+                    "pendingTimeout": "1ms",
+                    "script": {"image": "python:3.12", "command": ["python"], "source": "print('pending')"},
+                },
+            ],
+        },
+    }
+
+    result = run(manifest, executor=FakeExecutor(delay=0.03), max_parallel=1)
+
+    assert result.tasks["a-blocker"].phase is Phase.SUCCEEDED
+    assert result.tasks["a-timeout"].phase is Phase.FAILED
+    assert result.tasks["b-recovery"].phase is Phase.FAILED
+    assert result.tasks["z-unrelated"].phase is Phase.OMITTED
+    assert result.tasks["z-unrelated"].message.endswith("(fail-fast)")
+
+
 class ErrorOnFanoutItemsExecutor(FakeExecutor):
     def run(self, source: str, task_dir: Path) -> ProcessOutcome:
         if task_dir.name in {"errored-items[0]", "mixed-items[1]"}:
