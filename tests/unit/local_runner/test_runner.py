@@ -187,9 +187,48 @@ def test_cancel_event_prevents_retrying_a_failed_attempt(fixture):
     assert executor.started == ["retry-script"]
 
 
+def test_coordinator_interrupt_stops_worker_retry_backoff():
+    manifest = argo_retry_backoff.workflow.to_dict()
+    spec = manifest["spec"]
+    retry_template = next(template for template in spec["templates"] if template.get("name") == "retry-script")
+    retry_template["retryStrategy"]["backoff"].update(duration="2s", factor="1", maxDuration="1m")
+    spec["entrypoint"] = "main"
+    spec["templates"].append(
+        {
+            "name": "main",
+            "dag": {
+                "tasks": [
+                    {"name": "interrupt", "template": "retry-script"},
+                    {"name": "retry", "template": "retry-script"},
+                ]
+            },
+        }
+    )
+    retry_started = threading.Event()
+
+    class InterruptingExecutor(FakeExecutor):
+        def run(self, source: str, task_dir: Path) -> ProcessOutcome:
+            self.started.append(task_dir.name)
+            if task_dir.name == "retry":
+                retry_started.set()
+                return ProcessOutcome(exit_code=1, stdout="", stderr="")
+            assert retry_started.wait(timeout=1)
+            raise KeyboardInterrupt
+
+    executor = InterruptingExecutor()
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        run(manifest, executor=executor, max_parallel=2)
+
+    assert time.monotonic() - started < 1
+    assert executor.started == ["interrupt", "retry"]
+
+
 def test_script_retry_backoff_uses_exponential_delays_capped_by_argo_limit(monkeypatch):
     delays = []
-    monkeypatch.setattr("hera_extensions.local_runner._attempts.time.sleep", delays.append)
+    monkeypatch.setattr(
+        "hera_extensions.local_runner._attempts._wait_for_retry", lambda delay, *_: delays.append(delay)
+    )
     executor = RetryExecutor([1, 1, 0])
 
     result = run(argo_retry_backoff.workflow, executor=executor)
@@ -201,7 +240,9 @@ def test_script_retry_backoff_uses_exponential_delays_capped_by_argo_limit(monke
 
 def test_script_retry_backoff_max_duration_stops_retrying_before_deadline(monkeypatch):
     delays = []
-    monkeypatch.setattr("hera_extensions.local_runner._attempts.time.sleep", delays.append)
+    monkeypatch.setattr(
+        "hera_extensions.local_runner._attempts._wait_for_retry", lambda delay, *_: delays.append(delay)
+    )
     manifest = argo_retry_backoff.workflow.to_dict()
     script_template = next(
         template for template in manifest["spec"]["templates"] if template.get("name") == "retry-script"
@@ -219,7 +260,9 @@ def test_script_retry_backoff_max_duration_stops_retrying_before_deadline(monkey
 @pytest.mark.parametrize("retry_policy", ["Always", "OnError"])
 def test_error_retry_policies_retry_executor_errors(retry_policy, monkeypatch):
     delays = []
-    monkeypatch.setattr("hera_extensions.local_runner._attempts.time.sleep", delays.append)
+    monkeypatch.setattr(
+        "hera_extensions.local_runner._attempts._wait_for_retry", lambda delay, *_: delays.append(delay)
+    )
     manifest = argo_retry_backoff.workflow.to_dict()
     script_template = next(
         template for template in manifest["spec"]["templates"] if template.get("name") == "retry-script"
@@ -243,7 +286,9 @@ def test_error_retry_policies_retry_executor_errors(retry_policy, monkeypatch):
 
 def test_on_error_retry_policy_does_not_retry_failed_processes(monkeypatch):
     delays = []
-    monkeypatch.setattr("hera_extensions.local_runner._attempts.time.sleep", delays.append)
+    monkeypatch.setattr(
+        "hera_extensions.local_runner._attempts._wait_for_retry", lambda delay, *_: delays.append(delay)
+    )
     manifest = argo_retry_backoff.workflow.to_dict()
     script_template = next(
         template for template in manifest["spec"]["templates"] if template.get("name") == "retry-script"
@@ -336,6 +381,7 @@ def test_template_timeout_bounds_attempts_and_backoff_but_not_exit_handler(monke
     clock = SimpleNamespace(monotonic=lambda: now, sleep=sleep)
     monkeypatch.setattr("hera_extensions.local_runner.runner.time", clock)
     monkeypatch.setattr("hera_extensions.local_runner._attempts.time", clock)
+    monkeypatch.setattr("hera_extensions.local_runner._attempts._wait_for_retry", lambda delay, *_: sleep(delay))
 
     class TimingOutExecutor(FakeExecutor):
         def run_with_timeout(self, source: str, task_dir: Path, timeout_seconds: float) -> ProcessOutcome:

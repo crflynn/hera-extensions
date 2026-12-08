@@ -30,12 +30,31 @@ class TaskInvocation:
     workflow_active_deadline_seconds: int | None
 
 
-def raise_if_cancelled(cancel_event: Event | None) -> None:
-    if cancel_event is not None and cancel_event.is_set():
+def raise_if_cancelled(cancel_event: Event | None, stop_event: Event | None = None) -> None:
+    if (cancel_event is not None and cancel_event.is_set()) or (stop_event is not None and stop_event.is_set()):
         raise CancelledError("workflow run cancelled")
 
 
-def run_attempts(task: TaskInvocation, executor: Executor, cancel_event: Event | None) -> TaskResult:
+def _wait_for_retry(delay: float, cancel_event: Event | None, stop_event: Event | None) -> None:
+    deadline = time.monotonic() + delay
+    while True:
+        raise_if_cancelled(cancel_event, stop_event)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        if cancel_event is not None and stop_event is not None:
+            cancel_event.wait(min(remaining, 0.05))
+        elif cancel_event is not None:
+            cancel_event.wait(remaining)
+        elif stop_event is not None:
+            stop_event.wait(remaining)
+        else:
+            time.sleep(remaining)
+
+
+def run_attempts(
+    task: TaskInvocation, executor: Executor, cancel_event: Event | None, stop_event: Event | None = None
+) -> TaskResult:
     script = task.script
     try:
         shared_deadline = task.workflow_deadline
@@ -60,7 +79,7 @@ def run_attempts(task: TaskInvocation, executor: Executor, cancel_event: Event |
         shared_deadline_limited = False
         shared_deadline_expired = False
         for attempt in range(script.retry_limit + 1):
-            raise_if_cancelled(cancel_event)
+            raise_if_cancelled(cancel_event, stop_event)
             attempt_timeout_seconds: float | None = script.active_deadline_seconds
             shared_deadline_limited = False
             if shared_deadline is not None:
@@ -104,10 +123,7 @@ def run_attempts(task: TaskInvocation, executor: Executor, cancel_event: Event |
             if shared_deadline is not None:
                 delay = min(delay, max(0.0, shared_deadline - time.monotonic()))
             if delay > 0:
-                if cancel_event is None:
-                    time.sleep(delay)
-                else:
-                    cancel_event.wait(delay)
+                _wait_for_retry(delay, cancel_event, stop_event)
         if outcome is None:
             return TaskResult(
                 name=task.name,
@@ -118,7 +134,7 @@ def run_attempts(task: TaskInvocation, executor: Executor, cancel_event: Event |
                 duration_seconds=time.monotonic() - task.started,
             )
     except Exception as error:  # an internal error, not a task failure
-        raise_if_cancelled(cancel_event)
+        raise_if_cancelled(cancel_event, stop_event)
         logger.exception("task %r could not run", task.name)
         return TaskResult(
             name=task.name,

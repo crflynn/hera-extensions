@@ -475,7 +475,13 @@ class _Run:
         self.run_dir = run_dir
         self.keep = keep
         self.cancel_event = cancel_event
+        self._stop_event = threading.Event()
         self.workflow_deadline: float | None = None
+
+    def _raise_if_cancelled(self) -> None:
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            self._stop_event.set()
+        _attempts.raise_if_cancelled(self._stop_event)
 
     def execute(self) -> WorkflowResult:
         if self.plan.active_deadline_seconds is not None:
@@ -561,7 +567,7 @@ class _Run:
         running: dict[Future[TaskResult], tuple[_Scope, str]] = {}
         try:
             while True:
-                _attempts.raise_if_cancelled(self.cancel_event)
+                self._raise_if_cancelled()
                 self._expire_pending(scope)
                 self._start_ready(scope, pool, running)
                 if scope.done:
@@ -586,6 +592,7 @@ class _Run:
                     task_scope, name = running.pop(future)
                     task_scope.record(name, future.result())
         except BaseException:
+            self._stop_event.set()
             self.executor.cancel()
             raise
         scope.finish()
@@ -611,7 +618,7 @@ class _Run:
             for _, scope, node in ready:
                 scope.mark_pending_start(node.name)
             for _, scope, node in ready:
-                _attempts.raise_if_cancelled(self.cancel_event)
+                self._raise_if_cancelled()
                 if self.plan.is_graph(node):
                     scope.take_pending(node.name)
                     scope.running.add(node.name)
@@ -635,7 +642,9 @@ class _Run:
                             break
                     else:
                         scope.running.add(node.name)
-                        future = pool.submit(_attempts.run_attempts, task, self.executor, self.cancel_event)
+                        future = pool.submit(
+                            _attempts.run_attempts, task, self.executor, self.cancel_event, self._stop_event
+                        )
                         running[future] = (scope, node.name)
             if changed:
                 continue
@@ -856,7 +865,7 @@ class _Run:
                 workflow_active_deadline_seconds=self.plan.active_deadline_seconds,
             )
         except Exception as error:  # an internal error, not a task failure
-            _attempts.raise_if_cancelled(self.cancel_event)
+            self._raise_if_cancelled()
             logger.exception("task %r could not run", task_name)
             return TaskResult(
                 name=task_name,

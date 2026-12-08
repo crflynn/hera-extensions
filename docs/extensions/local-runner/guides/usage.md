@@ -130,7 +130,7 @@ result = run(workflow, executor="in-process")
 ```
 
 The subprocess executor runs each task in its own Python process.
-If you press Ctrl-C during a run, the runner stops the running task processes and raises `KeyboardInterrupt` again.
+If you press Ctrl-C during a run, the runner stops the running task processes, interrupts retry backoff, and raises `KeyboardInterrupt` again.
 
 The in-process executor runs tasks one at a time in your Python interpreter.
 It writes each script to a file, so tracebacks and debuggers show the script lines.
