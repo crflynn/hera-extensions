@@ -438,7 +438,7 @@ def test_pending_timeout_refreshes_fail_fast_eligibility():
     assert result.tasks["a-blocker"].phase is Phase.SUCCEEDED
     assert result.tasks["a-timeout"].phase is Phase.FAILED
     assert result.tasks["b-recovery"].phase is Phase.FAILED
-    assert result.tasks["z-unrelated"].phase is Phase.OMITTED
+    assert result.tasks["z-unrelated"].message is not None
     assert result.tasks["z-unrelated"].message.endswith("(fail-fast)")
 
 

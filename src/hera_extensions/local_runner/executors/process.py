@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import locale
 import os
 import subprocess
 import sys
@@ -42,6 +43,10 @@ def _stop_process(process: subprocess.Popen[str]) -> tuple[str, str]:
         except subprocess.TimeoutExpired as error:
             stdout = error.output or ""
             stderr = error.stderr or ""
+            if isinstance(stdout, bytes):
+                stdout = stdout.decode(locale.getpreferredencoding(False))
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode(locale.getpreferredencoding(False))
             if process.stdout is not None:
                 process.stdout.close()
             if process.stderr is not None:
