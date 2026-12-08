@@ -96,8 +96,18 @@ It uses `settings.level` and `settings.format` unless you pass an explicit numer
 
 Pull request commits must use Conventional Commit headers, such as `feat: add a feature` or `fix: correct a bug`.
 Release Please opens a release pull request from the default branch and updates `pyproject.toml` and `CHANGELOG.md`.
-Merging that pull request creates a GitHub Release.
-Set the `RELEASE_PLEASE_TOKEN` Actions secret to a token with `contents: write`, `issues: write`, and `pull requests: write`.
+Merging that pull request creates a GitHub Release, builds the wheel and source distribution from the release commit, and publishes both to PyPI.
+Set the `RELEASE_PLEASE_TOKEN` repository Actions secret to a GitHub token scoped to this repository with `Contents`, `Issues`, and `Pull requests` write access.
+This token is for Release Please, not PyPI.
+
+Before merging the first release pull request:
+
+1. In GitHub **Settings → Environments**, configure the `release` environment to allow deployments only from the default branch (`main`).
+1. In [PyPI Publishing](https://pypi.org/manage/account/publishing/), add a [pending Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) with project `hera-extensions`, owner `crflynn`, repository `hera-extensions`, workflow filename `release-please.yml`, and environment `release`.
+   If the project already exists and you own it, add the publisher from that project's Publishing page instead.
+
+PyPI Trusted Publishing uses short-lived credentials supplied by GitHub Actions, so no PyPI API token is needed.
+If the build or PyPI upload fails after GitHub creates the release, correct the cause and rerun the failed jobs from the original workflow run.
 
 `.github/repository-settings.yml` defines squash-only merges, default-branch protection, labels, and the `release` environment.
 The `apply-settings` workflow previews settings changes on pull requests and applies the trusted default-branch version after a push.
