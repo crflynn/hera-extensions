@@ -18,7 +18,7 @@ print(result.phase)
 ```
 
 The project is alpha.
-See the docs for [local runner](docs/extensions/local-runner/index.md), [validation](docs/extensions/validation/index.md), [Helm](docs/extensions/helm/index.md), [schedules](docs/extensions/schedules/index.md), and [TemplateTag](docs/extensions/template-tags/index.md).
+See the [documentation site](https://crflynn.github.io/hera-extensions/) for guides and API references.
 
 ## Requirements
 
