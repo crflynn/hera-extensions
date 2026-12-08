@@ -1,5 +1,6 @@
 repository:
   description: "Run a documented subset of Hera workflows locally without Argo or Kubernetes."
+  homepage: https://crflynn.github.io/hera-extensions/
   allow_merge_commit: false
   allow_rebase_merge: false
   allow_squash_merge: true
