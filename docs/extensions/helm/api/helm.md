@@ -43,6 +43,8 @@ The object's `name` sets both resource names and the generated `workflowTemplate
 The YAML contains the WorkflowTemplate and its referencing CronWorkflow as separate documents.
 The CronWorkflow's `workflowSpec` contains only the reference, so scheduled runs use the service account and other workflow settings from the WorkflowTemplate.
 
+For [one local run](../../local-runner/guides/usage.md#run-a-cron-definition-once), pass the object directly to the local runner when its workflow fields do not require Helm rendering.
+
 See the [schedule extension guide](../../schedules/) for schedule constants and cron validation.
 
 ::: hera_extensions.helm.Expression

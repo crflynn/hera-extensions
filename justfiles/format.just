@@ -1,3 +1,4 @@
+# Keep recipes alphabetized.
 # Format Python, Markdown, and YAML files.
 format: sync
     uv run --group dev ruff format .
