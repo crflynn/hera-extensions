@@ -55,19 +55,21 @@ paths = ["src"]
 [project.plugins.mkdocstrings.handlers.python.options]
 docstring_style = "google"
 members_order = "source"
+modernize_annotations = true
 filters = ["!^_", "!^model_config$"]
 show_root_heading = true
-show_root_full_path = false
+show_root_full_path = true
 show_source = false
 show_signature_annotations = true
 separate_signature = true
 signature_crossrefs = true
 merge_init_into_class = true
-show_bases = false
+ignore_init_summary = false
+show_bases = true
 heading_level = 2
 
 [project.theme]
-variant = "classic"
+variant = "modern"
 features = ["navigation.tabs", "navigation.sections", "navigation.indexes"]
 favicon = "images/favicon.svg"
 
