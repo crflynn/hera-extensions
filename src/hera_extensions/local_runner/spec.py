@@ -320,6 +320,8 @@ class GraphTemplate(_Frozen):
     fail_fast: bool
     inputs: tuple[InputParameter, ...]
     nodes: dict[str, Node]
+    static_fanouts: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+    """DAG fan-out task names to their plan-time item node names."""
     output_parameters: dict[str, tuple[str, str]] = Field(default_factory=dict)
     """Declared output name to (local task or step, its output parameter name)."""
 
@@ -403,77 +405,6 @@ class _Checker:
             if key not in allowed:
                 self.issue(f"{location}.{key}", "field is not supported by the local runner")
         return dict(value)
-
-    def expand_fanout_depends(
-        self,
-        tokens: tuple[DependsToken, ...],
-        fanout_names: set[str],
-        dynamic_fanout_names: set[str],
-        expanded_names: dict[str, list[str]],
-        location: str,
-    ) -> tuple[DependsToken, ...] | None:
-        expanded: list[DependsToken] = []
-        for token in tokens:
-            if token.kind != "status" or token.task is None:
-                expanded.append(token)
-                continue
-            if token.task in dynamic_fanout_names:
-                expanded.append(token)
-                continue
-            if token.task not in fanout_names:
-                if token.phase in ("AnySucceeded", "AllFailed"):
-                    self.issue(location, f".{token.phase} is only supported for DAG fan-out tasks")
-                    return None
-                expanded.append(token)
-                continue
-            if token.phase == "Succeeded":
-                # Argo group phases treat skipped and omitted items as non-failures.
-                for index, name in enumerate(expanded_names[token.task]):
-                    expanded.append(DependsToken(kind="status", task=name, phase="Failed"))
-                    expanded.append(DependsToken(kind="not"))
-                    expanded.append(DependsToken(kind="status", task=name, phase="Errored"))
-                    expanded.append(DependsToken(kind="not"))
-                    expanded.append(DependsToken(kind="and"))
-                    if index:
-                        expanded.append(DependsToken(kind="and"))
-                continue
-            if token.phase == "Failed":
-                for index, name in enumerate(expanded_names[token.task]):
-                    expanded.append(DependsToken(kind="status", task=name, phase="Failed"))
-                    if index:
-                        expanded.append(DependsToken(kind="or"))
-                for index, name in enumerate(expanded_names[token.task]):
-                    expanded.append(DependsToken(kind="status", task=name, phase="Errored"))
-                    if index:
-                        expanded.append(DependsToken(kind="or"))
-                expanded.append(DependsToken(kind="not"))
-                expanded.append(DependsToken(kind="and"))
-                continue
-            if token.phase == "AnySucceeded":
-                phase, operator = "Succeeded", "or"
-            elif token.phase == "AllFailed":
-                phase, operator = "Failed", "and"
-            elif token.phase == "Errored":
-                phase, operator = "Errored", "or"
-            elif token.phase in ("Skipped", "Omitted"):
-                # Task-group phases ignore skipped and omitted items; neither can match for a fan-out group.
-                name = expanded_names[token.task][0]
-                expanded.append(DependsToken(kind="status", task=name, phase="Succeeded"))
-                expanded.append(DependsToken(kind="status", task=name, phase="Failed"))
-                expanded.append(DependsToken(kind="and"))
-                continue
-            else:
-                self.issue(
-                    location,
-                    "DAG fan-out dependencies support only .Succeeded, .AnySucceeded, .AllFailed, .Failed, "
-                    ".Skipped, .Omitted, or .Errored",
-                )
-                return None
-            for index, name in enumerate(expanded_names[token.task]):
-                expanded.append(DependsToken(kind="status", task=name, phase=phase))
-                if index:
-                    expanded.append(DependsToken(kind=operator))
-        return tuple(expanded)
 
     def check(self, manifest: Mapping[str, Any]) -> Plan | None:
         manifest = self.keys(manifest, _WORKFLOW_KEYS, "workflow")
@@ -609,6 +540,7 @@ class _Checker:
         inputs = self.inputs(raw_inputs, location)
         stack = [*stack, name]
         step_locations: dict[str, str] = {}
+        static_fanouts: dict[str, tuple[str, ...]] = {}
         if kind == "dag":
             dag = self.keys(template["dag"], _DAG_KEYS, f"{location}.dag")
             # Hera writes failFast both on the DAG and on the template; the two must agree.
@@ -618,7 +550,7 @@ class _Checker:
             if not isinstance(fail_fast, bool):
                 self.issue(f"{location}.dag.failFast", "expected a boolean")
                 fail_fast = True
-            nodes = self.dag_nodes(dag.get("tasks", []), f"{location}.dag")
+            nodes, static_fanouts = self.dag_nodes(dag.get("tasks", []), f"{location}.dag")
             prefix: Literal["tasks", "steps"] = "tasks"
         else:
             # A Steps template runs every step in a group, then stops after a group with a failure.
@@ -790,6 +722,7 @@ class _Checker:
             fail_fast=fail_fast,
             inputs=inputs,
             nodes=nodes,
+            static_fanouts=static_fanouts,
             output_parameters=output_parameters,
         )
         self.graphs[name] = graph
@@ -1306,7 +1239,7 @@ class _Checker:
             error = False
         return failed, error
 
-    def dag_nodes(self, tasks: Any, location: str) -> dict[str, Node]:
+    def dag_nodes(self, tasks: Any, location: str) -> tuple[dict[str, Node], dict[str, tuple[str, ...]]]:
         nodes: dict[str, Node] = {}
         raw: dict[str, dict[str, Any]] = {}
         for index, task in enumerate(tasks):
@@ -1321,7 +1254,7 @@ class _Checker:
                 continue
             raw[name] = task
 
-        expanded_names = {name: [name] for name in raw}
+        expanded_names: dict[str, tuple[str, ...]] = {name: (name,) for name in raw}
         fanout_items: dict[str, list[Any]] = {}
         dynamic_fanouts: dict[str, _fanout.DynamicFields] = {}
         for name, task in raw.items():
@@ -1340,10 +1273,9 @@ class _Checker:
                 self.issue(f"{task_location}.{fanout.field}", "DAG fan-out lists must not be empty")
                 continue
             fanout_items[name] = items
-            expanded_names[name] = [f"{name}[{index}]" for index in range(len(items))]
+            expanded_names[name] = tuple(f"{name}[{index}]" for index in range(len(items)))
 
-        fanout_names = set(fanout_items)
-        dynamic_fanout_names = set(dynamic_fanouts)
+        static_fanouts = {name: expanded_names[name] for name in fanout_items}
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
             template = str(task.get("template"))
@@ -1374,8 +1306,8 @@ class _Checker:
             if "depends" in task and "dependencies" in task:
                 self.issue(task_location, "use either depends or dependencies, not both")
             if "depends" in task:
-                parsed_depends = _parse_depends(task["depends"])
-                if parsed_depends is None:
+                depends = _parse_depends(task["depends"])
+                if depends is None:
                     self.issue(
                         f"{task_location}.depends",
                         f"unsupported depends expression {task['depends']!r};"
@@ -1383,16 +1315,19 @@ class _Checker:
                         " .AnySucceeded, and .AllFailed, joined with &&, ||, and parentheses",
                     )
                 else:
-                    raw_dependencies.update(
-                        token.task for token in parsed_depends if token.kind == "status" and token.task
-                    )
-                    depends = self.expand_fanout_depends(
-                        parsed_depends,
-                        fanout_names,
-                        dynamic_fanout_names,
-                        expanded_names,
-                        f"{task_location}.depends",
-                    )
+                    for token in depends:
+                        if token.task is None:
+                            continue
+                        raw_dependencies.add(token.task)
+                        if (
+                            token.phase in ("AnySucceeded", "AllFailed")
+                            and token.task not in static_fanouts
+                            and token.task not in dynamic_fanouts
+                        ):
+                            self.issue(
+                                f"{task_location}.depends",
+                                f".{token.phase} is only supported for DAG fan-out tasks",
+                            )
             if "dependencies" in task:
                 raw_dependencies.update(task["dependencies"])
 
@@ -1406,11 +1341,7 @@ class _Checker:
                 depends = _success_condition(sorted(dependencies))
 
             items = fanout_items.get(name)
-            expanded = (
-                [(f"{name}[{index}]", item) for index, item in enumerate(items)]
-                if items is not None
-                else [(name, None)]
-            )
+            expanded = zip(expanded_names[name], items, strict=True) if items is not None else ((name, None),)
             for expanded_name, item in expanded:
                 nodes[expanded_name] = Node(
                     name=expanded_name,
@@ -1425,7 +1356,7 @@ class _Checker:
                     item=item,
                     **dynamic_fanouts.get(name, _fanout.NO_DYNAMIC_FIELDS),
                 )
-        return nodes
+        return nodes, static_fanouts
 
     def step_nodes(self, groups: Any, location: str, node_locations: dict[str, str]) -> dict[str, Node]:
         nodes: dict[str, Node] = {}

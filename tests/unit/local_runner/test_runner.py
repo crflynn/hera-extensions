@@ -576,6 +576,47 @@ def test_fail_fast_runs_fanout_items_needed_for_recovery(dynamic, prerequisite):
     assert result.tasks["z-unrelated"].phase is Phase.OMITTED
 
 
+@pytest.mark.parametrize("dynamic", [False, True], ids=["static", "dynamic"])
+@pytest.mark.parametrize("recover", [False, True], ids=["success-only", "recovery"])
+def test_fail_fast_preserves_fanout_dependency_intent(dynamic, recover):
+    loop = {"name": "a-loop", "template": "work"}
+    arguments = {}
+    if dynamic:
+        loop["withParam"] = "{{workflow.parameters.items}}"
+        arguments = {"parameters": [{"name": "items", "value": "[1, 2]"}]}
+    else:
+        loop["withItems"] = [1, 2]
+    status = "Failed" if recover else "Succeeded"
+    tasks = [
+        loop,
+        {"name": "b-dependent", "template": "work", "depends": f"a-loop.{status}"},
+        {"name": "z-unrelated", "template": "work"},
+    ]
+    manifest = {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {"generateName": "fanout-failure-"},
+        "spec": {
+            "entrypoint": "main",
+            "arguments": arguments,
+            "templates": [
+                {"name": "main", "dag": {"tasks": tasks}},
+                {"name": "work", "script": {"image": "python:3.12", "source": "print('ok')"}},
+            ],
+        },
+    }
+    executor = FakeExecutor(exit_codes={"a-loop[0]": 1})
+
+    result = run(manifest, executor=executor, max_parallel=1)
+
+    assert result.phase is Phase.FAILED
+    assert result.tasks["a-loop[0]"].phase is Phase.FAILED
+    assert result.tasks["a-loop[1]"].phase is (Phase.SUCCEEDED if recover else Phase.OMITTED)
+    assert result.tasks["b-dependent"].phase is (Phase.SUCCEEDED if recover else Phase.OMITTED)
+    assert result.tasks["z-unrelated"].phase is Phase.OMITTED
+    assert executor.started == (["a-loop[0]", "a-loop[1]", "b-dependent"] if recover else ["a-loop[0]"])
+
+
 def test_dag_fanout_errored_statuses_and_mixed_failure_precedence():
     executor = ErrorOnFanoutItemsExecutor(exit_codes={"mixed-items[0]": 1})
     result = run(hera_dag_fanout_statuses.workflow, executor=executor, max_parallel=1)
