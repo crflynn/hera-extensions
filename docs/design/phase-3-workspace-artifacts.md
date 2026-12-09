@@ -1,14 +1,14 @@
 # Phase 3 workspace and artifacts
 
-**Status:** Local artifact handoff, named task output parameters, and opt-in Docker execution for Container templates are implemented.
+**Status:** The documented Phase 3 subset meets the [PRD exit condition](prd.md#phase-3-implementation-closeout).
 
 This specification defines the workspace contract for artifact and parameter files passed between tasks.
 It also defines how Docker Container templates use that workspace.
 
 ## Context and requirement traceability
 
-The [local runner PRD](prd.md) treats Phase 3 as a candidate phase.
-Its exit condition requires a multi-task workflow with local artifacts and containerized tasks, plus verified cleanup and retention on success and failure.
+The [local runner PRD](prd.md) requires a multi-task workflow with local artifacts and containerized tasks, plus verified cleanup and retention on success and failure.
+The Linux `test-docker` job exercises that exit condition.
 Script-in-image execution and other OCI runtimes are outside the current Docker contract.
 
 | PRD requirement | Component contract | Verification evidence |
