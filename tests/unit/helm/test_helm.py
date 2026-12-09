@@ -1,5 +1,6 @@
 import pytest
 import yaml
+from hera.shared import global_config
 from hera.workflows import CronWorkflow
 from hera.workflows import Parameter
 from hera.workflows import WorkflowTemplate
@@ -53,6 +54,22 @@ def test_cron_workflow_template_renders_two_yaml_documents():
     assert documents[1]["metadata"]["name"] == "hello"
     assert documents[1]["spec"]["workflowSpec"] == {"workflowTemplateRef": {"name": "hello"}}
     assert documents[1]["spec"]["schedules"] == ["0 * * * *"]
+
+
+def test_cron_workflow_template_keeps_service_account_on_referenced_template(monkeypatch):
+    monkeypatch.setattr(global_config, "service_account_name", "global-account")
+    workflow = CronWorkflowTemplate(
+        name="hello",
+        schedules=["0 * * * *"],
+        timezone="UTC",
+        service_account_name="template-account",
+    )
+
+    template, schedule = yaml.safe_load_all(workflow.to_yaml())
+
+    assert template["spec"]["serviceAccountName"] == "template-account"
+    assert schedule["spec"]["workflowSpec"] == {"workflowTemplateRef": {"name": "hello"}}
+    assert schedule["spec"]["timezone"] == "UTC"
 
 
 def test_cron_workflow_template_rejects_missing_name():

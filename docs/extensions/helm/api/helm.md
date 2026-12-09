@@ -40,6 +40,7 @@ The Argo UI lets users submit a WorkflowTemplate and set its parameters, but it 
 `CronWorkflowTemplate` subclasses Hera's `CronWorkflow` and builds a `WorkflowTemplate` from its workflow fields when `to_yaml()` runs.
 The object's `name` sets both resource names and the generated `workflowTemplateRef.name`; use `schedules` and the workflow fields to define the schedule and template.
 The YAML contains the WorkflowTemplate and its referencing CronWorkflow as separate documents.
+The CronWorkflow's `workflowSpec` contains only the reference, so scheduled runs use the service account and other workflow settings from the WorkflowTemplate.
 
 See the [schedule extension guide](../../schedules/) for schedule constants and cron validation.
 
