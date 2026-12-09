@@ -1,6 +1,6 @@
 # TemplateTag API
 
-## Enum
+## Tag catalog
 
 ::: hera_extensions.template_tags.enum
 

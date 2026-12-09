@@ -1,7 +1,9 @@
 # TemplateTag
 
-`hera_extensions.template_tags.TemplateTag` provides string-compatible constants for the variable tags documented by Argo Workflows.
-Unparameterized values can be used directly in Hera fields; parameterized values raise `ValueError` if rendered before formatting.
+`hera_extensions.template_tags.TemplateTag` provides constants for the variable tags documented by Argo Workflows.
+Fixed tags are strings and can be used directly in Hera fields.
+Parameterized tags are format-only attributes, not string enum members.
+Call `.format(...)` before using them in Hera fields or rendering them as text.
 
 ```python
 from hera_extensions.template_tags import TemplateTag
@@ -179,4 +181,4 @@ Simple tags may fail to interpolate when whitespace appears inside the braces; A
 
 ## API reference
 
-See the [TemplateTag API](api/template-tags.md) for the enum members.
+See the [TemplateTag API](api/template-tags.md) for fixed and parameterized tags.
