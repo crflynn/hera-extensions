@@ -23,20 +23,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Check out trusted base revision
+      - name: Check out trusted default-branch revision
+        if: github.event_name == 'push'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Check out pull request settings file
+      - name: Fetch proposed settings at the pull request head
         if: github.event_name == 'pull_request_target'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
-          path: .pr
-          persist-credentials: false
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir -p .pr/.github
+          gh api --method GET "repos/$GITHUB_REPOSITORY/contents/.github/repository-settings.yml" \
+            -f "ref=$PR_HEAD_SHA" \
+            | jq -er 'select(.type == "file" and .encoding == "base64") | .content' \
+            | base64 --decode > .pr/.github/repository-settings.yml
 
       - name: Preview proposed settings
         if: github.event_name == 'pull_request_target'

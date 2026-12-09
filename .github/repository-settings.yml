@@ -60,6 +60,7 @@ rulesets:
         parameters:
           required_status_checks:
             - context: test
+            - context: test-docker
             - context: format
             - context: Validate PR commit messages
           strict_required_status_checks_policy: true
