@@ -34,6 +34,7 @@ Both functions accept an Argo Workflow manifest mapping and do not contact a ser
 The Kubernetes checks follow common ObjectMeta constraints, including DNS name formats and length limits, qualified label and annotation keys, label value limits, and the total annotation size limit.
 They do not validate Kubernetes pod specs, CRD schemas, admission policies, or cluster state.
 The Argo checks are a separate partial implementation and do not claim parity with a selected Argo release.
+The Argo variable check treats `}}` as literal text when there is no opening `{{`, so compact nested JSON parameter values do not produce delimiter errors.
 
 ::: hera_extensions.validation.Issue
 
