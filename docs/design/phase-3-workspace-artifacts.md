@@ -162,7 +162,7 @@ Temporary workspace cleanup remains automatic on success, failure, and cancellat
 ## Rollout and migration
 
 Host-only workflows use the same executor and workspace behavior without Docker.
-Run `HERA_EXTENSIONS_TEST_DOCKER=1 uv run pytest -q tests/integration/local_runner/test_docker.py` against a local daemon to verify a mixed workflow and its retained and temporary workspaces after success and failure.
+Run `just test-docker` against a local daemon to verify a mixed workflow and its retained and temporary workspaces after success and failure.
 
 ## Verification plan
 
