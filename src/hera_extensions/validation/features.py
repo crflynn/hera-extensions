@@ -214,10 +214,11 @@ class FeatureChecks:
 
     def _check_variables(self) -> None:
         for path, value in strings(self.manifest):
-            if "{{" in value and "}}" not in value:
+            # A closing delimiter without an opener is literal text (e.g. nested JSON).
+            if "{{" not in value:
+                continue
+            if "}}" not in value:
                 self.issue("variables", path, "unclosed Argo variable delimiter")
-            if "}}" in value and "{{" not in value:
-                self.issue("variables", path, "unmatched Argo variable delimiter")
             for match in VARIABLE.finditer(value):
                 expression = match.group(1).strip()
                 if expression.startswith("="):

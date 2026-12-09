@@ -109,6 +109,20 @@ def test_inline_parameters_preserve_text_except_one_trailing_newline():
     assert result.tasks["consume"].result == "8"
 
 
+def test_compact_nested_json_is_passed_as_literal_parameter_text():
+    manifest = inline_workflow()
+    main, _, reader = manifest["spec"]["templates"]
+    payload = '{"outer":{"inner":1}}'
+    main["dag"]["tasks"][1]["arguments"]["parameters"].append({"name": "payload", "value": payload})
+    reader["inputs"]["parameters"].append({"name": "payload"})
+    reader["script"]["source"] += "\nprint('{{inputs.parameters.payload}}')"
+
+    result = run(manifest)
+
+    assert result.succeeded, result.failed_tasks
+    assert result.tasks["consume"].result == f"8\n{payload}"
+
+
 @pytest.mark.parametrize(
     ("action", "reason"),
     [

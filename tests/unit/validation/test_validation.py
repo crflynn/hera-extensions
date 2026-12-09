@@ -43,6 +43,16 @@ def test_settings_skip_only_selected_argo_checks():
     assert not any(issue.check == "variables" for issue in issues)
 
 
+def test_argo_validator_reports_an_unclosed_variable_tag():
+    manifest = dag_task_results.workflow.to_dict()
+    script = next(template["script"] for template in manifest["spec"]["templates"] if "script" in template)
+    script["source"] = "print({{workflow.parameters.label)"
+
+    assert [issue.message for issue in validate_argo(manifest) if issue.check == "variables"] == [
+        "unclosed Argo variable delimiter"
+    ]
+
+
 def test_kubernetes_metadata_checks_are_separate_from_argo_checks():
     manifest = dag_task_results.workflow.to_dict()
     manifest["metadata"]["name"] = "a" * 254
