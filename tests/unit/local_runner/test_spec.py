@@ -57,6 +57,8 @@ from fixtures.workflows import unsupported_with_items
 from hera_extensions.local_runner import UnsupportedWorkflowError
 from hera_extensions.local_runner import run
 from hera_extensions.local_runner import validate
+from hera_extensions.local_runner.spec import ContainerTemplate
+from hera_extensions.local_runner.spec import ScriptTemplate
 from hera_extensions.local_runner.spec import build_plan
 from hera_extensions.local_runner.spec import load_spec
 from hera_extensions.validation import Issue
@@ -84,7 +86,7 @@ def test_script_active_deadline_seconds_is_in_plan():
 
     assert issues == []
     assert plan is not None
-    assert plan.scripts["sleep"].active_deadline_seconds == 1
+    assert plan.executables["sleep"].active_deadline_seconds == 1
 
 
 def test_script_timeout_is_in_plan():
@@ -92,7 +94,7 @@ def test_script_timeout_is_in_plan():
 
     assert issues == []
     assert plan is not None
-    assert plan.scripts["sleep"].timeout_seconds == 3
+    assert plan.executables["sleep"].timeout_seconds == 3
 
 
 def test_script_pending_timeout_is_in_plan():
@@ -100,7 +102,7 @@ def test_script_pending_timeout_is_in_plan():
 
     assert issues == []
     assert plan is not None
-    assert plan.scripts["pending"].pending_timeout_seconds == 0.1
+    assert plan.executables["pending"].pending_timeout_seconds == 0.1
 
 
 @pytest.mark.parametrize("value", ["0s", "1", "invalid", 1, True])
@@ -307,7 +309,7 @@ def test_script_retry_strategy_limit_is_supported_and_bounded():
 
     assert issues == []
     assert plan is not None
-    assert plan.scripts["retry-script"].retry_limit == 1
+    assert plan.executables["retry-script"].retry_limit == 1
 
 
 def test_script_retry_strategy_rejects_limits_over_ten():
@@ -325,13 +327,13 @@ def test_script_retry_strategy_backoff_parses_argo_duration_fields():
 
     assert issues == []
     assert plan is not None
-    backoff = plan.scripts["retry-script"].retry_backoff
+    backoff = plan.executables["retry-script"].retry_backoff
     assert backoff is not None
     assert backoff.duration_seconds == pytest.approx(0.001)
     assert backoff.factor == 2
     assert backoff.cap_seconds == pytest.approx(0.0015)
     assert backoff.max_duration_seconds == pytest.approx(600)
-    assert plan.scripts["retry-script"].retry_policy == "Always"
+    assert plan.executables["retry-script"].retry_policy == "Always"
 
 
 def test_script_retry_strategy_requires_a_valid_bounded_backoff():
@@ -549,11 +551,11 @@ def test_steps_skip_empty_static_fanout_group():
     ],
     ids=["with-param", "sequence-bound", "sequence-format-only"],
 )
-def test_dynamic_fanout_requires_a_script_template(nested_loop_call, monkeypatch, field, loop, value):
+def test_dynamic_fanout_requires_an_executable_template(nested_loop_call, monkeypatch, field, loop, value):
     manifest, call, path, name = nested_loop_call
     manifest["spec"]["arguments"] = {"parameters": [{"name": "loop", "value": value}]}
     call[field] = loop
-    expected = Issue(location=f"{path}{name}", message="fan-out is supported only for script templates")
+    expected = Issue(location=f"{path}{name}", message="fan-out is supported only for Script or Container templates")
     assert_preflight_rejection(manifest, expected, monkeypatch)
 
 
@@ -754,7 +756,9 @@ def test_argo_workflow_on_exit_dag_conditions_use_workflow_status():
     assert fail is not None
     assert fail.reference == "workflow.status"
     assert plan.on_exit.nodes["notify"].arguments["status"] == "{{workflow.status}}"
-    assert "{{workflow.status}}" in plan.scripts["notify"].source
+    notify = plan.executables["notify"]
+    assert isinstance(notify, ScriptTemplate)
+    assert "{{workflow.status}}" in notify.source
 
 
 def test_argo_workflow_status_is_allowed_in_entrypoint_task_arguments():
@@ -835,7 +839,9 @@ def test_argo_direct_expression_variable_references_are_supported():
     assert issues == []
     assert plan is not None
     assert plan.root.nodes["emit"].arguments["message"] == "{{=workflow.parameters.message}}"
-    assert plan.scripts["print-message"].source == "print('{{=inputs.parameters.message}}')"
+    printer = plan.executables["print-message"]
+    assert isinstance(printer, ScriptTemplate)
+    assert printer.source == "print('{{=inputs.parameters.message}}')"
 
 
 def test_computed_expression_tags_are_rejected():
@@ -1282,8 +1288,12 @@ def test_runner_script_plan_records_the_entrypoint():
     plan, _ = build_plan(load_spec(runner_script.workflow))
 
     assert plan is not None
-    assert plan.scripts["double"].entrypoint == "fixtures.runner_scripts:double"
-    assert plan.scripts["describe"].entrypoint == "fixtures.runner_scripts:describe"
+    double = plan.executables["double"]
+    describe = plan.executables["describe"]
+    assert isinstance(double, ScriptTemplate)
+    assert isinstance(describe, ScriptTemplate)
+    assert double.entrypoint == "fixtures.runner_scripts:double"
+    assert describe.entrypoint == "fixtures.runner_scripts:describe"
 
 
 @pytest.mark.parametrize(
@@ -1444,3 +1454,340 @@ def test_argo_continue_on_flags_must_be_booleans():
         issue.location.endswith(".continueOn.failed") and "expected a boolean" in issue.message
         for issue in plan_issues(manifest)
     )
+
+
+def _container_manifest() -> dict[str, Any]:
+    return {
+        "spec": {
+            "entrypoint": "echo",
+            "templates": [{"name": "echo", "container": {"image": "alpine:3.22", "command": ["/bin/echo"]}}],
+        }
+    }
+
+
+def test_container_plan_is_opt_in_for_reachable_templates_only():
+    manifest = load_spec(unsupported_container_template.workflow)
+    manifest["spec"]["templates"].append({"name": "unused", "container": {"image": "invalid image"}})
+
+    assert [issue.location for issue in build_plan(manifest)[1]] == ["spec.templates[echo].container"]
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert issues == []
+    assert plan is not None
+    assert set(plan.executables) == {"echo"}
+    assert isinstance(plan.executables["echo"], ContainerTemplate)
+
+
+def test_standalone_container_plan_binds_parameters_and_shares_timeouts_and_retry_policy():
+    manifest = _container_manifest()
+    manifest["spec"]["onExit"] = "echo"
+    manifest["spec"]["arguments"] = {"parameters": [{"name": "prefix", "value": "literal value"}]}
+    echo = template(manifest, "echo")
+    echo["inputs"] = {"parameters": [{"name": "message", "default": "some text"}]}
+    echo["container"]["args"] = ["--", "{{ workflow.parameters.prefix }}:{{inputs.parameters.message}}", ""]
+    echo["activeDeadlineSeconds"] = 5
+    echo["timeout"] = "3s"
+    echo["pendingTimeout"] = "250ms"
+    echo["retryStrategy"] = {"limit": "2", "retryPolicy": "OnError", "backoff": {"duration": "1s", "cap": "2s"}}
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert issues == []
+    assert plan is not None
+    assert plan.on_exit is not None
+    for graph in (plan.root, plan.on_exit):
+        assert graph.kind == "container"
+        assert graph.nodes["echo"].arguments == {"message": "{{inputs.parameters.message}}"}
+        assert not plan.is_graph(graph.nodes["echo"])
+    container = plan.executables["echo"]
+    assert isinstance(container, ContainerTemplate)
+    assert container.image == "alpine:3.22"
+    assert container.command == ("/bin/echo",)
+    assert container.args == ("--", "{{ workflow.parameters.prefix }}:{{inputs.parameters.message}}", "")
+    assert container.active_deadline_seconds == 5
+    assert container.timeout_seconds == 3
+    assert container.pending_timeout_seconds == 0.25
+    assert container.retry_limit == 2
+    assert container.retry_policy == "OnError"
+    assert container.retry_backoff is not None
+    assert container.retry_backoff.cap_seconds == 2
+
+
+@pytest.mark.parametrize("kind", ["dag", "steps"])
+def test_mixed_plan_binds_container_artifacts_and_named_parameters_in_both_directions(kind):
+    manifest = _container_manifest()
+    echo = template(manifest, "echo")
+    echo["container"]["args"] = ["{{inputs.parameters.message}}"]
+    echo["inputs"] = {
+        "parameters": [{"name": "message"}],
+        "artifacts": [{"name": "incoming", "path": "incoming/data"}],
+    }
+    echo["outputs"] = {
+        "artifacts": [{"name": "data", "path": "outgoing/data"}],
+        "parameters": [{"name": "value", "valueFrom": {"path": "outgoing/message"}}],
+    }
+    producer = {"name": "producer", "script": {"source": "print('ok')"}, "outputs": echo["outputs"]}
+    consumer = {"name": "consumer", "script": {"source": "print('ok')"}, "inputs": echo["inputs"]}
+    prefix = "tasks" if kind == "dag" else "steps"
+
+    def call(name: str, template_name: str, source: str) -> dict[str, Any]:
+        return {
+            "name": name,
+            "template": template_name,
+            "when": f"{{{{{prefix}.{source}.outputs.result}}}} == ok",
+            "arguments": {
+                "parameters": [{"name": "message", "value": f"{{{{{prefix}.{source}.outputs.parameters.value}}}}"}],
+                "artifacts": [{"name": "incoming", "from": f"{{{{{prefix}.{source}.outputs.artifacts.data}}}}"}],
+            },
+        }
+
+    nodes: list[dict[str, Any]] = [
+        {"name": "write", "template": "producer"},
+        call("echo", "echo", "write"),
+        call("read", "consumer", "echo"),
+    ]
+    graph: dict[str, Any] = {"name": "main"}
+    if kind == "dag":
+        nodes[1]["dependencies"] = ["write"]
+        nodes[2]["dependencies"] = ["echo"]
+        graph["dag"] = {"tasks": nodes}
+    else:
+        graph["steps"] = [[node] for node in nodes]
+    manifest["spec"]["entrypoint"] = "main"
+    manifest["spec"]["templates"].extend((producer, consumer, graph))
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert issues == []
+    assert plan is not None
+    assert set(plan.executables) == {"producer", "echo", "consumer"}
+    container = plan.executables["echo"]
+    assert isinstance(container, ContainerTemplate)
+    assert container.input_artifacts[0].path == "incoming/data"
+    assert container.output_artifacts[0].path == "outgoing/data"
+    assert container.output_parameters[0].path == "outgoing/message"
+    for name, previous in (("echo", "write"), ("read", "echo")):
+        node = plan.root.nodes[name]
+        assert node.dependencies == {previous}
+        assert node.artifact_arguments["incoming"].task == previous
+        assert node.arguments["message"] == f"{{{{{prefix}.{previous}.outputs.parameters.value}}}}"
+        assert node.when is not None
+        assert node.when.reference == f"{prefix}.{previous}.outputs.result"
+
+
+@pytest.mark.parametrize("loop", [{"withItems": ["text"]}, {"withParam": "{{workflow.parameters.messages}}"}])
+@pytest.mark.parametrize("kind", ["dag", "steps"])
+def test_container_fanout_binds_item_through_a_template_input(loop, kind):
+    manifest = _container_manifest()
+    echo = template(manifest, "echo")
+    echo["container"]["args"] = ["{{inputs.parameters.message}}"]
+    echo["inputs"] = {"parameters": [{"name": "message"}]}
+    node = {
+        "name": "echo",
+        "template": "echo",
+        "when": "{{item}} == text",
+        "arguments": {"parameters": [{"name": "message", "value": "{{item}}"}]},
+        **loop,
+    }
+    graph = {"dag": {"tasks": [node]}} if kind == "dag" else {"steps": [[node]]}
+    manifest["spec"]["entrypoint"] = "main"
+    manifest["spec"]["arguments"] = {"parameters": [{"name": "messages", "value": '["text"]'}]}
+    manifest["spec"]["templates"].append({"name": "main", **graph})
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert issues == []
+    assert plan is not None
+    (leaf,) = plan.root.nodes.values()
+    assert leaf.arguments == {"message": "{{item}}"}
+    assert leaf.is_dynamic_fanout == ("withParam" in loop)
+    assert leaf.when is not None
+    assert leaf.when.reference == "item"
+
+
+@pytest.mark.parametrize("direction", ["inputs", "outputs"])
+def test_fanout_container_cannot_consume_or_produce_artifacts(direction):
+    manifest = _container_manifest()
+    echo = template(manifest, "echo")
+    echo[direction] = {"artifacts": [{"name": "data", "path": "data"}]}
+    manifest["spec"]["entrypoint"] = "main"
+    manifest["spec"]["templates"].append(
+        {"name": "main", "dag": {"tasks": [{"name": "echo", "template": "echo", "withItems": ["item"]}]}}
+    )
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert plan is None
+    assert (
+        Issue(
+            location="spec.templates[main].dag.tasks[echo].withItems",
+            message="fan-out tasks and steps cannot consume or produce artifacts",
+        )
+        in issues
+    )
+
+
+@pytest.mark.parametrize(
+    "image", ["alpine", "registry.example:5000/ns/foo_bar:release-1", "busybox@sha256:" + "a" * 64]
+)
+def test_container_plan_accepts_docker_image_references(image):
+    manifest = _container_manifest()
+    template(manifest, "echo")["container"]["image"] = image
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert issues == []
+    assert plan is not None
+    assert plan.executables["echo"].image == image
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        None,
+        42,
+        "",
+        "alpine ",
+        "https://example.com/alpine",
+        "repo/Alpine",
+        "repo//alpine",
+        "alpine:",
+        "alpine@sha256:deadbeef",
+        "a" * 64,
+        "--flag",
+        "{{workflow.parameters.image}}",
+    ],
+)
+def test_container_plan_rejects_invalid_or_templated_image_references(image):
+    manifest = _container_manifest()
+    template(manifest, "echo")["container"]["image"] = image
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert plan is None
+    assert [issue.location for issue in issues] == ["spec.templates[echo].container.image"]
+
+
+@pytest.mark.parametrize(
+    ("command", "suffix"),
+    [
+        (None, ""),
+        ("echo", ""),
+        ([], ""),
+        (["  "], "[0]"),
+        (["/bin/"], "[0]"),
+        (["{{inputs.parameters.executable}}"], "[0]"),
+        (["echo", "{{workflow.parameters.words}}"], "[1]"),
+        (["echo", 42], "[1]"),
+        (["echo", "a\0b"], "[1]"),
+    ],
+)
+def test_container_requires_a_static_explicit_command(command, suffix):
+    manifest = _container_manifest()
+    template(manifest, "echo")["container"]["command"] = command
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert plan is None
+    assert [issue.location for issue in issues] == [f"spec.templates[echo].container.command{suffix}"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("env", [{"name": "VALUE", "value": "1"}]),
+        ("workingDir", "/tmp"),
+        ("volumeMounts", []),
+        ("resources", {}),
+        ("securityContext", {}),
+        ("imagePullPolicy", "Always"),
+    ],
+)
+def test_container_rejects_fields_without_local_semantics(field, value):
+    manifest = _container_manifest()
+    template(manifest, "echo")["container"][field] = value
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert plan is None
+    assert [issue.location for issue in issues] == [f"spec.templates[echo].container.{field}"]
+
+
+@pytest.mark.parametrize(
+    ("args", "suffix", "message"),
+    [
+        ("not an array", "", "expected an array of strings"),
+        ([123], "[0]", "expected a string"),
+        (["x\0y"], "[0]", "expected a string"),
+        (["{{=inputs.parameters.message}}"], "[0]", "only simple"),
+        (["{{workflow.status}}"], "[0]", "only simple"),
+        (["{{tasks.previous.outputs.parameters.message}}"], "[0]", "only simple"),
+        (["{{steps.previous.outputs.result}}"], "[0]", "only simple"),
+        (["{{item}}"], "[0]", "only simple"),
+        (["{{inputs.parameters.undeclared}}"], "[0]", "undeclared input"),
+        (["{{workflow.parameters.undeclared}}"], "[0]", "undeclared workflow parameter"),
+    ],
+)
+def test_container_args_allow_only_declared_simple_parameter_references(args, suffix, message):
+    manifest = _container_manifest()
+    echo = template(manifest, "echo")
+    echo["inputs"] = {"parameters": [{"name": "message", "default": "content"}]}
+    echo["container"]["args"] = args
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert plan is None
+    (issue,) = issues
+    assert issue.location == f"spec.templates[echo].container.args{suffix}"
+    assert message in issue.message
+
+
+@pytest.mark.parametrize("name", ["/tmp/echo", "../echo", ".", "CON", "unsafe,bind"])
+@pytest.mark.parametrize("role", ["entrypoint", "onExit"])
+def test_standalone_container_requires_a_safe_directory_even_without_outputs(name, role):
+    manifest = _container_manifest()
+    template(manifest, "echo")["name"] = name
+    manifest["spec"][role] = name
+    if role == "onExit":
+        manifest["spec"]["entrypoint"] = "main"
+        manifest["spec"]["templates"].append({"name": "main", "script": {"source": "print('ok')"}})
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert plan is None
+    assert [issue.location for issue in issues] == [f"spec.templates[{name}].name"]
+
+
+def test_container_task_cannot_mount_the_on_exit_scope():
+    manifest = _container_manifest()
+    manifest["spec"]["entrypoint"] = "main"
+    manifest["spec"]["onExit"] = "echo"
+    manifest["spec"]["templates"].append({"name": "main", "dag": {"tasks": [{"name": "onEXIT", "template": "echo"}]}})
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert plan is None
+    assert [issue.location for issue in issues] == ["spec.templates[main].dag.tasks[onEXIT].name"]
+
+
+def test_container_task_directories_cannot_alias_a_sibling():
+    manifest = _container_manifest()
+    manifest["spec"]["entrypoint"] = "main"
+    manifest["spec"]["templates"].append(
+        {"name": "main", "steps": [[{"name": "echo", "template": "echo"}, {"name": "Echo", "template": "echo"}]]}
+    )
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert plan is None
+    assert [issue.location for issue in issues] == ["spec.templates[main].steps[Echo].name"]
+
+
+def test_standalone_container_cannot_bind_input_artifacts():
+    manifest = _container_manifest()
+    template(manifest, "echo")["inputs"] = {"artifacts": [{"name": "data", "path": "in/data"}]}
+
+    plan, issues = build_plan(manifest, allow_containers=True)
+
+    assert plan is None
+    assert [issue.location for issue in issues] == ["spec.templates[echo].inputs.artifacts[data]"]

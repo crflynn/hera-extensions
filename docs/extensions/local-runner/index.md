@@ -2,6 +2,7 @@
 
 `hera_extensions.local_runner` runs supported Hera workflows on the developer's machine without contacting Argo or Kubernetes.
 It rejects unsupported workflow features before any task runs.
+Python Script tasks run on the host by default; supported Container tasks [require an explicit Docker opt-in](guides/usage.md#run-container-tasks-with-docker).
 
 ## Example
 

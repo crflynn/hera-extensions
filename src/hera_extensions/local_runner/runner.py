@@ -28,10 +28,12 @@ from hera_extensions.local_runner.exceptions import WorkflowArgumentError
 from hera_extensions.local_runner.executors import Executor
 from hera_extensions.local_runner.executors import InProcessExecutor
 from hera_extensions.local_runner.executors import SubprocessExecutor
+from hera_extensions.local_runner.executors._docker import DockerRuntime
 from hera_extensions.local_runner.results import Phase
 from hera_extensions.local_runner.results import TaskResult
 from hera_extensions.local_runner.results import WorkflowResult
 from hera_extensions.local_runner.spec import ArtifactSpec
+from hera_extensions.local_runner.spec import ContainerTemplate
 from hera_extensions.local_runner.spec import GraphTemplate
 from hera_extensions.local_runner.spec import Node
 from hera_extensions.local_runner.spec import Plan
@@ -46,19 +48,22 @@ DEFAULT_MAX_PARALLEL = 4
 CANCELLATION_POLL_INTERVAL = 0.05
 
 
-def validate(workflow: Any, *, validation: ValidationSettings | None = None) -> list[Issue]:
+def validate(
+    workflow: Any, *, validation: ValidationSettings | None = None, container_runtime: Literal["docker"] | None = None
+) -> list[Issue]:
     """Return issues from local capability, static Argo, and Kubernetes validation.
 
     Args:
         workflow: A Hera `Workflow`, or an Argo Workflow manifest as a mapping.
         validation: Static Argo and Kubernetes validation groups to run. All groups are enabled by default.
+        container_runtime: Set to `"docker"` to check the Container subset without contacting Docker.
 
     Returns:
         Findings identify their source, check group, field path, and message.
         An empty list means selected checks passed and the runner supports the workflow.
     """
     manifest = load_spec(workflow)
-    _, local_issues = build_plan(manifest)
+    _, local_issues = build_plan(manifest, allow_containers=_allow_containers(container_runtime))
     validation_issues = validate_static(manifest, validation)
     return _combine_issues(local_issues, validation_issues)
 
@@ -68,6 +73,7 @@ def run(
     arguments: Mapping[str, Any] | None = None,
     *,
     executor: Literal["subprocess", "in-process"] | Executor = "subprocess",
+    container_runtime: Literal["docker"] | None = None,
     max_parallel: int = DEFAULT_MAX_PARALLEL,
     workdir: str | Path | None = None,
     artifact_limits: ArtifactLimits | None = None,
@@ -88,6 +94,7 @@ def run(
             An object that implements `Executor` runs tasks your own way.
             For Workflow or Script template deadlines, it must implement
             `run_with_timeout(source, task_dir, timeout_seconds)` and accept fractional seconds.
+        container_runtime: Set to `"docker"` to run Container templates with a local Docker Linux daemon.
         max_parallel: The most tasks that run at the same time. Ready tasks start in name order.
         workdir: A directory to keep task files in. Each run gets a new subdirectory.
             When omitted, a temporary directory is used and deleted after the run.
@@ -102,20 +109,21 @@ def run(
     Raises:
         UnsupportedWorkflowError: The workflow uses unsupported features or is invalid. No task has run.
         WorkflowArgumentError: The workflow parameters are unknown or missing. No task has run.
+        LocalRunnerError: Docker is selected for a reachable Container but is unavailable.
         CancelledError: `cancel_event` was set before the run completed.
-        ValueError: Invalid parallelism, unknown executor, or missing artifact limits.
+        ValueError: Invalid parallelism, unknown executor or container runtime, or missing artifact limits.
         TypeError: `workflow` is neither a Hera `Workflow` nor a mapping.
     """
     if max_parallel < 1:
         raise ValueError("max_parallel must be at least 1")
     manifest = load_spec(workflow)
-    plan, local_issues = build_plan(manifest)
+    plan, local_issues = build_plan(manifest, allow_containers=_allow_containers(container_runtime))
     validation_issues = validate_static(manifest, validation)
     issues = _combine_issues(local_issues, validation_issues)
     if issues or plan is None:
         raise UnsupportedWorkflowError(issues)
     if artifact_limits is None and any(
-        script.input_artifacts or script.output_artifacts for script in plan.scripts.values()
+        template.input_artifacts or template.output_artifacts for template in plan.executables.values()
     ):
         raise ValueError("artifact_limits is required to run workflows with local artifacts")
     parameters = _workflow_parameters(plan, arguments or {})
@@ -123,10 +131,22 @@ def run(
     on_exit_inputs = _entry_inputs(plan.on_exit, parameters, plan.on_exit.name) if plan.on_exit is not None else {}
     task_executor = _make_executor(executor)
     limit = min(max_parallel, task_executor.max_parallel or max_parallel)
+    docker = None
+    if any(isinstance(template, ContainerTemplate) for template in plan.executables.values()):
+        _attempts.raise_if_cancelled(cancel_event)
+        docker = DockerRuntime()
 
     with open_workspace(workdir, plan.entrypoint, artifact_limits) as workspace:
         return _Run(
-            plan, parameters, entry_inputs, on_exit_inputs, task_executor, limit, workspace, cancel_event=cancel_event
+            plan,
+            parameters,
+            entry_inputs,
+            on_exit_inputs,
+            task_executor,
+            limit,
+            workspace,
+            docker=docker,
+            cancel_event=cancel_event,
         ).execute()
 
 
@@ -139,6 +159,12 @@ def _combine_issues(local_issues: list[Issue], validation_issues: list[Issue]) -
             issues.append(issue)
             seen.add(key)
     return issues
+
+
+def _allow_containers(runtime: Literal["docker"] | None) -> bool:
+    if runtime not in (None, "docker"):
+        raise ValueError(f"unknown container runtime {runtime!r}")
+    return runtime == "docker"
 
 
 def _make_executor(executor: Literal["subprocess", "in-process"] | Executor) -> Executor:
@@ -455,6 +481,7 @@ class _Run:
         max_parallel: int,
         workspace: RunWorkspace,
         *,
+        docker: DockerRuntime | None = None,
         cancel_event: threading.Event | None = None,
     ) -> None:
         self.plan = plan
@@ -462,6 +489,7 @@ class _Run:
         self.entry_inputs = entry_inputs
         self.on_exit_inputs = on_exit_inputs
         self.executor = executor
+        self.docker = docker
         self.max_parallel = max_parallel
         self.workspace = workspace
         self.cancel_event = cancel_event
@@ -514,8 +542,8 @@ class _Run:
         return self.workflow_deadline is not None and time.monotonic() >= self.workflow_deadline
 
     def _pending_timeout(self, node: Node) -> float | None:
-        script = self.plan.scripts.get(node.template)
-        return None if script is None else script.pending_timeout_seconds
+        template = self.plan.executables.get(node.template)
+        return None if template is None else template.pending_timeout_seconds
 
     def _next_pending_timeout(self, root: _Scope) -> float | None:
         now = time.monotonic()
@@ -642,7 +670,12 @@ class _Run:
                         task = replace(task, started=time.monotonic())
                         scope.running.add(node.name)
                         future = pool.submit(
-                            _attempts.run_attempts, task, self.executor, self.cancel_event, self._stop_event
+                            _attempts.run_attempts,
+                            task,
+                            self.executor,
+                            self.cancel_event,
+                            self._stop_event,
+                            docker=self.docker,
                         )
                         running[future] = (scope, node.name)
                     else:
@@ -812,7 +845,7 @@ class _Run:
         )
 
     def _prepare_task(self, scope: _Scope, node: Node) -> _attempts.TaskInvocation | TaskResult:
-        script = self.plan.scripts[node.template]
+        template = self.plan.executables[node.template]
         task_name = scope.qualified(node.name)
         started = time.monotonic()
 
@@ -846,7 +879,7 @@ class _Run:
                         duration_seconds=0,
                     )
             artifact_inputs: list[tuple[ArtifactSpec, Path, str]] = []
-            for artifact in script.input_artifacts:
+            for artifact in template.input_artifacts:
                 binding = node.artifact_arguments[artifact.name]
                 producer = scope.results[binding.task]
                 if producer.phase is not Phase.SUCCEEDED:
@@ -858,21 +891,28 @@ class _Run:
                 producer_dir = self.workspace.root.joinpath(*scope.path, binding.task)
                 artifact_inputs.append((artifact, producer_dir, binding.artifact))
             arguments = {name: templating.substitute(value, lookup) for name, value in node.arguments.items()}
-            inputs = {p.name: arguments[p.name] if p.name in arguments else str(p.default) for p in script.inputs}
-            if script.entrypoint is not None:
-                source = constructors.runner_source(
-                    script.entrypoint, inputs, annotated_outputs=bool(script.output_parameters)
+            inputs = {p.name: arguments[p.name] if p.name in arguments else str(p.default) for p in template.inputs}
+            program: str | tuple[str, ...]
+            if not isinstance(template, ContainerTemplate) and template.entrypoint is not None:
+                program = constructors.runner_source(
+                    template.entrypoint, inputs, annotated_outputs=bool(template.output_parameters)
                 )
             else:
-                source_values = {f"inputs.parameters.{name}": value for name, value in inputs.items()}
-                source_values.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})
-                if scope.workflow_status is not None:
-                    source_values["workflow.status"] = scope.workflow_status
-                source = templating.substitute(script.source, source_values.__getitem__)
+                values = {f"inputs.parameters.{name}": value for name, value in inputs.items()}
+                values.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})
+                if isinstance(template, ContainerTemplate):
+                    program = (
+                        *template.command,
+                        *(templating.substitute(arg, values.__getitem__) for arg in template.args),
+                    )
+                else:
+                    if scope.workflow_status is not None:
+                        values["workflow.status"] = scope.workflow_status
+                    program = templating.substitute(template.source, values.__getitem__)
             return _attempts.TaskInvocation(
                 name=task_name,
-                script=script,
-                source=source,
+                template=template,
+                program=program,
                 inputs=inputs,
                 task_dir=self.workspace.root.joinpath(*scope.path, node.name),
                 workspace=self.workspace,
@@ -895,8 +935,11 @@ class _Run:
     def _warnings(self) -> tuple[str, ...]:
         host = f"host Python {platform.python_version()} ({sys.executable})"
         warnings = []
-        for name in sorted(self.plan.scripts):
-            image = self.plan.scripts[name].image
+        for name, template in sorted(self.plan.executables.items()):
+            if isinstance(template, ContainerTemplate):
+                warnings.append(f"template {name!r} uses Docker image {template.image!r} with task networking disabled")
+                continue
+            image = template.image
             declared = f"declares image {image!r}" if image else "declares no image"
             warnings.append(f"template {name!r} {declared}; ran with {host} and the host environment")
         return tuple(warnings)

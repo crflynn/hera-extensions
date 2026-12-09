@@ -11,9 +11,11 @@ from threading import Event
 from hera_extensions.local_runner._workspace import RunWorkspace
 from hera_extensions.local_runner._workspace import WorkspaceError
 from hera_extensions.local_runner.executors import Executor
+from hera_extensions.local_runner.executors._docker import DockerRuntime
 from hera_extensions.local_runner.results import Phase
 from hera_extensions.local_runner.results import TaskResult
 from hera_extensions.local_runner.spec import ArtifactSpec
+from hera_extensions.local_runner.spec import ContainerTemplate
 from hera_extensions.local_runner.spec import RetryBackoff
 from hera_extensions.local_runner.spec import ScriptTemplate
 from hera_extensions.logging import logger
@@ -24,8 +26,8 @@ _MAX_RESULT_BYTES = 256 * 1024
 @dataclass(frozen=True, slots=True)
 class TaskInvocation:
     name: str
-    script: ScriptTemplate
-    source: str
+    template: ScriptTemplate | ContainerTemplate
+    program: str | tuple[str, ...]
     inputs: dict[str, str]  # Prepared by the scheduler and not changed after submission.
     task_dir: Path
     workspace: RunWorkspace
@@ -62,49 +64,56 @@ class _OutputDeadlineExceeded(Exception):
 
 
 def run_attempts(
-    task: TaskInvocation, executor: Executor, cancel_event: Event | None, stop_event: Event | None = None
+    task: TaskInvocation,
+    executor: Executor,
+    cancel_event: Event | None,
+    stop_event: Event | None = None,
+    *,
+    docker: DockerRuntime | None = None,
 ) -> TaskResult:
-    script = task.script
+    template = task.template
     try:
         shared_deadline = task.workflow_deadline
         deadline_label = None
         if shared_deadline is not None:
             deadline_label = f"workflow activeDeadlineSeconds {task.workflow_active_deadline_seconds}"
         # The template timeout spans attempts and backoff; activeDeadlineSeconds is per attempt.
-        if script.timeout_seconds is not None:
-            template_deadline = task.started + script.timeout_seconds
+        if template.timeout_seconds is not None:
+            template_deadline = task.started + template.timeout_seconds
             if shared_deadline is None or template_deadline < shared_deadline:
                 shared_deadline = template_deadline
-                deadline_label = f"template timeout {script.timeout_seconds:g}s"
+                deadline_label = f"template timeout {template.timeout_seconds:g}s"
 
         def check_output_io() -> None:
             raise_if_cancelled(cancel_event, stop_event)
             if shared_deadline is not None and time.monotonic() >= shared_deadline:
                 raise _OutputDeadlineExceeded(f"{deadline_label} exceeded")
 
-        run_with_timeout = getattr(executor, "run_with_timeout", None)
-        if (script.active_deadline_seconds is not None or shared_deadline is not None) and not callable(
-            run_with_timeout
-        ):
-            raise RuntimeError(
-                "executor does not support activeDeadlineSeconds or template timeout; use SubprocessExecutor"
-            )
+        run_with_timeout = None
+        if isinstance(template, ContainerTemplate):
+            task.workspace.prepare_container_task(task.task_dir)
+        elif template.active_deadline_seconds is not None or shared_deadline is not None:
+            run_with_timeout = getattr(executor, "run_with_timeout", None)
+            if not callable(run_with_timeout):
+                raise RuntimeError(
+                    "executor does not support activeDeadlineSeconds or template timeout; use SubprocessExecutor"
+                )
         if task.artifact_inputs:
             task.workspace.materialize(task.task_dir, task.artifact_inputs, check_output_io)
         retry_started = time.monotonic()
         outcome = None
         shared_deadline_limited = False
         shared_deadline_expired = False
-        for attempt in range(script.retry_limit + 1):
+        for attempt in range(template.retry_limit + 1):
             raise_if_cancelled(cancel_event, stop_event)
             if attempt:
-                if script.output_artifacts:
-                    task.workspace.clear_outputs(task.task_dir, script.output_artifacts, check_output_io)
-                if script.output_parameters:
+                if template.output_artifacts:
+                    task.workspace.clear_outputs(task.task_dir, template.output_artifacts, check_output_io)
+                if template.output_parameters:
                     task.workspace.clear_outputs(
-                        task.task_dir, script.output_parameters, check_output_io, kind="parameter"
+                        task.task_dir, template.output_parameters, check_output_io, kind="parameter"
                     )
-            attempt_timeout_seconds: float | None = script.active_deadline_seconds
+            attempt_timeout_seconds: float | None = template.active_deadline_seconds
             shared_deadline_limited = False
             if shared_deadline is not None:
                 remaining_seconds = shared_deadline - time.monotonic()
@@ -116,24 +125,36 @@ def run_attempts(
                     shared_deadline_limited = True
             retry_error = None
             try:
-                if attempt_timeout_seconds is None:
-                    outcome = executor.run(task.source, task.task_dir)
+                if isinstance(template, ContainerTemplate):
+                    assert docker is not None and isinstance(task.program, tuple)
+                    outcome = docker.run(
+                        template.image,
+                        task.program,
+                        task.task_dir,
+                        timeout_seconds=attempt_timeout_seconds,
+                        cancel_event=cancel_event,
+                        stop_event=stop_event,
+                    )
                 else:
-                    assert callable(run_with_timeout)  # Checked before entering the attempt loop.
-                    outcome = run_with_timeout(task.source, task.task_dir, attempt_timeout_seconds)
+                    assert isinstance(task.program, str)
+                    if attempt_timeout_seconds is None:
+                        outcome = executor.run(task.program, task.task_dir)
+                    else:
+                        assert callable(run_with_timeout)
+                        outcome = run_with_timeout(task.program, task.task_dir, attempt_timeout_seconds)
             except Exception as error:
                 retry_error = error
-                if script.retry_policy not in {"Always", "OnError"} or attempt == script.retry_limit:
+                if template.retry_policy not in {"Always", "OnError"} or attempt == template.retry_limit:
                     raise
             else:
                 if (
                     (outcome.exit_code == 0 and not outcome.timed_out)
-                    or attempt == script.retry_limit
-                    or script.retry_policy == "OnError"
+                    or attempt == template.retry_limit
+                    or template.retry_policy == "OnError"
                     or (outcome.timed_out and shared_deadline_limited)
                 ):
                     break
-            backoff = script.retry_backoff
+            backoff = template.retry_backoff
             if backoff is None:
                 continue
             delay = _retry_backoff_delay(backoff, attempt + 1)
@@ -151,7 +172,7 @@ def run_attempts(
         if outcome is None:
             return TaskResult(
                 name=task.name,
-                template=script.name,
+                template=template.name,
                 phase=Phase.FAILED,
                 inputs=task.inputs,
                 message=f"{deadline_label} expired before task start",
@@ -160,7 +181,7 @@ def run_attempts(
     except _OutputDeadlineExceeded as error:
         return TaskResult(
             name=task.name,
-            template=script.name,
+            template=template.name,
             phase=Phase.FAILED,
             inputs=task.inputs,
             message=str(error),
@@ -171,7 +192,7 @@ def run_attempts(
         logger.exception("task %r could not run", task.name)
         return TaskResult(
             name=task.name,
-            template=script.name,
+            template=template.name,
             phase=Phase.ERROR,
             message=f"{type(error).__name__}: {error}",
             duration_seconds=time.monotonic() - task.started,
@@ -182,20 +203,20 @@ def run_attempts(
     elif outcome.timed_out and shared_deadline_limited:
         message = f"{deadline_label} exceeded"
     elif outcome.timed_out:
-        message = f"activeDeadlineSeconds {script.active_deadline_seconds} exceeded"
+        message = f"activeDeadlineSeconds {template.active_deadline_seconds} exceeded"
     else:
         message = None if succeeded else f"exit code {outcome.exit_code}"
     phase = Phase.SUCCEEDED if succeeded else Phase.FAILED
     artifacts = ()
     output_parameters: dict[str, str] = {}
-    if succeeded and (script.output_parameters or script.output_artifacts):
+    if succeeded and (template.output_parameters or template.output_artifacts):
         try:
-            if script.output_parameters:
+            if template.output_parameters:
                 output_parameters = task.workspace.read_parameters(
-                    task.task_dir, script.output_parameters, check_output_io
+                    task.task_dir, template.output_parameters, check_output_io
                 )
-            if script.output_artifacts:
-                artifacts = task.workspace.publish(task.task_dir, script.output_artifacts, check_output_io)
+            if template.output_artifacts:
+                artifacts = task.workspace.publish(task.task_dir, template.output_artifacts, check_output_io)
         except _OutputDeadlineExceeded as error:
             phase, message = Phase.FAILED, str(error)
         except WorkspaceError as error:
@@ -203,7 +224,7 @@ def run_attempts(
             phase, message = Phase.ERROR, str(error)
     return TaskResult(
         name=task.name,
-        template=script.name,
+        template=template.name,
         phase=phase,
         inputs=task.inputs,
         output_parameters=output_parameters if phase is Phase.SUCCEEDED else {},

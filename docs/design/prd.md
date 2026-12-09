@@ -5,7 +5,8 @@
 Phase 0 (the local-runner contract and execution-model spike) is complete; see [Phase 0 closeout](phase-0.md#phase-0-closeout).
 Phase 1 implementation is complete based on the [acceptance audit](phase-1.md#phase-1-implementation-closeout), with representative Hera upstream examples now exercised by the integration suite.
 Phase 2 implementation is complete for the [documented control-flow subset](#phase-2-implementation-closeout).
-Phase 3 supports local file and directory handoff and named Script output parameters; OCI execution remains unsupported.
+Phase 3 supports local file and directory handoff, named task output parameters, and opt-in Docker execution for the documented Container subset.
+Script templates still run with host Python.
 Published Hera and Argo examples provide feature acceptance evidence; no private workflows are required for that acceptance.
 Package ownership and adoption targets remain open.
 
@@ -104,11 +105,11 @@ The [Phase 3 workspace and artifact design](phase-3-workspace-artifacts.md) reco
 |---|---|---|
 | Workflow entrypoint, DAG, Steps | Phase 1 core | Respect dependencies and group ordering; parallel execution of independent tasks must have bounded concurrency. Static Steps `withItems` lists that mix supported scalar values or objects with supported scalar fields, including object-field mapping, literal-JSON `withParam` arrays, and `withSequence` ranges capped at 10,000 items with supported integer formatting, plus non-empty static DAG `withItems` lists, non-empty literal-JSON DAG `withParam` arrays, bounded dynamic DAG `withParam` references to prior task `outputs.result` JSON arrays of at most 10,000 supported values, static DAG `withSequence` ranges of supported values with dependent `.Succeeded` conditions using Argo task-group phase, dynamic DAG `withSequence` ranges with one `count`, `start`, or `end` field from a prior task result, bounded dynamic Steps `withParam` references to prior step `outputs.result` JSON arrays of at most 10,000 supported values, and bounded dynamic Steps `withSequence` ranges with one `count`, `start`, or `end` field from a prior step result are supported Phase 2 subsets; DAG fan-out `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` dependencies are also supported; other Argo loop constructs remain Phase 2. |
 | Script templates | Phase 1, constrained | Only source/constructor forms validated in Phase 0. Image, package, environment, and filesystem differences must be visible; other forms are rejected. |
-| Container templates | Phase 3 candidate | Require a supported OCI runtime or explicit command execution policy; do not silently run declared image commands on the host. |
-| Parameters and results | Script input and output parameter subset | Hera handles typed runner arguments and return serialization. Local execution supports named Script output files and direct references from graph task arguments, not graph or global output forwarding. |
+| Container templates | Phase 3, constrained | `container_runtime="docker"` runs supported templates on a local Docker daemon. There is no host-command fallback. |
+| Parameters and results | Script and Container parameter subset | Hera handles typed runner arguments and return serialization. Local execution supports named task output files and direct references from graph task arguments, not graph or global output forwarding. |
 | `when`, `depends`, expressions, loops | Phase 2 supported subset | Support string equality and inequality conditions, DAG status terms with boolean composition, and `continueOn` for failed or errored tasks and steps. Support static and bounded dynamic fan-out from declared parameters, inputs, or prior results. Support direct expression references and quoted string parameter comparisons in the documented fields. Reject forms outside the supported subset. |
-| Artifacts and volumes | Local Script artifact subset; volumes unsupported | Local file and directory handoff uses task-relative paths and does not reproduce artifact repositories or Kubernetes volumes. |
-| Retries, timeouts, cancellation, exit handlers | Phase 2 supported subset | Bound Script retries and backoff; enforce Script deadlines and workflow deadlines through the subprocess executor. Script `pendingTimeout` ends the wait for executor start, not the execution itself. Run supported workflow exit handlers with the final entrypoint status after success, failure, or error. Programmatic cancellation stops new tasks and retries; the in-process executor cannot interrupt Python code already running. |
+| Artifacts and volumes | Local Script and Container artifact subset; volumes unsupported | Local file and directory handoff uses task-relative paths and does not reproduce artifact repositories or Kubernetes volumes. |
+| Retries, timeouts, cancellation, exit handlers | Supported Script and Container subset | Bound retries, backoff, and pending timeout. The subprocess executor and Docker enforce task and workflow deadlines. Cancellation stops new tasks and retries, but the in-process executor cannot interrupt active Python code. |
 | HTTP and Data templates | Phase 4 evaluation | Network access creates external side effects and needs explicit policy and timeout behavior. |
 | Resource templates, Suspend, plugins | Unsupported initially; Phase 4 evaluation | Resource templates mutate/read Kubernetes resources; Suspend depends on controller/user interaction; plugins require external contracts. No implicit cluster calls. |
 | ContainerSet, daemon/service templates, Kubernetes-specific fields | Unsupported initially | These depend on pod/container lifecycle or Kubernetes behavior not reproduced by a local Python process. |
@@ -152,7 +153,7 @@ The runner must report these states without converting partial execution into su
 
 - Hera Python package and its evolving Workflow/template models; support `>=7.2.0,<8` and test the declared range boundaries.
 - Python versions used by supported Hera releases.
-- For Phase 3, one or more local OCI runtimes and a decision on supported operating systems.
+- A local Docker CLI and Unix-socket Linux Docker daemon for Container execution only.
 - Existing upstream Argo behavior and documentation for semantic comparisons.
 
 Roll out as a new package with an explicit alpha feature matrix. Start with Hera `>=7.2.0,<8`; CI tests the lowest and highest compatible dependency resolutions across the configured Python versions. Expand Hera support or workflow features only after their fixtures pass. Keep the existing Hera submit path unchanged.
@@ -160,7 +161,7 @@ Roll out as a new package with an explicit alpha feature matrix. Start with Hera
 ## Assumptions, risks, and open decisions
 
 - **Input API:** Accept a Hera `Workflow` object or its Argo Workflow manifest mapping. Source entrypoints are not supported.
-- **Execution environment:** Phase 1 runs supported Python Script templates with host Python and reports the declared-image difference. Container execution is a Phase 3 candidate.
+- **Execution environment:** Script templates use host Python and report the declared-image difference. Container templates require Docker opt-in and run in their declared image.
 - **Compatibility:** The supported Hera range is `>=7.2.0,<8`; the CI dependency-range job tests its lower and upper boundaries. Argo-version conformance is not a goal for the initial local runner. Review documented Argo behavior when changing semantics, and report local/Argo differences.
 - **Local execution:** Phase 1 uses host-process Python; it does not require a local container runtime.
 - **Scope of equivalence:** The initial product targets local business-logic tests for the documented subset. It does not emulate all Argo behavior or prove cluster equivalence.

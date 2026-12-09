@@ -20,6 +20,7 @@ Pass a `threading.Event` as `cancel_event` and set it from another thread to can
 `run()` stops scheduling new tasks and retry attempts, calls `Executor.cancel()`, and raises `concurrent.futures.CancelledError`.
 `SubprocessExecutor` terminates active processes.
 `InProcessExecutor` cannot stop running Python code, so it waits for active tasks to finish.
+The Docker runtime stops the Docker command and removes its task container.
 `KeyboardInterrupt` also calls `Executor.cancel()` and propagates.
 
 ```python
@@ -53,6 +54,7 @@ for issue in validate(workflow, validation=settings):
 All configurable check groups are enabled by default.
 `ValidationSettings` can disable Argo and Kubernetes groups, but it cannot disable required local-runner capability checks.
 For static Argo and Kubernetes checks without runner capability checks, see the [Validation extension](../../validation/).
+Pass `container_runtime="docker"` to validate Container templates without contacting Docker or pulling an image.
 
 `run()` applies the same checks before any task starts.
 If any check fails, `run()` raises `UnsupportedWorkflowError`, and its `issues` attribute holds the findings.
@@ -104,8 +106,8 @@ A task has one of five terminal phases:
 
 | Phase | Meaning |
 | --- | --- |
-| `Succeeded` | The task's script exited with code 0 and the runner collected all declared outputs. |
-| `Failed` | The task's script exited with a code other than 0. |
+| `Succeeded` | The task's command exited with code 0 and the runner collected all declared outputs. |
+| `Failed` | The command exited nonzero or exceeded its deadline. |
 | `Error` | The runner could not execute the task or collect its declared outputs. `message` holds the cause. |
 | `Skipped` | Its supported `when` condition did not match, so the task did not run. |
 | `Omitted` | Its `depends` condition did not match, a dependency did not succeed, or another task failed and the DAG is fail-fast. `message` holds the reason. |
@@ -141,6 +143,32 @@ The subprocess executor enforces Script template `activeDeadlineSeconds` per att
 The in-process executor cannot enforce these deadlines.
 A custom executor must implement `run_with_timeout(...)`; see [Executors](../api/executors.md).
 
+## Run container tasks with Docker
+
+Set `container_runtime="docker"` to run supported Container templates.
+This needs a Docker CLI and a local Unix-socket Docker daemon running Linux containers.
+Script templates still use the selected host Python executor; `script.image` does not start a container.
+
+```python
+result = run(workflow, container_runtime="docker")
+```
+
+Declare an image and an explicit command list on each Container template.
+The runner passes `command` and `args` as argument vectors, without adding a shell.
+Docker pulls missing images automatically and uses cached images when present.
+Pulls can contact the registry using the Docker client's configured credentials; pin an image digest for reproducible runs.
+A pull error reports `Error` without starting the task.
+
+The runner binds only the task's working directory from the host, at `/workspace`, and uses it as the container's working directory.
+It runs the command as the caller's numeric UID and GID, disables task networking, and does not forward host environment variables.
+The runner does not expose the Docker socket, support arbitrary mounts, or reproduce Kubernetes volumes.
+Use trusted workflow code and images; the local runner is not a security sandbox.
+
+Task timeouts cover pulling and running the container.
+The runner removes task containers and their anonymous volumes after each attempt, including failure, timeout, and cancellation; it does not remove images.
+Cleanup can fail if Docker becomes unavailable.
+`workdir` still controls whether the host task files and artifact snapshots are retained.
+
 ## Limit parallel tasks
 
 `max_parallel` sets the largest number of tasks that run at the same time.
@@ -156,7 +184,7 @@ With `max_parallel=1`, the order of a run is the same every time.
 Use `Annotated[..., Parameter(name="value")]` on a Hera runner-constructor return, or declare fields on a Hera `Output` model.
 The runner accepts Hera's default generated output directory and redirects it to `.hera-outputs` inside the task directory.
 It does not use the manifest's `/tmp/hera-outputs` path on the host.
-For an inline Script, declare `outputs.parameters[].valueFrom.path` relative to the task directory and write the value to that file.
+For an inline Script or Container, declare `outputs.parameters[].valueFrom.path` relative to the task directory and write the value to that file.
 
 Bind a consumer's argument to `{{tasks.build.outputs.parameters.value}}` in a DAG or `{{steps.build.outputs.parameters.value}}` in Steps.
 With Hera's Python API, use `producer.get_parameter("value")` in the consumer's `arguments`.
@@ -182,14 +210,15 @@ print(result.run_dir)  # runs/main-k3j2x9a1
 Each run gets a new directory under `workdir`.
 It holds one directory per task, named after the task.
 The directories of a nested template's tasks are inside the directory of the task that called the template, for example `double/first`.
-Each task directory holds the `script.py` that ran and is the task's working directory, so files that a task writes with relative paths stay there.
+A Script task directory holds `script.py`, and a Docker task sees its directory as `/workspace`.
+Relative paths written by either kind of task stay in that task directory.
 For a runner-constructor script, the directory also holds `inputs.json`, the input parameters that the task received.
 
 ## Pass files between tasks
 
-A Script can declare file or directory artifacts in `outputs.artifacts` and a later Script can declare them in `inputs.artifacts`.
+Supported Script and Container templates can declare file or directory outputs in `outputs.artifacts` and consume them through `inputs.artifacts`.
 Each declaration uses `name` and `path`.
-The path is relative to that Script's task directory; absolute paths, traversal, symlinks, overlapping paths, and paths under `script.py` or `inputs.json` are not accepted.
+The path is relative to the task directory; absolute paths, traversal, symlinks, overlapping paths, and paths under `script.py` or `inputs.json` are not accepted.
 
 On the consuming task or step, set `arguments.artifacts` to bind each input name to a producer's output:
 
@@ -218,8 +247,8 @@ limits = ArtifactLimits(
 result = run(workflow, artifact_limits=limits, workdir="runs")
 ```
 
-The limits apply to published snapshots and input copies together, not to files that scripts write themselves.
-If a Script succeeds, the runner snapshots its declared outputs, then gives each consumer a private writable copy.
+The limits apply to published snapshots and input copies together, not to files that task code writes itself.
+When a task succeeds, the runner snapshots its declared outputs, then gives each consumer a private writable copy.
 If an output is missing or cannot be copied, the producer is `Error` and publishes none of its outputs.
 Before a retry, the runner clears only the declared output paths so a new attempt cannot publish stale output.
 
@@ -239,7 +268,8 @@ The library does not configure logging; call `hera_extensions.logging.configure_
 | --- | --- |
 | `UnsupportedWorkflowError` | The workflow uses an unsupported feature or is invalid. No task has run. |
 | `WorkflowArgumentError` | A workflow argument is unknown or a parameter has no value. No task has run. |
-| `ValueError` | `max_parallel` is less than 1, the executor name is unknown, or the workflow uses local artifacts without `artifact_limits`. |
+| `LocalRunnerError` | A reachable Container needs Docker, but a supported local Docker daemon is unavailable. No task has run. |
+| `ValueError` | `max_parallel` is less than 1, the executor or container runtime is unknown, or the workflow uses local artifacts without `artifact_limits`. |
 | `TypeError` | The workflow is neither a Hera `Workflow` nor a mapping. |
 
 `UnsupportedWorkflowError` and `WorkflowArgumentError` are subclasses of `LocalRunnerError`.
