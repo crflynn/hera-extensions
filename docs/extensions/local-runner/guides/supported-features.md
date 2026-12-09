@@ -9,18 +9,17 @@ This page describes the runner's local behavior, not proof that a workflow behav
 
 | Feature | Supported | Details |
 | --- | --- | --- |
-| DAG, Steps, or Script entrypoint | Yes | The entrypoint must resolve to a supported DAG, Steps, or Python Script template. |
+| DAG, Steps, Script, or Container entrypoint | Yes | Container entrypoints require the Docker opt-in. |
 | Inline Python Script templates | Yes | Supports Hera's default inline constructor; printed stdout becomes the result. Inline scripts cannot return values. |
 | Hera runner-constructor scripts | Subset | **Supported:** `@script(constructor="runner")`, parameter inputs, return values, and named parameter outputs using Hera's default output directory.<br>**Unsupported:** Custom output directories, other `args` or `source` forms, and extra environment variables. |
 | DAG `depends` | Subset | **Supported:** Task names and `.Succeeded`, `.Failed`, `.Skipped`, `.Omitted`, or `.Errored`; `!` on one status term; `&&`, `||`, and parentheses (`&&` precedes `||`).<br>**Unsupported:** `!` on a grouped expression and operators other than `&&` and `||`. |
 | `dependencies` list | Yes | A list such as `[a, b]` means `a && b`. |
 | DAG `failFast` | Yes | Supports the boolean field; with `true`, pending tasks stop starting after a failure or error, while running tasks finish. |
 | Workflow arguments and template inputs | Subset | **Supported:** Workflow parameters, template input parameters, and input defaults; required values must be supplied.<br>**Unsupported:** Fixed values on template inputs (`inputs.parameters[].value`). |
-| `outputs.result` passed between tasks and steps | Yes | A Script task's stdout can be passed to dependent DAG tasks or later Steps groups. A task that runs a DAG or Steps template has no result. |
+| `outputs.result` passed between tasks and steps | Yes | A Script or Container task's stdout can be passed to dependent DAG tasks or later Steps groups. A task that runs a DAG or Steps template has no result. |
+| DAG or Steps task `when` | Subset | **Supported:** String `==` or `!=` comparisons on supported references for Script and Container tasks.<br>**Unsupported:** Regex and other operators, and `when` on calls to DAG or Steps templates. |
 | Nested DAG or Steps templates | Subset | **Supported:** DAG or Steps templates may call DAG or Steps templates.<br>**Unsupported:** Recursive templates. |
 | Nested DAG or Steps task `outputs.result` | No | Argo does not provide this result. Graph-level output parameter forwarding is not supported locally. |
-| DAG Script task `when` | Subset | **Supported:** String `==` or `!=` comparisons against an earlier task result, DAG input, or declared workflow parameter; values may be quoted strings or unquoted tokens.<br>**Unsupported:** Regex comparisons such as `=~`, operators other than `==` and `!=`, and `when` on a task that calls a DAG or Steps template. |
-| Steps Script task `when` | Subset | **Supported:** String `==` or `!=` comparisons against a prior step result, Steps input, workflow parameter, or fan-out item; values may be quoted strings or unquoted tokens.<br>**Unsupported:** Regex comparisons such as `=~`, operators other than `==` and `!=`, and `when` on a step that calls a DAG or Steps template. |
 | Steps `withItems` | Subset | **Supported:** Explicit static lists of scalar values and objects with scalar fields.<br>**Unsupported:** Fan-out of DAG or Steps templates and nested arrays or objects. Dynamic lists belong in `withParam`; its supported sources are listed separately. |
 | Steps `withSequence` | Subset | **Supported:** Static integer bounds or dynamic `count`, `start`, or `end` fields from prior step results, workflow parameters, or Steps inputs; exactly one of `count` or `end` and optional `start`; supported formats from those sources and static bounds; at most 10,000 items.<br>**Unsupported:** Fan-out of DAG or Steps templates, dynamic bounds or formats from other sources, format directives other than one `%d` or `%X` with optional width and zero-padding, and sequences over 10,000 items. |
 | DAG `withItems` | Subset | **Supported:** Explicit static lists of supported scalar values and objects with supported scalar fields; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` aggregate across items.<br>**Unsupported:** Fan-out of DAG or Steps templates and nested item structures, including nested arrays or objects. Dynamic lists belong in `withParam`; its supported sources are listed separately. |
@@ -29,22 +28,22 @@ This page describes the runner's local behavior, not proof that a workflow behav
 | Steps `withParam` | Subset | **Supported:** Literal JSON arrays or arrays from a prior step result, Steps input, or workflow parameter; at most 10,000 supported scalar values or objects with supported scalar fields.<br>**Unsupported:** Fan-out of DAG or Steps templates, output-parameter or other Argo variable sources beyond those listed, nested arrays or objects, `null` items or fields, and arrays over 10,000 items. Dynamic empty arrays succeed. |
 | DAG fan-out `depends` | Subset | **Supported:** `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` aggregate across items; `.Skipped` and `.Omitted` are accepted but never match.<br>**Unsupported:** Other status terms, `!` on grouped expressions, and operators other than `&&` and `||`. |
 | DAG fan-out `when` | Subset | **Supported:** `{{item}}` or `{{item.<field>}}` compared with a quoted string or unquoted token using `==` or `!=`.<br>**Unsupported:** Regex comparisons such as `=~` and other operators. |
-| Script retries | Subset | **Supported:** An explicit `retryStrategy.limit` from 0–10; `retryPolicy` `OnFailure` (default), `OnError`, or `Always`; bounded exponential backoff with a duration and at least one of `cap` or `maxDuration`; `factor` defaults to 1.<br>**Unsupported:** `retryStrategy.expression`, limits above 10, `OnTransientError`, and backoff without an explicit `cap` or `maxDuration`. |
-| Script `activeDeadlineSeconds` | Subset | **Supported:** Positive integers; `SubprocessExecutor` enforces the deadline per attempt.<br>**Unsupported:** Executors without `run_with_timeout(...)` cannot run a task with this deadline. |
-| Script `timeout` | Subset | **Supported:** Positive duration strings; bounds all attempts and is enforced by `SubprocessExecutor`.<br>**Unsupported:** Executors without `run_with_timeout(...)` cannot run a task with this timeout. |
-| Script `pendingTimeout` | Subset | **Supported:** Positive duration strings; starts after dependencies and supported `when` conditions resolve, and fails a task still queued for an executor slot.<br>**Unsupported:** `pendingTimeout` on DAG or Steps templates. **Scope:** It does not bound dependency wait or script execution. |
+| Script and Container retries | Subset | **Supported:** An explicit `retryStrategy.limit` from 0–10; `retryPolicy` `OnFailure` (default), `OnError`, or `Always`; bounded exponential backoff with a duration and at least one of `cap` or `maxDuration`; `factor` defaults to 1.<br>**Unsupported:** `retryStrategy.expression`, limits above 10, `OnTransientError`, and backoff without an explicit `cap` or `maxDuration`. |
+| Script and Container `activeDeadlineSeconds` | Subset | **Supported:** Positive integers; the subprocess executor and Docker enforce the deadline per attempt.<br>**Unsupported:** Custom Script executors without `run_with_timeout(...)`. |
+| Script and Container `timeout` | Subset | **Supported:** Positive duration strings bound all attempts via the subprocess executor or Docker.<br>**Unsupported:** Custom Script executors without `run_with_timeout(...)`. |
+| Script and Container `pendingTimeout` | Subset | **Supported:** Positive duration strings; applies while a ready task is queued for an execution slot, not while it waits for dependencies or runs.<br>**Unsupported:** `pendingTimeout` on DAG or Steps templates. |
 | Direct expression tags | Subset | **Supported:** One supported variable reference per tag in inline Script sources or DAG/Steps task arguments; graph task arguments also accept prior task/step `.status` references.<br>**Unsupported:** Other expression forms, multiple references in one tag, and other locations. |
 | Expression-tag string comparisons | Subset | **Supported:** Input or workflow parameters compared with a quoted string using `==` or `!=`; dot or quoted bracket notation; a whole tag as a DAG/Steps task `when`, or boolean substitution in Script sources and graph arguments.<br>**Unsupported:** Other references, operators, expression functions, escaped string literals, and non-string comparisons. |
-| Workflow `onExit` | Subset | **Supported:** Script, DAG, or Steps handlers after entrypoint success, failure, or error; entrypoint graph `when` compares `workflow.status` with `Running`, and handlers with `Succeeded`, `Failed`, or `Error`; supported status interpolation and same-named workflow parameter/default inputs.<br>**Unsupported:** Other handler template kinds, workflow-status expressions outside those contexts, and other input bindings. |
+| Workflow `onExit` | Subset | **Supported:** Script, opted-in Container, DAG, or Steps handlers after entrypoint success, failure, or error; supported status interpolation and same-named workflow parameter/default inputs.<br>**Unsupported:** Other template kinds and input bindings. |
 | Task and step status conditions | Subset | **Supported:** DAG/Steps `when` compares prior `tasks.<name>.status` or `steps.<name>.status` with literal phases using `==` or `!=`; graph task arguments interpolate prior task/step status.<br>**Unsupported:** Other references, operators, and interpolation locations. |
 | `continueOn` | Yes | Supports the boolean `failed` and `error` fields on DAG tasks and Steps steps; dependents proceed after the matching failure or error while the task retains its `Failed` or `Error` phase. |
-| Workflow `activeDeadlineSeconds` | Subset | **Supported:** Positive integer; bounds entrypoint scripts only. `SubprocessExecutor` uses the shorter remaining workflow deadline or Script template `activeDeadlineSeconds`/`timeout`; onExit handlers ignore the workflow deadline but keep their own template deadlines.<br>**Unsupported:** A zero workflow deadline (Argo uses zero to terminate a running Workflow); executors without `run_with_timeout(...)` cannot run a task subject to this deadline. |
-| Cancellation | Subset | **Supported:** `KeyboardInterrupt` calls `Executor.cancel()` and propagates; `run(..., cancel_event=event)` stops new tasks and retries, then raises `CancelledError`; `SubprocessExecutor` terminates active processes.<br>**Unsupported:** For `InProcessExecutor`, active Python code cannot be forcibly stopped, so cancellation waits for it to finish. |
-| Other Argo expressions and variables | No | Expression functions such as `asInt()`, regex `when` comparisons using `=~`, and workflow metadata references such as `workflow.name` are not implemented. The runner's Script-only `timeout` and `pendingTimeout` fields are not accepted on DAG or Steps templates. |
-| Local Script artifacts | Subset | **Supported:** File and directory snapshots passed between non-fan-out Python Script tasks in the same DAG or Steps scope. **Unsupported:** Graph artifact inputs and outputs, remote artifact locations, and cross-scope bindings. See [Pass files between tasks](usage.md#pass-files-between-tasks). |
-| Script output parameters | Subset | **Supported:** Named UTF-8 outputs from inline files or Hera runner annotations; direct references from DAG/Steps task arguments.<br>**Unsupported:** Global or graph-level outputs, fan-out aggregates, and named output references in expressions, conditions, or loop sources. |
+| Workflow `activeDeadlineSeconds` | Subset | **Supported:** Positive integers bound the entrypoint tasks. The applicable executor uses the shorter workflow or template deadline. Exit handlers keep their own deadlines.<br>**Unsupported:** A zero workflow deadline and Script executors without timeout support. |
+| Cancellation | Subset | **Supported:** `KeyboardInterrupt` and `cancel_event` stop new tasks and retries, terminate active subprocesses, and remove running task containers.<br>**Unsupported:** `InProcessExecutor` must wait for active Python code to finish. |
+| Other Argo expressions and variables | No | Expression functions such as `asInt()`, regex `when` comparisons using `=~`, and workflow metadata references such as `workflow.name` are not implemented. |
+| Local task artifacts | Subset | **Supported:** File and directory snapshots between non-fan-out Script and Container tasks in one DAG or Steps scope.<br>**Unsupported:** Graph artifact inputs and outputs, remote artifact locations, and cross-scope bindings. See [Pass files between tasks](usage.md#pass-files-between-tasks). |
+| Task output parameters | Subset | **Supported:** Named UTF-8 outputs from task files or Hera runner annotations, with direct references from DAG/Steps task arguments.<br>**Unsupported:** Global or graph-level outputs, fan-out aggregates, and named output references in expressions, conditions, or loop sources. |
 | Volumes | No | Kubernetes volumes are not reproduced locally. |
-| Container templates | No | Currently unsupported; a Phase 3 candidate. |
+| Container templates | Subset | **Supported:** A literal image, explicit command, and supported arguments with `container_runtime="docker"`.<br>**Unsupported:** Environment overrides, custom working directories, extra mounts, and Kubernetes-specific container fields. See [Run container tasks with Docker](usage.md#run-container-tasks-with-docker). |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | No | These template types are not accepted. |
 | WorkflowTemplate, ClusterWorkflowTemplate, and CronWorkflow | No | Only `Workflow` resources are accepted. |
 
@@ -52,12 +51,11 @@ This page describes the runner's local behavior, not proof that a workflow behav
 
 The runner executes supported Script templates with the host Python.
 The declared `script.image` does not select or start a container; the runner reports host Python in a warning for each template that runs.
-The runner does not contact Argo or Kubernetes, and it does not reproduce container isolation, Kubernetes networking, volumes, identity, scheduling, or policy.
+Opted-in Container tasks run in a local Docker image with task networking disabled; Docker can pull missing images from a registry.
+Neither execution path contacts Argo or Kubernetes or reproduces its networking, volumes, identity, scheduling, or policy.
 See [how it works](how-it-works.md) for the execution model.
 
-`Not supported now; Phase 3 candidate` means the feature is not accepted by the current runner.
-Phase labels refer to the PRD's proposed feature groups, not delivery commitments.
-The local file handoff above is available now; it does not require or start a container runtime.
+File handoff between host Script tasks does not require Docker.
 
 Capability checks run before any task starts.
 `validate()` reports unsupported features, and `run()` raises `UnsupportedWorkflowError` with those findings.
@@ -68,7 +66,7 @@ For a DAG fan-out, `.Succeeded` matches when no item fails or errors; skipped an
 `.AnySucceeded` matches if at least one item succeeds; `.AllFailed` matches only if every item fails.
 Argo gives `Error` precedence over `Failed` for a mixed group, so `.Errored` is true and `.Failed` is false.
 
-Dynamic `withSequence` bounds and format accept exact references to declared workflow parameters, inputs of the DAG or Steps template, or results of earlier Script tasks or steps.
+Dynamic `withSequence` bounds and format accept exact references to declared workflow parameters, inputs of the DAG or Steps template, or results of earlier Script or Container tasks.
 In a DAG, a result source must be an ancestor task.
 In Steps, it must be in an earlier group.
 Use `count` or `end`, not both, and an optional `start`.
@@ -90,11 +88,12 @@ The phases refer to the feature phases in the [PRD](../../../design/prd.md).
 | `metadata` | `name`, `generateName`, `namespace`, `labels`, `annotations`; the runner does not use them |
 | `spec` | `entrypoint`, `arguments`, `templates`, `onExit`, `activeDeadlineSeconds` |
 | `spec.arguments.parameters[]` | `name`, `value`, `description` |
-| Template | `name`, `inputs`, and exactly one of `dag`, `steps`, or `script`; Script templates also accept `outputs`, `activeDeadlineSeconds`, `timeout`, `pendingTimeout`, and `retryStrategy` |
+| Template | `name`, `inputs`, and exactly one of `dag`, `steps`, `script`, or `container`; Script and Container templates also accept `outputs`, `activeDeadlineSeconds`, `timeout`, `pendingTimeout`, and `retryStrategy` |
 | `inputs.parameters[]` | `name`, `default`, `description` |
-| Script `inputs.artifacts[]`, `outputs.artifacts[]` | `name`, `path` |
-| Script `outputs.parameters[]` | `name`, `description`, `valueFrom.path` |
+| Script or Container `inputs.artifacts[]`, `outputs.artifacts[]` | `name`, `path` |
+| Script or Container `outputs.parameters[]` | `name`, `description`, `valueFrom.path` |
 | `script` | `image`, `command` (`["python"]` or `["python3"]`), `source`, and `args` for runner-constructor scripts only; `env` only for Hera's generated output directory |
+| `container` | `image` and `command` (literal), optional `args` with simple input or workflow parameter substitution |
 | `dag` | `tasks`, `failFast` |
 | DAG task | `name`, `template`, `arguments`, `depends`, `dependencies`, `when`, `withItems`, `withParam`, `withSequence`, `continueOn` |
 | Step | `name`, `template`, `arguments`, `when`, `withItems`, `withParam`, `withSequence`, `continueOn` |
@@ -111,12 +110,12 @@ Spaces inside the braces are allowed.
 
 | Reference | Where | Value |
 | --- | --- | --- |
-| `{{inputs.parameters.<name>}}` | Script source, task arguments in a DAG or Steps template, or DAG/Steps `when` conditions | The input value of the template that holds the reference |
-| `{{workflow.parameters.<name>}}` | Script source, task arguments, or DAG/Steps `when` conditions | The workflow parameter value |
+| `{{inputs.parameters.<name>}}` | Script source, Container arguments, DAG/Steps task arguments or `when` | The input value of the template that holds the reference |
+| `{{workflow.parameters.<name>}}` | Script source, Container arguments, DAG/Steps task arguments or `when` | The workflow parameter value |
 | `{{tasks.<name>.outputs.result}}` | DAG task arguments, `withParam`, `withSequence` bounds, or a task-result `when` comparison | The stdout of an earlier task |
 | `{{steps.<name>.outputs.result}}` | Step arguments, `withParam`, `withSequence` bounds, or a Step `when` condition in a later Steps group | The stdout of an earlier step |
-| `{{tasks.<task>.outputs.parameters.<name>}}` | DAG task arguments | A named output of a Script ancestor in the same DAG |
-| `{{steps.<step>.outputs.parameters.<name>}}` | Step arguments | A named output of a Script in an earlier group of the same Steps template |
+| `{{tasks.<task>.outputs.parameters.<name>}}` | DAG task arguments | A named output of a Script or Container ancestor in the same DAG |
+| `{{steps.<step>.outputs.parameters.<name>}}` | Step arguments | A named output of a Script or Container in an earlier group of the same Steps template |
 | `{{item}}` or `{{item.<field>}}` | Arguments and `when` conditions in static DAG/Steps fan-outs, dynamic DAG `withParam`/`withSequence`, or dynamic Steps `withParam`/`withSequence` | The scalar item or its supported object field |
 
 The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `!= value` in DAG tasks, `{{steps.<name>.outputs.result}} == value` or `!= value` in Steps, and `{{workflow.parameters.<name>}}`, `{{inputs.parameters.<name>}}`, and fan-out item references using `==` or `!=` in `when`.
@@ -127,7 +126,7 @@ A task can refer only to the result of a task that it depends on, directly or th
 A step can refer only to a step in an earlier group.
 A reference to a task or step means the one in the same template.
 A task that runs a DAG or Steps template has no `outputs.result`, as in Argo, so the runner rejects a reference to it.
-The runner supports `{{item}}` in arguments to script tasks or steps expanded by static DAG `withItems`, `withParam`, or `withSequence`, dynamic DAG `withParam`, and Steps `withItems`, `withParam`, or `withSequence`; strings are substituted as-is, while integers, booleans, finite floats, and objects are JSON-encoded.
+The runner substitutes `{{item}}` in supported fan-out task arguments; strings pass as-is, while integers, booleans, finite floats, and objects are JSON-encoded.
 For object items, `{{item.<key>}}` maps a matching field to a script argument; string fields pass as-is, while numeric and boolean fields are JSON-encoded.
 
 ## Dependencies and failures
@@ -185,8 +184,8 @@ Each DAG applies its own `failFast` to its own tasks:
 - When the nested template contains a failed or errored task, the task that called it fails.
   The calling template then applies its own `failFast` or Steps group rule to that failure.
 
-`max_parallel` counts the script tasks of all templates together.
-A task that runs a nested template does not count, because only its script tasks run processes.
+`max_parallel` counts Script and Container tasks across every active template.
+A call to a nested DAG or Steps template does not use a slot on its own.
 
 The runner rejects recursive templates.
 

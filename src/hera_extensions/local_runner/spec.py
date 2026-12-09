@@ -45,6 +45,17 @@ _SUPPORTED_TYPES = {"dag", "script", "steps"}
 _TEMPLATE_KEYS = {"name", "inputs", "activeDeadlineSeconds", "timeout", "pendingTimeout"}
 _CONTINUE_ON_KEYS = {"failed", "error"}
 _SCRIPT_KEYS = {"image", "command", "source", "args", "env"}
+_CONTAINER_KEYS = {"image", "command", "args"}
+_REGISTRY_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+_IMAGE_COMPONENT = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+_IMAGE_REFERENCE = re.compile(
+    rf"(?:(?:{_REGISTRY_LABEL}(?:\.{_REGISTRY_LABEL})*|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?/)?"
+    rf"(?P<path>{_IMAGE_COMPONENT}(?:/{_IMAGE_COMPONENT})*)"
+    r"(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?"
+    r"(?:@(?:sha256:[0-9a-f]{64}|sha384:[0-9a-f]{96}|sha512:[0-9a-f]{128}))?"
+)
+_BARE_IMAGE_ID = re.compile(r"[0-9a-f]{64}")
+_INVALID_ARGV_CHARACTER = re.compile(r"[\0\ud800-\udfff]")
 _RETRY_STRATEGY_KEYS = {"limit", "backoff", "retryPolicy"}
 _RETRY_POLICY_VALUES = {"Always", "OnError", "OnFailure"}
 _RETRY_BACKOFF_KEYS = {"duration", "factor", "cap", "maxDuration"}
@@ -98,6 +109,9 @@ _DEPENDS_TOKEN = re.compile(
 )
 _DependsPhase = Literal["Succeeded", "Failed", "Skipped", "Omitted", "Errored", "AnySucceeded", "AllFailed"]
 _RetryPolicy = Literal["Always", "OnError", "OnFailure"]
+_ExecutableKind = Literal["script", "container"]
+_TemplateKind = Literal["dag", "steps", "script", "container"]
+_EXECUTABLE_KINDS = {"script", "container"}
 _UNSIGNED_INTEGER = re.compile(r"[0-9]+\Z")
 
 
@@ -212,10 +226,8 @@ class RetryBackoff(_Frozen):
     max_duration_seconds: float | None
 
 
-class ScriptTemplate(_Frozen):
+class _ExecutableTemplate(_Frozen):
     name: str
-    image: str | None
-    source: str
     inputs: tuple[InputParameter, ...]
     input_artifacts: tuple[ArtifactSpec, ...] = ()
     output_artifacts: tuple[ArtifactSpec, ...] = ()
@@ -226,8 +238,19 @@ class ScriptTemplate(_Frozen):
     retry_backoff: RetryBackoff | None = None
     retry_limit: int = 0
     retry_policy: _RetryPolicy = "OnFailure"
+
+
+class ScriptTemplate(_ExecutableTemplate):
+    image: str | None
+    source: str
     entrypoint: str | None = None
     """`<module>:<function>` for a Hera runner-constructor script; `None` for an inline script."""
+
+
+class ContainerTemplate(_ExecutableTemplate):
+    image: str
+    command: tuple[str, ...]
+    args: tuple[str, ...]
 
 
 class WhenCondition(_Frozen):
@@ -247,7 +270,7 @@ class DependsToken(_Frozen):
 
 
 class Node(_Frozen):
-    """One schedulable unit: a DAG task, a step, or a script entrypoint."""
+    """One schedulable unit: a DAG task, a step, or a standalone executable."""
 
     name: str
     template: str
@@ -286,13 +309,13 @@ class Node(_Frozen):
 
 
 class GraphTemplate(_Frozen):
-    """A DAG or Steps template, or the one-node graph that runs a script entrypoint.
+    """A DAG or Steps template, or a one-node graph for a standalone Script or Container.
 
     Node names are local to the template, as Argo scopes `{{tasks.<name>}}` and `{{steps.<name>}}`.
     """
 
     name: str
-    kind: Literal["dag", "steps", "script"]
+    kind: _TemplateKind
     reference_prefix: Literal["tasks", "steps"]
     fail_fast: bool
     inputs: tuple[InputParameter, ...]
@@ -305,28 +328,29 @@ class Plan(_Frozen):
     root: GraphTemplate
     graphs: dict[str, GraphTemplate]
     """Every DAG and Steps template that the entrypoint calls, directly or through other templates."""
-    scripts: dict[str, ScriptTemplate]
+    executables: dict[str, ScriptTemplate | ContainerTemplate]
     active_deadline_seconds: int | None = None
     on_exit: GraphTemplate | None = None
 
     def is_graph(self, node: Node) -> bool:
-        """Whether `node` calls a DAG or Steps template rather than a script."""
+        """Whether `node` calls a DAG or Steps template rather than an executable."""
         return node.template in self.graphs
 
 
-def _script_graph(name: str, script: ScriptTemplate) -> GraphTemplate:
+def _executable_graph(executable: ScriptTemplate | ContainerTemplate) -> GraphTemplate:
+    name = executable.name
     node = Node(
         name=name,
         template=name,
-        arguments={parameter.name: f"{{{{inputs.parameters.{parameter.name}}}}}" for parameter in script.inputs},
+        arguments={parameter.name: f"{{{{inputs.parameters.{parameter.name}}}}}" for parameter in executable.inputs},
         dependencies=frozenset(),
     )
     return GraphTemplate(
         name=name,
-        kind="script",
+        kind="container" if isinstance(executable, ContainerTemplate) else "script",
         reference_prefix="tasks",
         fail_fast=True,
-        inputs=script.inputs,
+        inputs=executable.inputs,
         nodes={node.name: node},
     )
 
@@ -344,9 +368,9 @@ def load_spec(workflow: Any) -> dict[str, Any]:
     raise TypeError(f"expected a Hera Workflow or a workflow mapping, got {type(workflow).__name__}")
 
 
-def build_plan(manifest: Mapping[str, Any]) -> tuple[Plan | None, list[Issue]]:
+def build_plan(manifest: Mapping[str, Any], *, allow_containers: bool = False) -> tuple[Plan | None, list[Issue]]:
     """Check `manifest` and return an execution plan, or `None` and the issues that block it."""
-    checker = _Checker()
+    checker = _Checker(allow_containers=allow_containers)
     plan = checker.check(manifest)
     return (plan if not checker.issues else None), checker.issues
 
@@ -356,13 +380,14 @@ def _as_string(value: Any) -> str:
 
 
 class _Checker:
-    def __init__(self) -> None:
+    def __init__(self, *, allow_containers: bool) -> None:
         self.issues: list[Issue] = []
         self.templates: dict[str, dict[str, Any]] = {}
         self.globals: set[str] = set()
-        self.kinds: dict[str, Literal["dag", "steps", "script"] | None] = {}
-        self.scripts: dict[str, ScriptTemplate | None] = {}
+        self.kinds: dict[str, _TemplateKind | None] = {}
+        self.executables: dict[str, ScriptTemplate | ContainerTemplate | None] = {}
         self.graphs: dict[str, GraphTemplate] = {}
+        self.allow_containers = allow_containers
         self.allow_workflow_status = False
 
     def issue(self, location: str, message: str) -> None:
@@ -484,12 +509,12 @@ class _Checker:
         kind = self.template_kind(entrypoint)
         if kind is None:
             return None
-        if kind == "script":
-            script = self.script(entrypoint)
-            if script is None:
+        if kind in _EXECUTABLE_KINDS:
+            executable = self.executable(entrypoint)
+            if executable is None:
                 return None
-            self.check_unbound_script(script)
-            root = _script_graph(entrypoint, script)
+            self.check_unbound_executable(executable)
+            root = _executable_graph(executable)
         else:
             root = self.graph(entrypoint, [])
         on_exit = None
@@ -503,24 +528,51 @@ class _Checker:
                 try:
                     on_exit_kind = self.template_kind(on_exit_name)
                     self.allow_workflow_status = on_exit_kind in {"dag", "steps"}
-                    if on_exit_kind == "script":
-                        on_exit_script = self.script(on_exit_name)
-                        if on_exit_script is not None:
-                            self.check_unbound_script(on_exit_script)
-                            on_exit = _script_graph(on_exit_name, on_exit_script)
+                    if on_exit_kind in _EXECUTABLE_KINDS:
+                        on_exit_executable = self.executable(on_exit_name)
+                        if on_exit_executable is not None:
+                            self.check_unbound_executable(on_exit_executable)
+                            on_exit = _executable_graph(on_exit_executable)
                     elif on_exit_kind is not None:
                         on_exit = self.graph(on_exit_name, [])
                 finally:
                     self.allow_workflow_status = False
+        executables = {name: executable for name, executable in self.executables.items() if executable is not None}
+        if not self.issues and any(isinstance(executable, ContainerTemplate) for executable in executables.values()):
+            self.check_task_directories(root, reserve_on_exit=on_exit is not None)
+            for graph in self.graphs.values():
+                if graph is not root:
+                    self.check_task_directories(graph)
+            if on_exit is not None and on_exit.kind in _EXECUTABLE_KINDS:
+                self.check_task_directories(on_exit)
         return Plan(
             entrypoint=entrypoint,
             workflow_parameters=workflow_parameters,
             root=root,
             graphs=dict(self.graphs),
-            scripts={name: script for name, script in self.scripts.items() if script is not None},
+            executables=executables,
             active_deadline_seconds=active_deadline_seconds,
             on_exit=on_exit,
         )
+
+    def check_task_directories(self, graph: GraphTemplate, *, reserve_on_exit: bool = False) -> None:
+        """Prevent executable workspace aliases on hosts with case-insensitive paths."""
+        seen = {"onexit"} if reserve_on_exit else set()
+        for node in graph.nodes.values():
+            name = node.name
+            location = f"spec.templates[{graph.name}]"
+            if graph.kind not in _EXECUTABLE_KINDS:
+                section = "dag.tasks" if graph.kind == "dag" else "steps"
+                location = f"{location}.{section}[{name}]"
+            base, _, _ = name.partition("[")
+            if not _TASK_NAME.fullmatch(base) or _artifact_path_parts(base) is None:
+                self.issue(f"{location}.name", "expected a portable task directory name")
+                continue
+            # Dynamic fan-out never creates a directory for the unexpanded node.
+            folded = name.casefold() + ("[0]" if node.is_dynamic_fanout else "")
+            if folded in seen:
+                self.issue(f"{location}.name", "task directory conflicts with another task or the onExit scope")
+            seen.add(folded)
 
     def graph(self, name: str, stack: list[str]) -> GraphTemplate:
         """Check the DAG or Steps template `name` and every template it calls.
@@ -536,14 +588,14 @@ class _Checker:
         if "activeDeadlineSeconds" in template:
             self.issue(
                 f"{location}.activeDeadlineSeconds",
-                "activeDeadlineSeconds is supported only on script templates",
+                "activeDeadlineSeconds is supported only on Script or Container templates",
             )
         if "timeout" in template:
-            self.issue(f"{location}.timeout", "timeout is supported only on script templates")
+            self.issue(f"{location}.timeout", "timeout is supported only on Script or Container templates")
         if "pendingTimeout" in template:
             self.issue(
                 f"{location}.pendingTimeout",
-                "pendingTimeout is supported only on script templates",
+                "pendingTimeout is supported only on Script or Container templates",
             )
         raw_inputs = self.keys(template.get("inputs", {}), _INPUTS_KEYS, f"{location}.inputs")
         inputs = self.inputs(raw_inputs, location)
@@ -582,14 +634,16 @@ class _Checker:
                 self.issue(f"{node_location}.template", f"template {node.template!r} does not exist")
                 continue
             callee_kind = self.template_kind(node.template)
-            if callee_kind != "script" and (node.item is not None or node.is_dynamic_fanout):
-                self.issue(node_location, "fan-out is supported only for script templates")
+            if callee_kind not in _EXECUTABLE_KINDS and (node.item is not None or node.is_dynamic_fanout):
+                self.issue(node_location, "fan-out is supported only for Script or Container templates")
             callee_inputs: tuple[InputParameter, ...] | None = None
-            if callee_kind == "script":
-                script = self.script(node.template)
-                callee_inputs = None if script is None else script.inputs
-                if script is not None:
-                    self.check_artifact_bindings(script, node, nodes, ancestors[node.name], artifact_location, prefix)
+            if callee_kind in _EXECUTABLE_KINDS:
+                executable = self.executable(node.template)
+                callee_inputs = None if executable is None else executable.inputs
+                if executable is not None:
+                    self.check_artifact_bindings(
+                        executable, node, nodes, ancestors[node.name], artifact_location, prefix
+                    )
             elif callee_kind is not None and node.template in stack:
                 cycle = " -> ".join([*stack[stack.index(node.template) :], node.template])
                 self.issue(
@@ -699,8 +753,10 @@ class _Checker:
                     graph_nodes=graph_nodes,
                 )
             if node.when is not None:
-                if callee_kind != "script":
-                    self.issue(f"{node_location}.when", "when conditions are supported only on script tasks")
+                if callee_kind not in _EXECUTABLE_KINDS:
+                    self.issue(
+                        f"{node_location}.when", "when conditions are supported only on Script or Container tasks"
+                    )
                 self.check_references(
                     "{{" + node.when.reference + "}}",
                     f"{node_location}.when",
@@ -737,7 +793,7 @@ class _Checker:
             parameters[name] = None if value is None else _as_string(value)
         return parameters
 
-    def template_kind(self, name: str) -> Literal["dag", "steps", "script"] | None:
+    def template_kind(self, name: str) -> _TemplateKind | None:
         """Return the type of template `name`, reporting its issues the first time; `None` if it cannot run."""
         if name in self.kinds:
             return self.kinds[name]
@@ -746,15 +802,15 @@ class _Checker:
             return None
         location = f"spec.templates[{name}]"
         types = [key for key in template if key in _TEMPLATE_TYPES]
-        kind: Literal["dag", "steps", "script"] | None = None
+        kind: _TemplateKind | None = None
         if len(types) != 1:
             self.issue(location, f"expected exactly one template type, found {types or 'none'}")
-        elif types[0] not in _SUPPORTED_TYPES:
+        elif types[0] not in _SUPPORTED_TYPES and not (types[0] == "container" and self.allow_containers):
             self.issue(f"{location}.{types[0]}", f"{types[0]} templates are not supported by the local runner")
         else:
-            kind = cast(Literal["dag", "steps", "script"], types[0])
+            kind = cast(_TemplateKind, types[0])
             allowed = _TEMPLATE_KEYS | {kind} | ({"failFast"} if kind == "dag" else set())
-            if kind == "script":
+            if kind in _EXECUTABLE_KINDS:
                 allowed.update(("retryStrategy", "outputs"))
             self.keys(template, allowed, location)
         self.kinds[name] = kind
@@ -856,7 +912,7 @@ class _Checker:
                 result.append(OutputParameter(name=name, path=path))
         return tuple(result)
 
-    def script_io(
+    def executable_io(
         self, template: dict[str, Any], raw_inputs: dict[str, Any], location: str, *, runner: bool
     ) -> tuple[tuple[ArtifactSpec, ...], tuple[ArtifactSpec, ...], tuple[OutputParameter, ...]]:
         paths: dict[tuple[str, ...], str] = {}
@@ -866,32 +922,34 @@ class _Checker:
         outputs = self.keys(raw_outputs, {"artifacts", "parameters"}, outputs_location)
         artifacts = self.artifact_specs(outputs.get("artifacts", []), f"{outputs_location}.artifacts", paths)
         if "outputs" in template and isinstance(raw_outputs, Mapping) and not outputs:
-            self.issue(outputs_location, "expected script artifact or output parameter declarations")
+            self.issue(outputs_location, "expected artifact or output parameter declarations")
         parameters = self.output_parameter_specs(
             outputs.get("parameters", []), f"{outputs_location}.parameters", paths, runner=runner
         )
         return inputs, artifacts, parameters
 
-    def check_unbound_script(self, script: ScriptTemplate) -> None:
-        if (script.output_artifacts or script.output_parameters) and (
-            not _TASK_NAME.fullmatch(script.name) or _artifact_path_parts(script.name) is None
-        ):
-            self.issue(f"spec.templates[{script.name}].name", "expected a portable standalone task directory name")
-        for item in script.input_artifacts:
+    def check_unbound_executable(self, executable: ScriptTemplate | ContainerTemplate) -> None:
+        name = executable.name
+        if (
+            isinstance(executable, ContainerTemplate) or executable.output_artifacts or executable.output_parameters
+        ) and (not _TASK_NAME.fullmatch(name) or _artifact_path_parts(name) is None):
+            self.issue(f"spec.templates[{name}].name", "expected a portable standalone task directory name")
+        for item in executable.input_artifacts:
             self.issue(
-                f"spec.templates[{script.name}].inputs.artifacts[{item.name}]",
-                "a script entrypoint or onExit template cannot bind input artifacts",
+                f"spec.templates[{name}].inputs.artifacts[{item.name}]",
+                "an executable entrypoint or onExit template cannot bind input artifacts",
             )
 
-    def script(self, name: str) -> ScriptTemplate | None:
-        """Check the script template `name` once and return it, or `None` if it cannot run."""
-        if name not in self.scripts:
-            self.scripts[name] = self.check_script(name)
-        return self.scripts[name]
+    def executable(self, name: str) -> ScriptTemplate | ContainerTemplate | None:
+        """Check a Script or Container template once and return it if it can run."""
+        if name not in self.executables:
+            self.executables[name] = self.check_executable(name)
+        return self.executables[name]
 
-    def check_script(self, name: str) -> ScriptTemplate | None:
+    def check_executable(self, name: str) -> ScriptTemplate | ContainerTemplate | None:
         template = self.templates[name]
         location = f"spec.templates[{name}]"
+        kind = cast(_ExecutableKind, self.kinds[name])
         active_deadline_seconds = None
         if "activeDeadlineSeconds" in template:
             value = template["activeDeadlineSeconds"]
@@ -959,53 +1017,105 @@ class _Checker:
                         cap_seconds=cap,
                         max_duration_seconds=max_duration,
                     )
-        script = self.keys(template["script"], _SCRIPT_KEYS, f"{location}.script")
+        config = self.keys(template[kind], _SCRIPT_KEYS if kind == "script" else _CONTAINER_KEYS, f"{location}.{kind}")
         raw_inputs = self.keys(template.get("inputs", {}), _INPUTS_KEYS | {"artifacts"}, f"{location}.inputs")
         inputs = self.inputs(raw_inputs, location)
-        command = script.get("command", ["python"])
-        if command not in _PYTHON_COMMANDS:
-            self.issue(f"{location}.script.command", f"only Python scripts can run locally, got command {command!r}")
-        source = script.get("source")
+        source = config.get("source")
         entrypoint = (
-            self.check_runner_entrypoint(script["args"], source, location)
-            if "args" in script and isinstance(source, str)
+            self.check_runner_entrypoint(config["args"], source, location)
+            if kind == "script" and "args" in config and isinstance(source, str)
             else None
         )
         runner = entrypoint is not None
-        input_artifacts, output_artifacts, output_parameters = self.script_io(
+        input_artifacts, output_artifacts, output_parameters = self.executable_io(
             template, raw_inputs, location, runner=runner
         )
+        fields: dict[str, Any] = {
+            "name": name,
+            "inputs": inputs,
+            "input_artifacts": input_artifacts,
+            "output_artifacts": output_artifacts,
+            "output_parameters": output_parameters,
+            "active_deadline_seconds": active_deadline_seconds,
+            "timeout_seconds": timeout_seconds,
+            "pending_timeout_seconds": pending_timeout_seconds,
+            "retry_limit": retry_limit,
+            "retry_backoff": retry_backoff,
+            "retry_policy": retry_policy,
+        }
+        if kind == "container":
+            return self.check_container(config, f"{location}.container", fields)
+
+        command = config.get("command", ["python"])
+        if command not in _PYTHON_COMMANDS:
+            self.issue(f"{location}.script.command", f"only Python scripts can run locally, got command {command!r}")
         if runner and command in _PYTHON_COMMANDS and output_parameters:
             expected_env = [{"name": constructors.OUTPUTS_ENV, "value": constructors.HERA_OUTPUTS_DIRECTORY}]
-            if script.get("env") != expected_env:
+            if config.get("env") != expected_env:
                 self.issue(
                     f"{location}.script.env", f"expected only Hera's default output environment {expected_env!r}"
                 )
-        elif "env" in script:
+        elif "env" in config:
             self.issue(f"{location}.script.env", "field is not supported by the local runner")
         if not isinstance(source, str):
             self.issue(f"{location}.script.source", "script has no source")
             return None
-        if "args" in script and not runner:
+        if "args" in config and not runner:
             return None
         if not runner:
             self.check_inline_source(name, source, inputs, location)
-        return ScriptTemplate(
-            name=name,
-            image=script.get("image"),
-            source=source,
-            inputs=inputs,
-            input_artifacts=input_artifacts,
-            output_artifacts=output_artifacts,
-            output_parameters=output_parameters,
-            entrypoint=entrypoint,
-            active_deadline_seconds=active_deadline_seconds,
-            timeout_seconds=timeout_seconds,
-            pending_timeout_seconds=pending_timeout_seconds,
-            retry_limit=retry_limit,
-            retry_backoff=retry_backoff,
-            retry_policy=retry_policy,
-        )
+        return ScriptTemplate(image=config.get("image"), source=source, entrypoint=entrypoint, **fields)
+
+    def check_container(
+        self, config: dict[str, Any], location: str, fields: dict[str, Any]
+    ) -> ContainerTemplate | None:
+        before = len(self.issues)
+        image = config.get("image")
+        if (
+            not isinstance(image, str)
+            or (match := _IMAGE_REFERENCE.fullmatch(image)) is None
+            or len(match["path"]) > 255
+            or _BARE_IMAGE_ID.fullmatch(image)
+        ):
+            self.issue(f"{location}.image", "expected a static Docker image reference (repository[:tag][@digest])")
+
+        command = config.get("command")
+        if not isinstance(command, list) or not command:
+            self.issue(f"{location}.command", "expected a nonempty array with an explicit executable first")
+        else:
+            for index, part in enumerate(command):
+                if (
+                    not isinstance(part, str)
+                    or _INVALID_ARGV_CHARACTER.search(part)
+                    or "{{" in part
+                    or "}}" in part
+                    or (index == 0 and (not part.strip() or part.rsplit("/", 1)[-1] in {"", ".", ".."}))
+                ):
+                    self.issue(f"{location}.command[{index}]", "expected a static command element and executable first")
+
+        args = config.get("args", [])
+        if not isinstance(args, list):
+            self.issue(f"{location}.args", "expected an array of strings")
+        else:
+            input_names = {parameter.name for parameter in fields["inputs"]}
+            for index, arg in enumerate(args):
+                arg_location = f"{location}.args[{index}]"
+                if not isinstance(arg, str) or _INVALID_ARGV_CHARACTER.search(arg):
+                    self.issue(arg_location, "expected a string without NUL or invalid Unicode")
+                    continue
+                self.check_references(
+                    arg,
+                    arg_location,
+                    inputs=input_names,
+                    prefix=None,
+                    results=set(),
+                    graph_nodes=set(),
+                    simple_parameters_only=True,
+                )
+        if len(self.issues) != before:
+            return None
+        assert isinstance(image, str) and isinstance(command, list) and isinstance(args, list)
+        return ContainerTemplate(image=image, command=tuple(command), args=tuple(args), **fields)
 
     def check_inline_source(self, name: str, source: str, inputs: tuple[InputParameter, ...], location: str) -> None:
         try:
@@ -1048,7 +1158,7 @@ class _Checker:
     ) -> tuple[dict[str, str], dict[str, ArtifactReference]]:
         arguments = self.keys(value, _ARGUMENTS_KEYS | {"artifacts"}, location)
         if "artifacts" in arguments and self.template_kind(template) in {"dag", "steps"}:
-            self.issue(f"{location}.artifacts", "artifact arguments require a script template")
+            self.issue(f"{location}.artifacts", "artifact arguments require a Script or Container template")
         result: dict[str, str] = {}
         for index, parameter in enumerate(arguments.get("parameters", [])):
             parameter_location = f"{location}.parameters[{index}]"
@@ -1342,7 +1452,7 @@ class _Checker:
 
     def check_artifact_bindings(
         self,
-        script: ScriptTemplate,
+        executable: ScriptTemplate | ContainerTemplate,
         node: Node,
         nodes: dict[str, Node],
         ancestors: set[str],
@@ -1350,14 +1460,14 @@ class _Checker:
         prefix: Literal["tasks", "steps"],
     ) -> None:
         arguments_location = f"{location}.arguments.artifacts"
-        declared = {item.name for item in script.input_artifacts}
-        for item in script.input_artifacts:
+        declared = {item.name for item in executable.input_artifacts}
+        for item in executable.input_artifacts:
             if item.name not in node.artifact_arguments:
                 self.issue(f"{arguments_location}[{item.name}]", f"missing binding for input artifact {item.name!r}")
         for name, reference in node.artifact_arguments.items():
             binding_location = f"{arguments_location}[{name}]"
             if name not in declared:
-                self.issue(binding_location, f"template {script.name!r} has no input artifact {name!r}")
+                self.issue(binding_location, f"template {executable.name!r} has no input artifact {name!r}")
             if reference.task not in ancestors:
                 message = (
                     "artifact source must be an ancestor DAG task"
@@ -1367,15 +1477,17 @@ class _Checker:
                 self.issue(f"{binding_location}.from", message)
                 continue
             producer = nodes[reference.task]
-            producer_script = (
-                self.script(producer.template) if self.template_kind(producer.template) == "script" else None
+            producer_executable = (
+                self.executable(producer.template)
+                if self.template_kind(producer.template) in _EXECUTABLE_KINDS
+                else None
             )
-            if producer_script is None or not any(
-                item.name == reference.artifact for item in producer_script.output_artifacts
+            if producer_executable is None or not any(
+                item.name == reference.artifact for item in producer_executable.output_artifacts
             ):
                 self.issue(
                     f"{binding_location}.from",
-                    f"{reference.task!r} has no declared script output artifact {reference.artifact!r}",
+                    f"{reference.task!r} has no declared output artifact {reference.artifact!r}",
                 )
 
     def check_references(
@@ -1390,8 +1502,12 @@ class _Checker:
         item: _fanout.ItemScalar | dict[str, _fanout.ItemScalar] | None = None,
         allow_dynamic_item: bool = False,
         parameter_sources: dict[str, Node | None] | None = None,
+        simple_parameters_only: bool = False,
     ) -> None:
         for reference in templating.references(text):
+            if simple_parameters_only and not reference.startswith(("inputs.parameters.", "workflow.parameters.")):
+                self.issue(location, "container args support only simple input and workflow parameter references")
+                continue
             if reference.startswith("="):
                 variable = templating.expression_reference(reference)
                 if variable is None or not (location.endswith(".source") or "arguments.parameters[" in location):
@@ -1486,10 +1602,12 @@ class _Checker:
             self.issue(location, message)
         else:
             producer = (
-                self.script(producer_node.template) if self.template_kind(producer_node.template) == "script" else None
+                self.executable(producer_node.template)
+                if self.template_kind(producer_node.template) in _EXECUTABLE_KINDS
+                else None
             )
             if producer is None or not any(parameter.name == name for parameter in producer.output_parameters):
-                self.issue(location, f"{source!r} has no declared script output parameter {name!r}")
+                self.issue(location, f"{source!r} has no declared output parameter {name!r}")
 
 
 def _parse_depends(expression: Any) -> tuple[DependsToken, ...] | None:

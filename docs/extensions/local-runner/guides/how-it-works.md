@@ -13,15 +13,17 @@
    The runner turns the entrypoint and each DAG or Steps template that it calls into a set of tasks with dependencies.
    A step depends on every step in the previous group, so Steps and DAG templates use the same scheduler.
 1. **Schedule.**
-   The scheduler starts each task whose dependencies have succeeded, up to `max_parallel` script tasks at a time.
+   The scheduler starts each task whose dependencies have succeeded, up to `max_parallel` Script and Container tasks at a time.
    A task that runs a DAG or Steps template opens a new scope with its own tasks, results, and fail-fast state.
    When every task in the scope has finished, the calling task gets its phase.
    It runs in your process and only waits for tasks, so it does not need parallel Python threads.
 1. **Run.**
-   For each task, the runner substitutes `{{...}}` values into the task arguments and into the script source, writes the source to `script.py` in the task directory, and hands it to the executor.
+   The runner substitutes `{{...}}` values into task arguments, Script sources, and supported Container arguments.
+   It writes Python Script sources to `script.py` in the task directory and hands them to the Python executor.
    The task directory of a nested task is under the directory of the task that called its template, for example `double/first`.
    For a runner-constructor script, `script.py` is a short launcher for Hera's runner module instead.
-   When a Script uses [local artifacts](usage.md#pass-files-between-tasks), the runner copies inputs before starting the script and publishes output snapshots only after it succeeds.
+   With Docker selected, the runner launches Container templates in their image and mounts only the task directory from the host.
+   When a task uses [local artifacts](usage.md#pass-files-between-tasks), the runner copies inputs before execution and publishes output snapshots only after it succeeds.
 1. **Report.**
    The runner returns a `WorkflowResult` with the phase, inputs, output, and timing of every task.
 
@@ -53,7 +55,7 @@ Both executors run the launcher like any other script.
 
 ## Executors
 
-The subprocess executor starts the host Python interpreter (`sys.executable`) for each task.
+The subprocess executor starts the host Python interpreter (`sys.executable`) for each Script task.
 The task directory is the working directory, stdin is empty, and stdout and stderr are captured.
 The process inherits the environment of the process that calls `run()`.
 To stop tasks, the executor sends a terminate signal, waits up to 5 seconds, and then kills processes that are still running.
@@ -69,16 +71,17 @@ A local run is a fast check, not a copy of an Argo run.
 Expect these differences:
 
 - **Interpreter and packages.**
-  Tasks use the host Python and the packages installed with it, not the image that the template declares.
-  `result.warnings` lists each template's declared image.
+  Script tasks use host Python and its installed packages, not the image declared in `script.image`.
+  With Docker selected, Container tasks use their declared image.
+  `result.warnings` describes the execution environment for each task template.
 - **Environment.**
-  Tasks inherit your environment variables and see your file system.
-  An Argo pod starts with a clean environment.
+  Host Python tasks inherit your environment variables and see your file system.
+  Docker tasks see the image's environment and their mounted task directory, not the caller's environment variables.
 - **Kubernetes.**
   There are no service accounts, secrets, volumes, cluster DNS, resource limits, or node placement.
   The runner rejects fields that set them.
 - **Isolation.**
-  Tasks that run at the same time can write to the same files.
+  Host Python tasks that run at the same time can write to the same files.
 - **Errors found earlier.**
   The runner rejects some workflows, such as an inline script that returns a value, that Argo accepts and then fails at run time.
 - **Imports.**
@@ -86,9 +89,9 @@ Expect these differences:
 
 ## Security
 
-Running a workflow runs its code on your machine with your permissions.
-Neither executor is a sandbox.
-Run only workflows that you trust.
+Host Script tasks run with your operating-system permissions.
+The runner does not treat host processes or Docker execution as a security sandbox.
+Run only trusted workflows and images.
 
 The runner does not log parameter values, but task stdout and stderr are kept in the result and, with `workdir`, the substituted source is kept in each `script.py`.
 For runner-constructor scripts, `inputs.json` also holds the input values.

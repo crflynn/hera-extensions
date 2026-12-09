@@ -16,10 +16,10 @@ class Phase(StrEnum):
     """Terminal phase of a task or workflow, named after the matching Argo phases."""
 
     SUCCEEDED = "Succeeded"
-    """The script and declared output collection succeeded, or the graph had no failed or errored tasks."""
+    """The command and declared output collection succeeded, or the graph had no failed or errored tasks."""
 
     FAILED = "Failed"
-    """The script exited nonzero, or its DAG/Steps template contains a failed task."""
+    """The command exited nonzero or exceeded its deadline, or the graph contains a failed task."""
 
     ERROR = "Error"
     """The runner could not execute the task or collect its outputs, or the template contains an errored task."""
@@ -46,7 +46,7 @@ class TaskResult(BaseModel):
     """
 
     template: str
-    """Name of the template that the task ran: a script, or a DAG or Steps template."""
+    """Name of the Script, Container, DAG, or Steps template that the task ran."""
 
     phase: Phase
     """Phase of the task."""
@@ -70,7 +70,7 @@ class TaskResult(BaseModel):
     """Captured stderr."""
 
     exit_code: int | None = None
-    """Exit code of the script, or `None` if it did not run."""
+    """Exit code of the command, or `None` if it did not run."""
 
     message: str | None = None
     """Reason for a failure, error, skip, or omission."""

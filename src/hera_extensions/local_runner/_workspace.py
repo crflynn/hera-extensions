@@ -50,6 +50,10 @@ class RunWorkspace:
         self._total_bytes = 0
         self._published: dict[Path, dict[str, Path]] = {}
 
+    def prepare_container_task(self, task_dir: Path) -> None:
+        """Create the bind source, rejecting paths or links outside the task area."""
+        _directory(self.root, self._task_parts(task_dir), create=True)
+
     def publish(
         self, task_dir: Path, outputs: tuple[ArtifactSpec, ...], check: Callable[[], None]
     ) -> tuple[ArtifactResult, ...]:
