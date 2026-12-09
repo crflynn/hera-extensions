@@ -13,6 +13,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Mapping
+from collections.abc import Sequence
 from typing import Any
 from typing import Literal
 from typing import cast
@@ -406,6 +407,12 @@ class _Checker:
                 self.issue(f"{location}.{key}", "field is not supported by the local runner")
         return dict(value)
 
+    def list_items(self, value: object, location: str) -> Sequence[Any]:
+        if isinstance(value, list):
+            return value
+        self.issue(location, "expected a list")
+        return ()
+
     def check(self, manifest: Mapping[str, Any]) -> Plan | None:
         manifest = self.keys(manifest, _WORKFLOW_KEYS, "workflow")
         if manifest.get("kind", "Workflow") != "Workflow":
@@ -422,7 +429,7 @@ class _Checker:
 
         workflow_parameters = self.workflow_parameters(spec.get("arguments", {}))
         self.globals = set(workflow_parameters)
-        for index, template in enumerate(spec.get("templates", [])):
+        for index, template in enumerate(self.list_items(spec.get("templates", []), "spec.templates")):
             name = template.get("name") if isinstance(template, Mapping) else None
             if not isinstance(name, str):
                 self.issue(f"spec.templates[{index}]", "template has no name")
@@ -768,7 +775,8 @@ class _Checker:
     def workflow_parameters(self, arguments: Any) -> dict[str, str | None]:
         arguments = self.keys(arguments, _ARGUMENTS_KEYS, "spec.arguments")
         parameters: dict[str, str | None] = {}
-        for index, parameter in enumerate(arguments.get("parameters", [])):
+        declarations = self.list_items(arguments.get("parameters", []), "spec.arguments.parameters")
+        for index, parameter in enumerate(declarations):
             location = f"spec.arguments.parameters[{index}]"
             parameter = self.keys(parameter, _ARGUMENT_PARAMETER_KEYS, location)
             name = parameter.get("name")
@@ -804,7 +812,8 @@ class _Checker:
 
     def inputs(self, inputs: dict[str, Any], location: str) -> tuple[InputParameter, ...]:
         result: list[InputParameter] = []
-        for index, parameter in enumerate(inputs.get("parameters", [])):
+        declarations = self.list_items(inputs.get("parameters", []), f"{location}.inputs.parameters")
+        for index, parameter in enumerate(declarations):
             parameter_location = f"{location}.inputs.parameters[{index}]"
             parameter = self.keys(parameter, _INPUT_PARAMETER_KEYS, parameter_location)
             name = parameter.get("name")
@@ -1067,9 +1076,13 @@ class _Checker:
             return None
         if "args" in config and not runner:
             return None
+        image = config.get("image")
+        if image is not None and not isinstance(image, str):
+            self.issue(f"{location}.script.image", "expected a string")
+            return None
         if not runner:
             self.check_inline_source(name, source, inputs, location)
-        return ScriptTemplate(image=config.get("image"), source=source, entrypoint=entrypoint, **fields)
+        return ScriptTemplate(image=image, source=source, entrypoint=entrypoint, **fields)
 
     def check_container(
         self, config: dict[str, Any], location: str, fields: dict[str, Any]
@@ -1165,7 +1178,8 @@ class _Checker:
         if "artifacts" in arguments and self.template_kind(template) in {"dag", "steps"}:
             self.issue(f"{location}.artifacts", "artifact arguments require a Script or Container template")
         result: dict[str, str] = {}
-        for index, parameter in enumerate(arguments.get("parameters", [])):
+        declarations = self.list_items(arguments.get("parameters", []), f"{location}.parameters")
+        for index, parameter in enumerate(declarations):
             parameter_location = f"{location}.parameters[{index}]"
             parameter = self.keys(parameter, _ARGUMENT_PARAMETER_KEYS, parameter_location)
             name = parameter.get("name")
@@ -1239,7 +1253,7 @@ class _Checker:
     def dag_nodes(self, tasks: Any, location: str) -> tuple[dict[str, Node], dict[str, tuple[str, ...]]]:
         nodes: dict[str, Node] = {}
         raw: dict[str, dict[str, Any]] = {}
-        for index, task in enumerate(tasks):
+        for index, task in enumerate(self.list_items(tasks, f"{location}.tasks")):
             name = task.get("name") if isinstance(task, Mapping) else None
             task_location = f"{location}.tasks[{name if isinstance(name, str) else index}]"
             task = self.keys(task, _TASK_KEYS, task_location)
@@ -1326,7 +1340,12 @@ class _Checker:
                                 f".{token.phase} is only supported for DAG fan-out tasks",
                             )
             if "dependencies" in task:
-                raw_dependencies.update(task["dependencies"])
+                dependency_location = f"{task_location}.dependencies"
+                for index, dependency in enumerate(self.list_items(task["dependencies"], dependency_location)):
+                    if not isinstance(dependency, str):
+                        self.issue(f"{dependency_location}[{index}]", "expected a task name")
+                        continue
+                    raw_dependencies.add(dependency)
 
             dependencies: set[str] = set()
             for dependency in sorted(raw_dependencies):
@@ -1359,9 +1378,9 @@ class _Checker:
         nodes: dict[str, Node] = {}
         previous: frozenset[str] = frozenset()
         seen_names: set[str] = set()
-        for group_index, group in enumerate(groups):
+        for group_index, group in enumerate(self.list_items(groups, location)):
             current: set[str] = set()
-            for step_index, step in enumerate(group):
+            for step_index, step in enumerate(self.list_items(group, f"{location}[{group_index}]")):
                 name = step.get("name") if isinstance(step, Mapping) else None
                 step_location = f"{location}[{group_index}][{name if isinstance(name, str) else step_index}]"
                 step = self.keys(step, _STEP_KEYS, step_location)

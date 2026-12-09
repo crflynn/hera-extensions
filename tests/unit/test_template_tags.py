@@ -1,4 +1,6 @@
 import pytest
+from hera.workflows import Parameter
+from hera.workflows import WorkflowTemplate
 
 from hera_extensions.template_tags import StrictTemplate
 from hera_extensions.template_tags import TemplateTag
@@ -20,6 +22,24 @@ def test_unformatted_template_tags_fail_when_rendered():
 
     with pytest.raises(ValueError, match="Unformatted template string"):
         str(StrictTemplate("hello {name}"))
+
+
+def test_hera_parameter_requires_formatting_before_serialization():
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        Parameter(name="unformatted", value=TemplateTag.INPUT_PARAMETER)
+
+    workflow = WorkflowTemplate(
+        name="tags",
+        arguments=[
+            Parameter(name="fixed", value=TemplateTag.WORKFLOW_NAME),
+            Parameter(name="formatted", value=TemplateTag.INPUT_PARAMETER.format(name="customer")),
+        ],
+    )
+
+    assert {item["name"]: item["value"] for item in workflow.to_dict()["spec"]["arguments"]["parameters"]} == {
+        "fixed": "{{workflow.name}}",
+        "formatted": "{{inputs.parameters.customer}}",
+    }
 
 
 def test_formatting_returns_renderable_strict_template():

@@ -98,14 +98,17 @@ def run_attempts(
         def collect_outputs(download: DownloadArtifact | None = None) -> None:
             nonlocal artifacts, output_parameters, collection_failure
             try:
-                if template.output_parameters:
-                    output_parameters = task.workspace.read_parameters(
-                        task.task_dir, template.output_parameters, check_output_io
-                    )
+                parameters = (
+                    task.workspace.read_parameters(task.task_dir, template.output_parameters, check_output_io)
+                    if template.output_parameters
+                    else None
+                )
                 if template.output_artifacts:
                     artifacts = task.workspace.publish(
                         task.task_dir, template.output_artifacts, check_output_io, download=download
                     )
+                if parameters is not None:
+                    output_parameters = parameters
             except _OutputDeadlineExceeded as error:
                 collection_failure = Phase.FAILED, str(error)
             except WorkspaceError as error:
@@ -155,6 +158,7 @@ def run_attempts(
                     attempt_timeout_seconds = remaining_seconds
                     shared_deadline_limited = True
             retry_error = None
+            collection_failure = None
             try:
                 if isinstance(template, ContainerTemplate):
                     assert docker is not None and isinstance(task.program, tuple)
@@ -175,15 +179,23 @@ def run_attempts(
                     else:
                         assert callable(run_with_timeout)
                         outcome = run_with_timeout(task.program, task.task_dir, attempt_timeout_seconds)
+                if outcome.exit_code == 0 and not outcome.timed_out and collect_in_container is None:
+                    collect_outputs()
             except Exception as error:
                 retry_error = error
                 if template.retry_policy not in {"Always", "OnError"} or attempt == template.retry_limit:
                     raise
             else:
+                if outcome.exit_code != 0 or outcome.timed_out:
+                    retry_policy = "OnFailure"
+                elif collection_failure is not None and collection_failure[0] is Phase.ERROR:
+                    retry_policy = "OnError"
+                else:
+                    # Success or the shared deadline expired during output collection.
+                    break
                 if (
-                    (outcome.exit_code == 0 and not outcome.timed_out)
-                    or attempt == template.retry_limit
-                    or template.retry_policy == "OnError"
+                    attempt == template.retry_limit
+                    or template.retry_policy not in ("Always", retry_policy)
                     or (outcome.timed_out and shared_deadline_limited)
                 ):
                     break
@@ -230,20 +242,18 @@ def run_attempts(
             message=f"{type(error).__name__}: {error}",
             duration_seconds=time.monotonic() - task.started,
         )
-    succeeded = outcome.exit_code == 0 and not outcome.timed_out
+    command_succeeded = outcome.exit_code == 0 and not outcome.timed_out
+    phase = Phase.SUCCEEDED if command_succeeded else Phase.FAILED
     if shared_deadline_expired:
-        message = f"{deadline_label} expired before retry"
+        phase, message = Phase.FAILED, f"{deadline_label} expired before retry"
     elif outcome.timed_out and shared_deadline_limited:
         message = f"{deadline_label} exceeded"
     elif outcome.timed_out:
         message = f"activeDeadlineSeconds {template.active_deadline_seconds} exceeded"
-    else:
-        message = None if succeeded else f"exit code {outcome.exit_code}"
-    phase = Phase.SUCCEEDED if succeeded else Phase.FAILED
-    if succeeded and collect_in_container is None:
-        collect_outputs()
-    if collection_failure is not None:
+    elif collection_failure is not None:
         phase, message = collection_failure
+    else:
+        message = None if command_succeeded else f"exit code {outcome.exit_code}"
     return TaskResult(
         name=task.name,
         template=template.name,

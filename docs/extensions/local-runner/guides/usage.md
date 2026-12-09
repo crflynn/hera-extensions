@@ -304,6 +304,7 @@ The same count, per-artifact size, and total size limits apply to relative and a
 The limits count published snapshots and input copies together, not files that task code writes itself.
 When a task succeeds, the runner snapshots its declared outputs, then gives each consumer a private writable copy.
 If an output is missing or cannot be copied, the producer is `Error` and publishes none of its outputs.
+`OnError` and `Always` can retry a task after output collection fails, even when its command exits successfully.
 Before a retry, the runner clears declared outputs in the task directory so a new attempt cannot publish stale output.
 Each Docker attempt starts a new container and receives a fresh copy of its absolute-path inputs.
 

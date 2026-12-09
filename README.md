@@ -114,7 +114,8 @@ If the build or PyPI upload fails after GitHub creates the release, correct the 
 `.github/repository-settings.yml` sets squash commits to use the pull request title and description, defines default-branch protection, and manages repository labels.
 The `apply-settings` workflow previews settings changes on pull requests and applies the trusted default-branch version after a push.
 Set the `REPOSITORY_SETTINGS_TOKEN` Actions secret to a token with `Administration: write` and `Issues: write`.
-The pull request workflow reads the proposed settings file in dry-run mode and does not execute pull request code.
+The preview fetches only the settings file at the pull request's head commit and reads it in dry-run mode without checking out or executing pull request code.
+The default-branch ruleset requires the `test-docker` job in addition to the regular test and formatting checks.
 
 The Renovate configuration checks for updates on weekends and automerges minor and patch updates after required checks pass.
 Install the Renovate GitHub App to enable dependency updates.

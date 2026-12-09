@@ -93,14 +93,13 @@ class FeatureChecks:
             dag = template.get("dag")
             if isinstance(dag, Mapping):
                 tasks = [task for task in sequence(dag.get("tasks")) if isinstance(task, Mapping)]
-                task_names_list = [task.get("name") for task in tasks]
-                task_names = {task_name for task_name in task_names_list if isinstance(task_name, str)}
+                task_names = {n for task in tasks if isinstance(n := task.get("name"), str) and n}
                 seen_names: set[str] = set()
                 graph: dict[str, set[str]] = {}
                 uses_depends = any(task.get("depends") for task in tasks)
                 for task in tasks:
                     task_name = task.get("name")
-                    if not isinstance(task_name, str):
+                    if not isinstance(task_name, str) or not task_name:
                         continue
                     loc = f"spec.templates[{name}].dag.tasks[{task_name}]"
                     if task_name in seen_names:

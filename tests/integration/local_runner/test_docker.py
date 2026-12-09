@@ -308,6 +308,37 @@ def test_docker_absolute_output_failure_rolls_back_publication_and_removes_conta
 
 
 @requires_docker
+def test_docker_on_error_retries_absolute_output_collection(tmp_path):
+    worker = container(
+        "cat /etc/hostname >>attempts; printf ok >first; printf 7 >count; "
+        "if test -e attempted; then printf data >/tmp/data; else touch attempted; fi",
+        retryStrategy={"limit": 1, "retryPolicy": "OnError"},
+        outputs={
+            "artifacts": [{"name": "first", "path": "first"}, {"name": "data", "path": "/tmp/data"}],
+            "parameters": [{"name": "count", "valueFrom": {"path": "count"}}],
+        },
+    )
+
+    result = run(
+        workflow("worker", worker),
+        container_runtime="docker",
+        artifact_limits=ArtifactLimits(max_artifacts=2, max_artifact_bytes=4, max_total_bytes=6),
+        workdir=tmp_path,
+    )
+
+    task = result.tasks["worker"]
+    assert task.phase is Phase.SUCCEEDED, task.message
+    assert task.output_parameters == {"count": "7"}
+    assert result.run_dir is not None
+    first, second = (result.run_dir / "worker/attempts").read_text().splitlines()
+    assert first != second
+    assert_container_removed(first)
+    assert_container_removed(second)
+    data = next(artifact for artifact in task.output_artifacts if artifact.name == "data")
+    assert data.path is not None and data.path.read_bytes() == b"data"
+
+
+@requires_docker
 def test_docker_absolute_input_is_restaged_on_retry_between_relative_host_artifacts(tmp_path):
     producer = {
         "name": "produce",

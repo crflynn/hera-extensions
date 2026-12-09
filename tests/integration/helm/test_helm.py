@@ -39,12 +39,21 @@ def parameter_values(manifest: dict) -> dict[str, str]:
     return {parameter["name"]: parameter["value"] for parameter in manifest["spec"]["arguments"]["parameters"]}
 
 
-def test_helm_resolves_helm_expression_and_preserves_argo_expression(tmp_path):
+@pytest.mark.parametrize(
+    "argo_literal",
+    [
+        r"""=sprig.trim(`a "quoted" 'literal' \ path`)""",
+        "=sprig.trim(`first line\nsecond line`)",
+        "=sprig.trim(``) + `{{literal}}`",
+    ],
+)
+def test_helm_resolves_helm_expression_and_preserves_argo_expression(tmp_path, argo_literal):
     workflow_template = WorkflowTemplate(
         name="expression-check",
         arguments=[
             Parameter(name="helm-image", value=HelmExpression(".Values.image")),
             Parameter(name="argo-image", value=ArgoExpression("workflow.parameters.image")),
+            Parameter(name="argo-literal", value=ArgoExpression(argo_literal)),
         ],
     )
 
@@ -55,6 +64,7 @@ def test_helm_resolves_helm_expression_and_preserves_argo_expression(tmp_path):
     assert parameter_values(rendered[0]) == {
         "helm-image": "example/image:1.0",
         "argo-image": "{{workflow.parameters.image}}",
+        "argo-literal": "{{" + argo_literal + "}}",
     }
 
 
