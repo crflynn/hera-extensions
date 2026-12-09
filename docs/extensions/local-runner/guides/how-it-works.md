@@ -4,11 +4,12 @@
 
 1. **Load.**
    The runner calls `workflow.to_dict()` to get the Argo manifest, or copies the manifest that you pass.
+   Before planning, it normalizes template and cron definitions to a single Workflow.
    Building the manifest is local; Hera does not contact Argo.
 1. **Check.**
    The runner compares the entrypoint and the templates that it calls with the [accepted fields](supported-features.md#accepted-fields), and checks references, dependencies, and arguments.
    It continues after the first issue, so one run of `validate()` usually shows all of them.
-   It stops early only when the entrypoint is missing or has an unsupported type.
+   It stops early if it cannot resolve the definition or plan its entrypoint.
 1. **Plan.**
    The runner turns the entrypoint and each DAG or Steps template that it calls into a set of tasks with dependencies.
    A step depends on every step in the previous group, so Steps and DAG templates use the same scheduler.
