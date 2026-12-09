@@ -2,8 +2,9 @@
 
 ## Run a workflow
 
-Pass a Hera `Workflow` to `run()`.
-You can also pass the Argo manifest that Hera builds, which is the dictionary that `workflow.to_dict()` returns.
+Pass a Hera `Workflow`, `WorkflowTemplate`, `ClusterWorkflowTemplate`, or `CronWorkflow` to `run()`.
+You can also pass the corresponding Argo manifest as a dictionary, or pass a Hera Extensions `CronWorkflowTemplate` object directly.
+Template definitions need an `entrypoint`; the runner does not choose a task from a template library.
 
 ```python
 from hera_extensions.local_runner import run
@@ -13,6 +14,28 @@ result = run(workflow)
 
 `run()` returns a `WorkflowResult` when the workflow finishes, whether it succeeds or fails.
 It does not contact an Argo server or the Kubernetes API.
+
+### Run a cron definition once
+
+`run(cron)` runs the embedded workflow once immediately.
+It does not evaluate cron schedules, suspension, scheduling conditions, or concurrency policies.
+
+If `cron` uses `spec.workflowSpec.workflowTemplateRef`, supply the referenced Hera object or manifest explicitly:
+
+```python
+from hera_extensions.local_runner import run, validate
+
+issues = validate(cron, workflow_template=template)
+if not issues:
+    result = run(cron, workflow_template=template, arguments={"message": "local"})
+```
+
+The reference must match the template's name and kind, and the namespaces must agree if both namespaced resources specify one.
+Cron arguments with literal values override matching template values; `run(arguments=...)` takes precedence over both.
+The runner resolves only this whole-workflow reference, not `workflowTemplateRef` on a plain `Workflow` or task-level `templateRef`.
+
+For a `CronWorkflowTemplate` object, the runner uses the same workflow definition that would become the `WorkflowTemplate` in its YAML output.
+The runner does not render Helm expressions; use concrete values or pass the rendered manifests as dictionaries.
 
 ## Cancel a running workflow
 
@@ -41,6 +64,7 @@ Another thread can call `cancel_event.set()` while `run()` is active.
 `hera_extensions.local_runner.validate()` combines local runner capability checks with static Argo and Kubernetes metadata checks.
 Each `Issue.source` is `local`, `argo`, or `kubernetes`; `Issue.check` identifies the check group within that source.
 An empty list means the selected checks passed and the runner supports the workflow.
+It accepts the same input kinds and `workflow_template=` option as `run()`; it checks the workflow that would run, not the cron schedule or the original definition as a Kubernetes resource.
 
 ```python
 from hera_extensions.local_runner import validate

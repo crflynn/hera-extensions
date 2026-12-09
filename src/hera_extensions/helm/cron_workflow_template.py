@@ -14,22 +14,23 @@ from hera.workflows.models.io.k8s.apimachinery.pkg.apis.meta.v1 import ObjectMet
 class CronWorkflowTemplate(CronWorkflow):
     """A Hera CronWorkflow that also renders its referenced WorkflowTemplate."""
 
+    def _build_workflow_template(self) -> WorkflowTemplate:
+        workflow_template_kwargs = {
+            field.name: getattr(self, field.name)
+            for field in fields(WorkflowTemplate)
+            if field.name not in {"status", "workflow_template_ref"}
+        }
+        workflow_template_kwargs["kind"] = "WorkflowTemplate"
+        return WorkflowTemplate(**workflow_template_kwargs)
+
     def to_yaml(self) -> str:
         """Render the referenced WorkflowTemplate and this CronWorkflow as YAML documents."""
         template_name = self.name
         if not template_name:
             raise ValueError("name is required to render a WorkflowTemplate")
 
-        template_fields = fields(WorkflowTemplate)
-        workflow_template_kwargs = {
-            field.name: getattr(self, field.name)
-            for field in template_fields
-            if field.name not in {"name", "status", "workflow_template_ref"}
-        }
-        workflow_template_kwargs["kind"] = "WorkflowTemplate"
-        workflow_template = WorkflowTemplate(name=template_name, **workflow_template_kwargs)
-
-        template_field_names = {field.name for field in template_fields}
+        workflow_template = self._build_workflow_template()
+        template_field_names = {field.name for field in fields(WorkflowTemplate)}
         cron_field_names = {field.name for field in fields(CronWorkflow)} - template_field_names
         cron_metadata_fields = set(ObjectMeta.model_fields) | {"api_version", "kind"}
         cron_workflow_kwargs = {

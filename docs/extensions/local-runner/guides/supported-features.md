@@ -45,7 +45,7 @@ This page describes the runner's local behavior, not proof that a workflow behav
 | Volumes | No | Kubernetes volumes are not reproduced locally. |
 | Container templates | Subset | **Supported:** A literal image, explicit command, and supported arguments with `container_runtime="docker"`.<br>**Unsupported:** Environment overrides, custom working directories, extra mounts, and Kubernetes-specific container fields. See [Run container tasks with Docker](usage.md#run-container-tasks-with-docker). |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | No | These template types are not accepted. |
-| WorkflowTemplate, ClusterWorkflowTemplate, and CronWorkflow | No | Only `Workflow` resources are accepted. |
+| WorkflowTemplate, ClusterWorkflowTemplate, CronWorkflow, and Hera Extensions CronWorkflowTemplate | Subset | Pass these definitions directly to `run()` or `validate()`. Cron inputs are checked or run once as workflows, without scheduling. A cron `workflowTemplateRef` needs a matching local definition; inline templates cannot be combined with that reference. See [Run a cron definition once](usage.md#run-a-cron-definition-once). |
 
 ## Execution boundary
 
@@ -84,8 +84,8 @@ The phases refer to the feature phases in the [local runner PRD](../../../design
 
 | Object | Accepted fields |
 | --- | --- |
-| Workflow | `apiVersion`, `kind` (only `Workflow`), `metadata`, `spec` |
-| `metadata` | `name`, `generateName`, `namespace`, `labels`, `annotations`; the runner does not use them |
+| Normalized Workflow | `apiVersion`, `kind` (`Workflow` after loading), `metadata`, `spec` |
+| `metadata` | `name`, `generateName`, `namespace`, `labels`, `annotations`; these do not affect task execution |
 | `spec` | `entrypoint`, `arguments`, `templates`, `onExit`, `activeDeadlineSeconds` |
 | `spec.arguments.parameters[]` | `name`, `value`, `description` |
 | Template | `name`, `inputs`, `outputs`, and exactly one of `dag`, `steps`, `script`, or `container`; Script and Container templates also accept `activeDeadlineSeconds`, `timeout`, `pendingTimeout`, and `retryStrategy` |

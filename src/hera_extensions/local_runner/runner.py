@@ -20,6 +20,8 @@ from hera_extensions.local_runner import _attempts
 from hera_extensions.local_runner import _fanout
 from hera_extensions.local_runner import constructors
 from hera_extensions.local_runner import templating
+from hera_extensions.local_runner._definitions import DefinitionError
+from hera_extensions.local_runner._definitions import workflow_manifest
 from hera_extensions.local_runner._workspace import RunWorkspace
 from hera_extensions.local_runner._workspace import open_workspace
 from hera_extensions.local_runner.artifacts import ArtifactLimits
@@ -38,7 +40,6 @@ from hera_extensions.local_runner.spec import GraphTemplate
 from hera_extensions.local_runner.spec import Node
 from hera_extensions.local_runner.spec import Plan
 from hera_extensions.local_runner.spec import build_plan
-from hera_extensions.local_runner.spec import load_spec
 from hera_extensions.logging import logger
 from hera_extensions.validation import Issue
 from hera_extensions.validation import ValidationSettings
@@ -49,12 +50,19 @@ CANCELLATION_POLL_INTERVAL = 0.05
 
 
 def validate(
-    workflow: Any, *, validation: ValidationSettings | None = None, container_runtime: Literal["docker"] | None = None
+    workflow: Any,
+    *,
+    workflow_template: Any = None,
+    validation: ValidationSettings | None = None,
+    container_runtime: Literal["docker"] | None = None,
 ) -> list[Issue]:
     """Return issues from local capability, static Argo, and Kubernetes validation.
 
     Args:
-        workflow: A Hera `Workflow`, or an Argo Workflow manifest as a mapping.
+        workflow: A Hera Workflow, WorkflowTemplate, ClusterWorkflowTemplate, CronWorkflow,
+            or CronWorkflowTemplate, or the corresponding Argo manifest mapping.
+        workflow_template: The local WorkflowTemplate or ClusterWorkflowTemplate (object or mapping)
+            referenced by a CronWorkflow. No cluster lookup is performed.
         validation: Static Argo and Kubernetes validation groups to run. All groups are enabled by default.
         container_runtime: Set to `"docker"` to check the Container subset without contacting Docker.
 
@@ -62,16 +70,15 @@ def validate(
         Findings identify their source, check group, field path, and message.
         An empty list means selected checks passed and the runner supports the workflow.
     """
-    manifest = load_spec(workflow)
-    _, local_issues = build_plan(manifest, allow_containers=_allow_containers(container_runtime))
-    validation_issues = validate_static(manifest, validation)
-    return _combine_issues(local_issues, validation_issues)
+    _, issues = _plan_workflow(workflow, workflow_template, validation, container_runtime)
+    return issues
 
 
 def run(
     workflow: Any,
     arguments: Mapping[str, Any] | None = None,
     *,
+    workflow_template: Any = None,
     executor: Literal["subprocess", "in-process"] | Executor = "subprocess",
     container_runtime: Literal["docker"] | None = None,
     max_parallel: int = DEFAULT_MAX_PARALLEL,
@@ -83,12 +90,16 @@ def run(
     """Check `workflow`, run it locally, and return its result.
 
     No Argo server or Kubernetes API is contacted.
+    A CronWorkflow runs once immediately without evaluating its schedule or scheduling conditions.
     A failed task does not raise an exception; check the result's `phase`.
 
     Args:
-        workflow: A Hera `Workflow`, or an Argo Workflow manifest as a mapping.
+        workflow: A Hera Workflow, WorkflowTemplate, ClusterWorkflowTemplate, CronWorkflow,
+            or CronWorkflowTemplate, or the corresponding Argo manifest mapping.
         arguments: Workflow parameter values that override the workflow's own `arguments`.
             Values that are not strings are JSON-encoded, as Hera does.
+        workflow_template: The local WorkflowTemplate or ClusterWorkflowTemplate (object or mapping)
+            referenced by a CronWorkflow. No cluster lookup is performed.
         executor: `"subprocess"` (default) runs each task in its own host Python process.
             `"in-process"` runs tasks one at a time in this interpreter for debugging.
             An object that implements `Executor` runs tasks your own way.
@@ -112,14 +123,11 @@ def run(
         LocalRunnerError: Docker is selected for a reachable Container but is unavailable.
         CancelledError: `cancel_event` was set before the run completed.
         ValueError: Invalid parallelism, unknown executor or container runtime, or missing artifact limits.
-        TypeError: `workflow` is neither a Hera `Workflow` nor a mapping.
+        TypeError: An input is neither a supported Hera object nor a manifest mapping.
     """
     if max_parallel < 1:
         raise ValueError("max_parallel must be at least 1")
-    manifest = load_spec(workflow)
-    plan, local_issues = build_plan(manifest, allow_containers=_allow_containers(container_runtime))
-    validation_issues = validate_static(manifest, validation)
-    issues = _combine_issues(local_issues, validation_issues)
+    plan, issues = _plan_workflow(workflow, workflow_template, validation, container_runtime)
     if issues or plan is None:
         raise UnsupportedWorkflowError(issues)
     if artifact_limits is None and any(
@@ -148,6 +156,20 @@ def run(
             docker=docker,
             cancel_event=cancel_event,
         ).execute()
+
+
+def _plan_workflow(
+    workflow: Any,
+    workflow_template: Any,
+    validation: ValidationSettings | None,
+    container_runtime: Literal["docker"] | None,
+) -> tuple[Plan | None, list[Issue]]:
+    try:
+        manifest = workflow_manifest(workflow, workflow_template)
+    except DefinitionError as error:
+        return None, [error.issue]
+    plan, local_issues = build_plan(manifest, allow_containers=_allow_containers(container_runtime))
+    return plan, _combine_issues(local_issues, validate_static(manifest, validation))
 
 
 def _combine_issues(local_issues: list[Issue], validation_issues: list[Issue]) -> list[Issue]:
