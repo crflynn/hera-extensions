@@ -45,6 +45,12 @@ Test directories group cases by extension: `local_runner`, `validation`, and `he
 For example, the tests for `src/hera_extensions/local_runner/executors/base.py` are in `tests/unit/local_runner/executors/test_base.py`.
 Pytest uses `--import-mode=importlib`, so test files in different directories can have the same name.
 
+### Docker integration
+
+Run `just test-docker` with a local Linux Docker daemon to exercise the live cases in `tests/integration/local_runner/test_docker.py`.
+The tests may pull the BusyBox image if it is missing.
+The regular integration run leaves the live cases off by default; the dedicated `test-docker` job enables them on a GitHub-hosted Linux runner.
+
 ### Dependency versions
 
 `uv.lock` pins one version of each dependency, and `just test` uses those versions.
