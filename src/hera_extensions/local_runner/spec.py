@@ -320,6 +320,8 @@ class GraphTemplate(_Frozen):
     fail_fast: bool
     inputs: tuple[InputParameter, ...]
     nodes: dict[str, Node]
+    output_parameters: dict[str, tuple[str, str]] = Field(default_factory=dict)
+    """Declared output name to (local task or step, its output parameter name)."""
 
 
 class Plan(_Frozen):
@@ -517,6 +519,8 @@ class _Checker:
             root = _executable_graph(executable)
         else:
             root = self.graph(entrypoint, [])
+            if root.output_parameters:
+                self.issue(f"spec.templates[{entrypoint}].outputs", "entrypoint graph outputs are not supported")
         on_exit = None
         on_exit_name = spec.get("onExit")
         if on_exit_name is not None:
@@ -535,6 +539,10 @@ class _Checker:
                             on_exit = _executable_graph(on_exit_executable)
                     elif on_exit_kind is not None:
                         on_exit = self.graph(on_exit_name, [])
+                        if on_exit.output_parameters:
+                            self.issue(
+                                f"spec.templates[{on_exit_name}].outputs", "onExit graph outputs are not supported"
+                            )
                 finally:
                     self.allow_workflow_status = False
         executables = {name: executable for name, executable in self.executables.items() if executable is not None}
@@ -627,6 +635,7 @@ class _Checker:
             source, indexed, _ = node.name.partition("[")
             parameter_sources[source] = None if indexed or node.is_dynamic_fanout else node
         input_names = {p.name for p in inputs}
+        callees: dict[str, GraphTemplate | ScriptTemplate | ContainerTemplate] = {}
         for node in nodes.values():
             node_location = f"{location}.{'dag.tasks' if kind == 'dag' else 'steps'}[{node.name}]"
             artifact_location = step_locations.get(node.name, f"{location}.dag.tasks[{node.name.partition('[')[0]}]")
@@ -636,11 +645,10 @@ class _Checker:
             callee_kind = self.template_kind(node.template)
             if callee_kind not in _EXECUTABLE_KINDS and (node.item is not None or node.is_dynamic_fanout):
                 self.issue(node_location, "fan-out is supported only for Script or Container templates")
-            callee_inputs: tuple[InputParameter, ...] | None = None
             if callee_kind in _EXECUTABLE_KINDS:
                 executable = self.executable(node.template)
-                callee_inputs = None if executable is None else executable.inputs
                 if executable is not None:
+                    callees[node.name] = executable
                     self.check_artifact_bindings(
                         executable, node, nodes, ancestors[node.name], artifact_location, prefix
                     )
@@ -652,10 +660,12 @@ class _Checker:
                 )
                 continue
             elif callee_kind is not None:
-                callee_inputs = self.graph(node.template, stack).inputs
-            if callee_inputs is None:
-                continue
-            self.check_binding(node.template, callee_inputs, node, node_location)
+                callees[node.name] = self.graph(node.template, stack)
+
+        for node_name, callee in callees.items():
+            node = nodes[node_name]
+            node_location = f"{location}.{'dag.tasks' if kind == 'dag' else 'steps'}[{node.name}]"
+            self.check_binding(node.template, callee.inputs, node, node_location)
             for argument, value in node.arguments.items():
                 self.check_references(
                     value,
@@ -753,7 +763,7 @@ class _Checker:
                     graph_nodes=graph_nodes,
                 )
             if node.when is not None:
-                if callee_kind not in _EXECUTABLE_KINDS:
+                if isinstance(callee, GraphTemplate):
                     self.issue(
                         f"{node_location}.when", "when conditions are supported only on Script or Container tasks"
                     )
@@ -768,6 +778,11 @@ class _Checker:
                     allow_dynamic_item=node.is_dynamic_fanout,
                 )
 
+        output_parameters = (
+            self.graph_output_parameters(template["outputs"], f"{location}.outputs", parameter_sources, prefix)
+            if "outputs" in template
+            else {}
+        )
         graph = GraphTemplate(
             name=name,
             kind=cast(Literal["dag", "steps"], kind),
@@ -775,9 +790,46 @@ class _Checker:
             fail_fast=fail_fast,
             inputs=inputs,
             nodes=nodes,
+            output_parameters=output_parameters,
         )
         self.graphs[name] = graph
         return graph
+
+    def graph_output_parameters(
+        self, raw: Any, location: str, sources: dict[str, Node | None], prefix: Literal["tasks", "steps"]
+    ) -> dict[str, tuple[str, str]]:
+        declarations = self.keys(raw, {"parameters"}, location).get("parameters", [])
+        if not isinstance(declarations, list):
+            self.issue(f"{location}.parameters", "expected a list of output parameter declarations")
+            return {}
+        result: dict[str, tuple[str, str]] = {}
+        names: set[str] = set()
+        for index, raw_declaration in enumerate(declarations):
+            item = f"{location}.parameters[{index}]"
+            declaration = self.keys(raw_declaration, _OUTPUT_PARAMETER_KEYS, item)
+            name = declaration.get("name")
+            if not isinstance(name, str) or not re.fullmatch(templating.PARAMETER_NAME, name):
+                self.issue(f"{item}.name", "expected a valid output parameter name")
+                continue
+            if name in names:
+                self.issue(f"{item}.name", f"duplicate output parameter name {name!r}")
+                continue
+            names.add(name)
+            if "description" in declaration and not isinstance(declaration["description"], str):
+                self.issue(f"{item}.description", "expected a string")
+            value = self.keys(declaration.get("valueFrom", {}), {"parameter"}, f"{item}.valueFrom").get("parameter")
+            tag = value.strip() if isinstance(value, str) else ""
+            reference = templating.classify(tag[2:-2].strip()) if tag.startswith("{{") and tag.endswith("}}") else None
+            source_location = f"{item}.valueFrom.parameter"
+            if reference is None or len(reference) != 4 or reference[0] != prefix:
+                self.issue(
+                    source_location,
+                    f"expected an exact {{{{{prefix}.<name>.outputs.parameters.<name>}}}} reference",
+                )
+                continue
+            self.check_output_parameter_reference(reference[1], reference[3], sources, None, source_location, prefix)
+            result[name] = (reference[1], reference[3])
+        return result
 
     def workflow_parameters(self, arguments: Any) -> dict[str, str | None]:
         arguments = self.keys(arguments, _ARGUMENTS_KEYS, "spec.arguments")
@@ -809,9 +861,9 @@ class _Checker:
             self.issue(f"{location}.{types[0]}", f"{types[0]} templates are not supported by the local runner")
         else:
             kind = cast(_TemplateKind, types[0])
-            allowed = _TEMPLATE_KEYS | {kind} | ({"failFast"} if kind == "dag" else set())
+            allowed = _TEMPLATE_KEYS | {kind, "outputs"} | ({"failFast"} if kind == "dag" else set())
             if kind in _EXECUTABLE_KINDS:
-                allowed.update(("retryStrategy", "outputs"))
+                allowed.add("retryStrategy")
             self.keys(template, allowed, location)
         self.kinds[name] = kind
         return kind
@@ -1570,8 +1622,7 @@ class _Checker:
                 elif kind[1] in graph_nodes:
                     self.issue(
                         location,
-                        f"{{{{{reference}}}}} refers to a DAG or Steps template, which has no outputs.result;"
-                        " graph output parameter forwarding is not supported",
+                        f"{{{{{reference}}}}} refers to a DAG or Steps template, which has no outputs.result",
                     )
                 elif kind[1] not in results:
                     self.issue(
@@ -1588,12 +1639,21 @@ class _Checker:
                     )
 
     def check_output_parameter_reference(
-        self, source: str, name: str, sources: dict[str, Node | None], results: set[str], location: str, prefix: str
+        self,
+        source: str,
+        name: str,
+        sources: dict[str, Node | None],
+        results: set[str] | None,
+        location: str,
+        prefix: str,
     ) -> None:
         producer_node = sources.get(source)
         if source in sources and producer_node is None:
             self.issue(location, f"named output parameters from fan-out source {source!r} are not supported")
-        elif source not in results or producer_node is None:
+        elif results is None and producer_node is None:
+            kind = "task" if prefix == "tasks" else "step"
+            self.issue(location, f"output parameter source {source!r} must be a {kind} in this template")
+        elif producer_node is None or (results is not None and source not in results):
             message = (
                 "output parameter source must be an ancestor DAG task"
                 if prefix == "tasks"
@@ -1601,12 +1661,19 @@ class _Checker:
             )
             self.issue(location, message)
         else:
-            producer = (
-                self.executable(producer_node.template)
-                if self.template_kind(producer_node.template) in _EXECUTABLE_KINDS
-                else None
-            )
-            if producer is None or not any(parameter.name == name for parameter in producer.output_parameters):
+            graph = self.graphs.get(producer_node.template)
+            if graph is not None:
+                declared = name in graph.output_parameters
+            else:
+                producer = (
+                    self.executable(producer_node.template)
+                    if self.template_kind(producer_node.template) in _EXECUTABLE_KINDS
+                    else None
+                )
+                declared = producer is not None and any(
+                    parameter.name == name for parameter in producer.output_parameters
+                )
+            if not declared:
                 self.issue(location, f"{source!r} has no declared output parameter {name!r}")
 
 

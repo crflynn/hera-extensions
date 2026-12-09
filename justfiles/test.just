@@ -9,9 +9,11 @@ test-unit: sync
 test-integration: sync
     uv run --group dev pytest tests/integration
 
-# Run the Docker integration file against a local Linux Docker daemon.
+# Run the live integration cases against a local Linux Docker daemon.
 test-docker: sync
-    HERA_EXTENSIONS_TEST_DOCKER=1 uv run --group dev pytest tests/integration/local_runner/test_docker.py
+    HERA_EXTENSIONS_TEST_DOCKER=1 uv run --group dev pytest \
+        tests/integration/local_runner/test_docker.py \
+        tests/integration/local_runner/test_graph_output_parameters.py::test_nested_graph_can_forward_named_container_outputs
 
 # Check code style and common errors.
 lint: sync

@@ -71,7 +71,10 @@ def plan_issues(workflow) -> list[Issue]:
 
 def test_every_fixture_workflow_is_classified():
     modules = {module.name for module in pkgutil.iter_modules(workflows.__path__)}
-    classified = {module.__name__.rsplit(".", 1)[-1] for module in workflows.SUPPORTED + workflows.UNSUPPORTED}
+    classified = {
+        module.__name__.rsplit(".", 1)[-1]
+        for module in workflows.SUPPORTED + workflows.DOCKER_SUPPORTED + workflows.UNSUPPORTED
+    }
 
     assert modules == classified
 
@@ -79,6 +82,13 @@ def test_every_fixture_workflow_is_classified():
 @pytest.mark.parametrize("fixture", workflows.SUPPORTED, ids=lambda module: module.__name__.rsplit(".", 1)[-1])
 def test_supported_workflows_have_no_issues(fixture):
     assert plan_issues(fixture.workflow) == []
+
+
+@pytest.mark.parametrize("fixture", workflows.DOCKER_SUPPORTED, ids=lambda module: module.__name__.rsplit(".", 1)[-1])
+def test_docker_workflows_require_runtime_opt_in(fixture):
+    manifest = load_spec(fixture.workflow)
+    assert validate(manifest)
+    assert validate(manifest, container_runtime="docker") == []
 
 
 def test_script_active_deadline_seconds_is_in_plan():
