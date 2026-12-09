@@ -45,7 +45,7 @@ This page describes the runner's local behavior, not proof that a workflow behav
 | Volumes | No | Kubernetes volumes are not reproduced locally. |
 | Container templates | Subset | **Supported:** A literal image, explicit command, and supported arguments with `container_runtime="docker"`.<br>**Unsupported:** Environment overrides, custom working directories, extra mounts, and Kubernetes-specific container fields. See [Run container tasks with Docker](usage.md#run-container-tasks-with-docker). |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | No | These template types are not accepted. |
-| WorkflowTemplate, ClusterWorkflowTemplate, and CronWorkflow | No | Only `Workflow` resources are accepted. |
+| WorkflowTemplate, ClusterWorkflowTemplate, CronWorkflow, and CronWorkflowTemplate | Subset | `instantiate()` creates a single Workflow manifest from a template or cron definition. A `workflowTemplateRef` must resolve to a matching locally supplied template. Schedules and cluster lookup are not run. |
 
 ## Execution boundary
 

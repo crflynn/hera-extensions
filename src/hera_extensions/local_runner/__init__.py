@@ -7,6 +7,7 @@ from hera_extensions.local_runner.exceptions import UnsupportedWorkflowError
 from hera_extensions.local_runner.exceptions import WorkflowArgumentError
 from hera_extensions.local_runner.executors import InProcessExecutor
 from hera_extensions.local_runner.executors import SubprocessExecutor
+from hera_extensions.local_runner.instantiate import instantiate
 from hera_extensions.local_runner.results import Phase
 from hera_extensions.local_runner.results import TaskResult
 from hera_extensions.local_runner.results import WorkflowResult
@@ -24,6 +25,7 @@ __all__ = [
     "UnsupportedWorkflowError",
     "WorkflowArgumentError",
     "WorkflowResult",
+    "instantiate",
     "run",
     "validate",
 ]

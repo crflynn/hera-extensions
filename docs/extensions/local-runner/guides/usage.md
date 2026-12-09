@@ -11,6 +11,21 @@ from hera_extensions.local_runner import run
 result = run(workflow)
 ```
 
+## Instantiate templates and cron definitions
+
+`instantiate()` converts a Hera template or cron definition into a Workflow manifest for one local run.
+Pass that manifest to `run()`; the helper does not contact Argo or Kubernetes.
+
+```python
+from hera_extensions.local_runner import instantiate, run
+
+local_workflow = instantiate(workflow_template, name="local-run")
+result = run(local_workflow, arguments={"message": "hello"})
+```
+
+For a `CronWorkflow` with `workflowTemplateRef`, pass the matching local template with `workflow_template=`.
+`instantiate()` does not look up templates in a cluster or run the schedule.
+
 `run()` returns a `WorkflowResult` when the workflow finishes, whether it succeeds or fails.
 It does not contact an Argo server or the Kubernetes API.
 
