@@ -8,7 +8,8 @@ The supported descriptors are `@yearly`, `@annually`, `@monthly`, `@weekly`, `@d
 
 `Every` builds an `@every` descriptor from a positive Go-style duration.
 For example, `Every("1h30m")` returns the string `@every 1h30m`.
-The validator intentionally accepts only positive `@every` durations.
+Each component becomes a whole number of nanoseconds before the components are added.
+The validator rejects a duration that converts to zero or exceeds Go's signed duration limit.
 
 `NEVER` is the impossible schedule `0 0 31 2 *`.
 
