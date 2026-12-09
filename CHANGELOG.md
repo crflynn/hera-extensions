@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.1.0](https://github.com/crflynn/hera-extensions/compare/v1.0.0...v1.1.0) (2026-12-09)
+
+
+### Features
+
+* **local-runner:** add opt-in Docker execution ([#18](https://github.com/crflynn/hera-extensions/issues/18)) ([ba0c0fd](https://github.com/crflynn/hera-extensions/commit/ba0c0fde3fc2f040f6a479d9b9cdca4e3d3e96a3))
+* **local-runner:** pass local files and directories as artifacts ([#16](https://github.com/crflynn/hera-extensions/issues/16)) ([878b46b](https://github.com/crflynn/hera-extensions/commit/878b46bf7b8a15c0aba2b4624b58e33d67520f53))
+* **local-runner:** pass named Script output parameters ([#17](https://github.com/crflynn/hera-extensions/issues/17)) ([5621137](https://github.com/crflynn/hera-extensions/commit/56211377b92900261361c347dea886fbf6e90d70))
+
+
+### Bug Fixes
+
+* **release:** sync uv.lock during version bumps ([#23](https://github.com/crflynn/hera-extensions/issues/23)) ([7a7a02f](https://github.com/crflynn/hera-extensions/commit/7a7a02fca8f8ef0bda67f7695a6b5f3ecdb0b94a))
+* **settings:** require actual CI check contexts ([#10](https://github.com/crflynn/hera-extensions/issues/10)) ([0816429](https://github.com/crflynn/hera-extensions/commit/081642981d1b7938ec1d7704e7a8989620e0be27))
+
 ## [1.0.0](https://github.com/crflynn/hera-extensions/compare/v0.1.0...v1.0.0) (2026-12-08)
 
 
