@@ -204,12 +204,17 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d0/00/44e7fd32125ce46c792a97492e8e6e180eb0eca4cbe9a1aff175b2f4b259/hera-7.2.0-py3-none-any.whl", hash = "sha256:9bd64252f2295938b230c28d2cc26e6ba04f49eb9a67b6d3d075667cde24ee91", size = 357991, upload-time = "2026-11-04T12:27:33.013Z" },
 ]
 
+[package.optional-dependencies]
+yaml = [
+    { name = "pyyaml" },
+]
+
 [[package]]
 name = "hera-extensions"
 version = "1.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "hera" },
+    { name = "hera", extra = ["yaml"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
 ]
@@ -226,7 +231,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "hera", specifier = ">=7.2.0,<8" },
+    { name = "hera", extras = ["yaml"], specifier = ">=7.2.0,<8" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pydantic-settings", specifier = ">=2.6" },
 ]
