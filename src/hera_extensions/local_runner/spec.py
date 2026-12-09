@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import unicodedata
 from collections.abc import Mapping
 from typing import Any
 from typing import Literal
@@ -18,6 +19,7 @@ from typing import cast
 
 from pydantic import BaseModel
 from pydantic import ConfigDict
+from pydantic import Field
 
 from hera_extensions.local_runner import _fanout
 from hera_extensions.local_runner import constructors
@@ -78,6 +80,13 @@ _TASK_KEYS = {
 }
 _STEP_KEYS = {"name", "template", "arguments", "when", "withItems", "withParam", "withSequence", "continueOn"}
 _ARGUMENTS_KEYS = {"parameters"}
+_ARTIFACT_DECLARATION_KEYS = {"name", "path"}
+_ARTIFACT_ARGUMENT_KEYS = {"name", "from"}
+_FANOUT_FIELDS = ("withItems", "withParam", "withSequence")
+_ARTIFACT_REFERENCE = re.compile(
+    r"\{\{(tasks|steps)\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.artifacts\.([A-Za-z0-9][A-Za-z0-9_-]*)\}\}"
+)
+_WINDOWS_DEVICE_NAME = re.compile(r"con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]", re.IGNORECASE)
 _ARGUMENT_PARAMETER_KEYS = {"name", "value", "description"}
 _TASK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _WHEN = re.compile(
@@ -154,6 +163,23 @@ def _template_timeout_seconds(value: Any) -> float | None:
     return seconds if seconds is not None and seconds > 0 else None
 
 
+def _artifact_path_parts(value: str) -> tuple[str, ...] | None:
+    """Return portable comparison components for a normalized relative path."""
+    if unicodedata.normalize("NFC", value) != value:
+        return None
+    parts = value.split("/")
+    for part in parts:
+        if (
+            not part
+            or part != part.strip()
+            or part.endswith(".")
+            or any(char in '\\:<>"|?*{}' or unicodedata.category(char).startswith("C") for char in part)
+            or _WINDOWS_DEVICE_NAME.fullmatch(part.partition(".")[0].rstrip())
+        ):
+            return None
+    return tuple(unicodedata.normalize("NFC", part.casefold()) for part in parts)
+
+
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -161,6 +187,16 @@ class _Frozen(BaseModel):
 class InputParameter(_Frozen):
     name: str
     default: str | None
+
+
+class ArtifactSpec(_Frozen):
+    name: str
+    path: str
+
+
+class ArtifactReference(_Frozen):
+    task: str
+    artifact: str
 
 
 class RetryBackoff(_Frozen):
@@ -175,6 +211,8 @@ class ScriptTemplate(_Frozen):
     image: str | None
     source: str
     inputs: tuple[InputParameter, ...]
+    input_artifacts: tuple[ArtifactSpec, ...] = ()
+    output_artifacts: tuple[ArtifactSpec, ...] = ()
     active_deadline_seconds: int | None = None
     timeout_seconds: float | None = None
     pending_timeout_seconds: float | None = None
@@ -208,6 +246,7 @@ class Node(_Frozen):
     template: str
     arguments: dict[str, str]
     dependencies: frozenset[str]
+    artifact_arguments: dict[str, ArtifactReference] = Field(default_factory=dict)
     continue_on_failed: bool = False
     continue_on_error: bool = False
     depends: tuple[DependsToken, ...] | None = None
@@ -442,6 +481,7 @@ class _Checker:
             script = self.script(entrypoint)
             if script is None:
                 return None
+            self.check_unbound_script(script)
             root = _script_graph(entrypoint, script)
         else:
             root = self.graph(entrypoint, [])
@@ -459,6 +499,7 @@ class _Checker:
                     if on_exit_kind == "script":
                         on_exit_script = self.script(on_exit_name)
                         if on_exit_script is not None:
+                            self.check_unbound_script(on_exit_script)
                             on_exit = _script_graph(on_exit_name, on_exit_script)
                     elif on_exit_kind is not None:
                         on_exit = self.graph(on_exit_name, [])
@@ -497,8 +538,10 @@ class _Checker:
                 f"{location}.pendingTimeout",
                 "pendingTimeout is supported only on script templates",
             )
-        inputs = self.inputs(template, location)
+        raw_inputs = self.keys(template.get("inputs", {}), _INPUTS_KEYS, f"{location}.inputs")
+        inputs = self.inputs(raw_inputs, location)
         stack = [*stack, name]
+        step_locations: dict[str, str] = {}
         if kind == "dag":
             dag = self.keys(template["dag"], _DAG_KEYS, f"{location}.dag")
             # Hera writes failFast both on the DAG and on the template; the two must agree.
@@ -514,7 +557,7 @@ class _Checker:
             # A Steps template runs every step in a group, then stops after a group with a failure.
             # Fail-fast off plus "each step depends on the whole previous group" gives that behavior.
             fail_fast = False
-            nodes = self.step_nodes(template["steps"], f"{location}.steps")
+            nodes = self.step_nodes(template["steps"], f"{location}.steps", step_locations)
             prefix = "steps"
 
         has_cycle = self.check_cycles(nodes, location)
@@ -523,6 +566,7 @@ class _Checker:
         input_names = {p.name for p in inputs}
         for node in nodes.values():
             node_location = f"{location}.{'dag.tasks' if kind == 'dag' else 'steps'}[{node.name}]"
+            artifact_location = step_locations.get(node.name, f"{location}.dag.tasks[{node.name.partition('[')[0]}]")
             if node.template not in self.templates:
                 self.issue(f"{node_location}.template", f"template {node.template!r} does not exist")
                 continue
@@ -533,6 +577,8 @@ class _Checker:
             if callee_kind == "script":
                 script = self.script(node.template)
                 callee_inputs = None if script is None else script.inputs
+                if script is not None:
+                    self.check_artifact_bindings(script, node, nodes, ancestors[node.name], artifact_location, prefix)
             elif callee_kind is not None and node.template in stack:
                 cycle = " -> ".join([*stack[stack.index(node.template) :], node.template])
                 self.issue(
@@ -697,13 +743,12 @@ class _Checker:
             kind = cast(Literal["dag", "steps", "script"], types[0])
             allowed = _TEMPLATE_KEYS | {kind} | ({"failFast"} if kind == "dag" else set())
             if kind == "script":
-                allowed.add("retryStrategy")
+                allowed.update(("retryStrategy", "outputs"))
             self.keys(template, allowed, location)
         self.kinds[name] = kind
         return kind
 
-    def inputs(self, template: dict[str, Any], location: str) -> tuple[InputParameter, ...]:
-        inputs = self.keys(template.get("inputs", {}), _INPUTS_KEYS, f"{location}.inputs")
+    def inputs(self, inputs: dict[str, Any], location: str) -> tuple[InputParameter, ...]:
         result: list[InputParameter] = []
         for index, parameter in enumerate(inputs.get("parameters", [])):
             parameter_location = f"{location}.inputs.parameters[{index}]"
@@ -717,6 +762,72 @@ class _Checker:
             default = parameter.get("default")
             result.append(InputParameter(name=name, default=None if default is None else _as_string(default)))
         return tuple(result)
+
+    def artifact_specs(
+        self,
+        value: Any,
+        location: str,
+        paths: dict[tuple[str, ...], str],
+    ) -> tuple[ArtifactSpec, ...]:
+        if not isinstance(value, list):
+            self.issue(location, "expected a list of artifact declarations")
+            return ()
+        result: list[ArtifactSpec] = []
+        names: set[str] = set()
+        for index, declaration in enumerate(value):
+            item_location = f"{location}[{index}]"
+            previous_issue_count = len(self.issues)
+            declaration = self.keys(declaration, _ARTIFACT_DECLARATION_KEYS, item_location)
+            name = declaration.get("name")
+            if not isinstance(name, str) or not _TASK_NAME.fullmatch(name):
+                self.issue(f"{item_location}.name", "expected an artifact name containing letters, digits, _ or -")
+            elif name in names:
+                self.issue(f"{item_location}.name", f"duplicate artifact name {name!r}")
+            else:
+                names.add(name)
+            path = declaration.get("path")
+            if not isinstance(path, str) or (parts := _artifact_path_parts(path)) is None:
+                self.issue(f"{item_location}.path", "expected a portable normalized relative POSIX artifact path")
+                continue
+            if parts[0] in {"script.py", "inputs.json"}:
+                self.issue(f"{item_location}.path", "path overlaps a local runner execution file")
+                continue
+            for other, other_path in paths.items():
+                common = min(len(parts), len(other))
+                if parts[:common] == other[:common]:
+                    self.issue(f"{item_location}.path", f"artifact path overlaps {other_path!r}")
+                    break
+            paths[parts] = path
+            if isinstance(name, str) and len(self.issues) == previous_issue_count:
+                result.append(ArtifactSpec(name=name, path=path))
+        return tuple(result)
+
+    def script_artifacts(
+        self, template: dict[str, Any], raw_inputs: dict[str, Any], location: str
+    ) -> tuple[tuple[ArtifactSpec, ...], tuple[ArtifactSpec, ...]]:
+        paths: dict[tuple[str, ...], str] = {}
+        inputs = self.artifact_specs(raw_inputs.get("artifacts", []), f"{location}.inputs.artifacts", paths)
+        outputs_location = f"{location}.outputs"
+        raw_outputs = template.get("outputs", {})
+        outputs = self.keys(raw_outputs, {"artifacts", "parameters"}, outputs_location)
+        artifacts = self.artifact_specs(outputs.get("artifacts", []), f"{outputs_location}.artifacts", paths)
+        if "parameters" in outputs or ("outputs" in template and isinstance(raw_outputs, Mapping) and not outputs):
+            self.issue(
+                f"{outputs_location}.parameters" if artifacts else outputs_location,
+                "only script artifact declarations are supported in outputs",
+            )
+        return inputs, artifacts
+
+    def check_unbound_script(self, script: ScriptTemplate) -> None:
+        if script.output_artifacts and (
+            not _TASK_NAME.fullmatch(script.name) or _artifact_path_parts(script.name) is None
+        ):
+            self.issue(f"spec.templates[{script.name}].name", "expected a portable standalone task directory name")
+        for item in script.input_artifacts:
+            self.issue(
+                f"spec.templates[{script.name}].inputs.artifacts[{item.name}]",
+                "a script entrypoint or onExit template cannot bind input artifacts",
+            )
 
     def script(self, name: str) -> ScriptTemplate | None:
         """Check the script template `name` once and return it, or `None` if it cannot run."""
@@ -795,7 +906,9 @@ class _Checker:
                         max_duration_seconds=max_duration,
                     )
         script = self.keys(template["script"], _SCRIPT_KEYS, f"{location}.script")
-        inputs = self.inputs(template, location)
+        raw_inputs = self.keys(template.get("inputs", {}), _INPUTS_KEYS | {"artifacts"}, f"{location}.inputs")
+        inputs = self.inputs(raw_inputs, location)
+        input_artifacts, output_artifacts = self.script_artifacts(template, raw_inputs, location)
         command = script.get("command", ["python"])
         if command not in _PYTHON_COMMANDS:
             self.issue(f"{location}.script.command", f"only Python scripts can run locally, got command {command!r}")
@@ -809,6 +922,8 @@ class _Checker:
                 script,
                 source,
                 inputs,
+                input_artifacts,
+                output_artifacts,
                 active_deadline_seconds,
                 timeout_seconds,
                 retry_limit,
@@ -839,6 +954,8 @@ class _Checker:
             image=script.get("image"),
             source=source,
             inputs=inputs,
+            input_artifacts=input_artifacts,
+            output_artifacts=output_artifacts,
             active_deadline_seconds=active_deadline_seconds,
             timeout_seconds=timeout_seconds,
             pending_timeout_seconds=pending_timeout_seconds,
@@ -853,6 +970,8 @@ class _Checker:
         script: dict[str, Any],
         source: str,
         inputs: tuple[InputParameter, ...],
+        input_artifacts: tuple[ArtifactSpec, ...],
+        output_artifacts: tuple[ArtifactSpec, ...],
         active_deadline_seconds: int | None,
         timeout_seconds: float | None,
         retry_limit: int,
@@ -878,6 +997,8 @@ class _Checker:
             image=script.get("image"),
             source=source,
             inputs=inputs,
+            input_artifacts=input_artifacts,
+            output_artifacts=output_artifacts,
             entrypoint=entrypoint,
             active_deadline_seconds=active_deadline_seconds,
             timeout_seconds=timeout_seconds,
@@ -887,8 +1008,12 @@ class _Checker:
             retry_policy=retry_policy,
         )
 
-    def arguments(self, value: Any, location: str) -> dict[str, str]:
-        arguments = self.keys(value, _ARGUMENTS_KEYS, location)
+    def arguments(
+        self, value: Any, location: str, prefix: Literal["tasks", "steps"], template: str
+    ) -> tuple[dict[str, str], dict[str, ArtifactReference]]:
+        arguments = self.keys(value, _ARGUMENTS_KEYS | {"artifacts"}, location)
+        if "artifacts" in arguments and self.template_kind(template) in {"dag", "steps"}:
+            self.issue(f"{location}.artifacts", "artifact arguments require a script template")
         result: dict[str, str] = {}
         for index, parameter in enumerate(arguments.get("parameters", [])):
             parameter_location = f"{location}.parameters[{index}]"
@@ -901,7 +1026,53 @@ class _Checker:
                 self.issue(parameter_location, "argument has no value")
                 continue
             result[name] = _as_string(parameter["value"])
+        return result, self.artifact_arguments(arguments.get("artifacts", []), f"{location}.artifacts", prefix)
+
+    def artifact_arguments(
+        self, value: Any, location: str, prefix: Literal["tasks", "steps"]
+    ) -> dict[str, ArtifactReference]:
+        if not isinstance(value, list):
+            self.issue(location, "expected a list of artifact arguments")
+            return {}
+        result: dict[str, ArtifactReference] = {}
+        names: set[str] = set()
+        for index, argument in enumerate(value):
+            item_location = f"{location}[{index}]"
+            argument = self.keys(argument, _ARTIFACT_ARGUMENT_KEYS, item_location)
+            name = argument.get("name")
+            if not isinstance(name, str) or not _TASK_NAME.fullmatch(name):
+                self.issue(f"{item_location}.name", "expected an artifact name containing letters, digits, _ or -")
+                continue
+            if name in names:
+                self.issue(f"{item_location}.name", f"duplicate artifact argument {name!r}")
+                continue
+            names.add(name)
+            source = argument.get("from")
+            match = _ARTIFACT_REFERENCE.fullmatch(source) if isinstance(source, str) else None
+            if match is None or match[1] != prefix:
+                self.issue(
+                    f"{item_location}.from",
+                    f"expected an exact {{{{{prefix}.<name>.outputs.artifacts.<name>}}}} reference",
+                )
+                continue
+            result[name] = ArtifactReference(task=match[2], artifact=match[3])
         return result
+
+    def check_artifact_fanout(self, raw: dict[str, Any], location: str) -> None:
+        field = next((field for field in _FANOUT_FIELDS if field in raw), None)
+        if field is None:
+            return
+        arguments = raw.get("arguments")
+        template = raw.get("template")
+        has_artifacts = isinstance(arguments, Mapping) and "artifacts" in arguments and arguments["artifacts"] != []
+        if not has_artifacts and isinstance(template, str):
+            callee = self.templates.get(template, {})
+            has_artifacts = any(
+                isinstance(fields, Mapping) and "artifacts" in fields and fields["artifacts"] != []
+                for fields in (callee.get("inputs"), callee.get("outputs"))
+            )
+        if has_artifacts:
+            self.issue(f"{location}.{field}", "fan-out tasks and steps cannot consume or produce artifacts")
 
     def continue_on(self, value: Any, location: str) -> tuple[bool, bool]:
         fields = self.keys(value, _CONTINUE_ON_KEYS, location)
@@ -935,6 +1106,7 @@ class _Checker:
         dynamic_fanouts: dict[str, _fanout.DynamicFields] = {}
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
+            self.check_artifact_fanout(task, task_location)
             fanout = _fanout.normalize_fanout(task, prefix="tasks", location=task_location, issue=self.issue)
             if fanout is None:
                 continue
@@ -954,6 +1126,10 @@ class _Checker:
         dynamic_fanout_names = set(dynamic_fanouts)
         for name, task in raw.items():
             task_location = f"{location}.tasks[{name}]"
+            template = str(task.get("template"))
+            arguments, artifact_arguments = self.arguments(
+                task.get("arguments", {}), f"{task_location}.arguments", "tasks", template
+            )
             continue_on_failed, continue_on_error = self.continue_on(
                 task.get("continueOn", {}), f"{task_location}.continueOn"
             )
@@ -1018,8 +1194,9 @@ class _Checker:
             for expanded_name, item in expanded:
                 nodes[expanded_name] = Node(
                     name=expanded_name,
-                    template=str(task.get("template")),
-                    arguments=self.arguments(task.get("arguments", {}), f"{task_location}.arguments"),
+                    template=template,
+                    arguments=arguments,
+                    artifact_arguments=artifact_arguments,
                     dependencies=frozenset(dependencies),
                     when=when,
                     depends=depends,
@@ -1030,7 +1207,7 @@ class _Checker:
                 )
         return nodes
 
-    def step_nodes(self, groups: Any, location: str) -> dict[str, Node]:
+    def step_nodes(self, groups: Any, location: str, node_locations: dict[str, str]) -> dict[str, Node]:
         nodes: dict[str, Node] = {}
         previous: frozenset[str] = frozenset()
         seen_names: set[str] = set()
@@ -1047,7 +1224,11 @@ class _Checker:
                     self.issue(step_location, f"duplicate step name {name!r}")
                     continue
                 seen_names.add(name)
-                arguments = self.arguments(step.get("arguments", {}), f"{step_location}.arguments")
+                template = str(step.get("template"))
+                arguments, artifact_arguments = self.arguments(
+                    step.get("arguments", {}), f"{step_location}.arguments", "steps", template
+                )
+                self.check_artifact_fanout(step, step_location)
                 continue_on_failed, continue_on_error = self.continue_on(
                     step.get("continueOn", {}), f"{step_location}.continueOn"
                 )
@@ -1075,10 +1256,12 @@ class _Checker:
                     else [(name, None)]
                 )
                 for expanded_name, item in expanded:
+                    node_locations[expanded_name] = step_location
                     nodes[expanded_name] = Node(
                         name=expanded_name,
-                        template=str(step.get("template")),
+                        template=template,
                         arguments=arguments,
+                        artifact_arguments=artifact_arguments,
                         dependencies=previous,
                         continue_on_failed=continue_on_failed,
                         continue_on_error=continue_on_error,
@@ -1121,6 +1304,44 @@ class _Checker:
         for parameter in inputs:
             if parameter.default is None and parameter.name not in node.arguments:
                 self.issue(location, f"missing argument for required input {parameter.name!r}")
+
+    def check_artifact_bindings(
+        self,
+        script: ScriptTemplate,
+        node: Node,
+        nodes: dict[str, Node],
+        ancestors: set[str],
+        location: str,
+        prefix: Literal["tasks", "steps"],
+    ) -> None:
+        arguments_location = f"{location}.arguments.artifacts"
+        declared = {item.name for item in script.input_artifacts}
+        for item in script.input_artifacts:
+            if item.name not in node.artifact_arguments:
+                self.issue(f"{arguments_location}[{item.name}]", f"missing binding for input artifact {item.name!r}")
+        for name, reference in node.artifact_arguments.items():
+            binding_location = f"{arguments_location}[{name}]"
+            if name not in declared:
+                self.issue(binding_location, f"template {script.name!r} has no input artifact {name!r}")
+            if reference.task not in ancestors:
+                message = (
+                    "artifact source must be an ancestor DAG task"
+                    if prefix == "tasks"
+                    else "artifact source must be a step in an earlier group"
+                )
+                self.issue(f"{binding_location}.from", message)
+                continue
+            producer = nodes[reference.task]
+            producer_script = (
+                self.script(producer.template) if self.template_kind(producer.template) == "script" else None
+            )
+            if producer_script is None or not any(
+                item.name == reference.artifact for item in producer_script.output_artifacts
+            ):
+                self.issue(
+                    f"{binding_location}.from",
+                    f"{reference.task!r} has no declared script output artifact {reference.artifact!r}",
+                )
 
     def check_references(
         self,

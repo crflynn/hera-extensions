@@ -106,7 +106,7 @@ A task has one of five terminal phases:
 | --- | --- |
 | `Succeeded` | The task's script exited with code 0. |
 | `Failed` | The task's script exited with a code other than 0. |
-| `Error` | The runner could not start the task. `message` holds the cause. |
+| `Error` | The runner could not execute the task or collect its declared artifacts. `message` holds the cause. |
 | `Skipped` | Its supported `when` condition did not match, so the task did not run. |
 | `Omitted` | Its `depends` condition did not match, a dependency did not succeed, or another task failed and the DAG is fail-fast. `message` holds the reason. |
 
@@ -167,6 +167,49 @@ The directories of a nested template's tasks are inside the directory of the tas
 Each task directory holds the `script.py` that ran and is the task's working directory, so files that a task writes with relative paths stay there.
 For a runner-constructor script, the directory also holds `inputs.json`, the input parameters that the task received.
 
+## Pass files between tasks
+
+A Script can declare file or directory artifacts in `outputs.artifacts` and a later Script can declare them in `inputs.artifacts`.
+Each declaration uses `name` and `path`.
+The path is relative to that Script's task directory; absolute paths, traversal, symlinks, overlapping paths, and paths under `script.py` or `inputs.json` are not accepted.
+
+On the consuming task or step, set `arguments.artifacts` to bind each input name to a producer's output:
+
+```yaml
+arguments:
+  artifacts:
+    - name: report
+      from: "{{tasks.build.outputs.artifacts.report}}"
+```
+
+For a DAG, the producer must be an existing dependency or ancestor in the same DAG.
+For Steps, use `{{steps.build.outputs.artifacts.report}}` and put the producer in an earlier group.
+The runner does not change dependency conditions, and a consumer that is otherwise eligible fails with `Error` if its producer did not succeed.
+Artifact bindings on fan-out tasks or between graph scopes are not supported.
+
+Set limits explicitly when running a workflow that uses artifacts:
+
+```python
+from hera_extensions.local_runner import ArtifactLimits, run
+
+limits = ArtifactLimits(
+    max_artifacts=8,
+    max_artifact_bytes=10_000_000,
+    max_total_bytes=40_000_000,
+)
+result = run(workflow, artifact_limits=limits, workdir="runs")
+```
+
+The limits apply to published snapshots and input copies together, not to files that scripts write themselves.
+If a Script succeeds, the runner snapshots its declared outputs, then gives each consumer a private writable copy.
+If an output is missing or cannot be copied, the producer is `Error` and publishes none of its outputs.
+Before a retry, the runner clears only the declared output paths so a new attempt cannot publish stale output.
+
+`result.tasks["build"].output_artifacts` lists the published outputs and their sizes in bytes.
+With `workdir`, each record's `path` points to the retained snapshot.
+Without `workdir`, handoff still works, but the workspace is deleted and `path` is `None`.
+Artifact data is not included in results or written to runner logs.
+
 ## Logging
 
 The runner logs task progress to the package-level `hera_extensions` logger at INFO level.
@@ -178,7 +221,7 @@ The library does not configure logging; call `hera_extensions.logging.configure_
 | --- | --- |
 | `UnsupportedWorkflowError` | The workflow uses an unsupported feature or is invalid. No task has run. |
 | `WorkflowArgumentError` | A workflow argument is unknown or a parameter has no value. No task has run. |
-| `ValueError` | `max_parallel` is less than 1, or the executor name is unknown. |
+| `ValueError` | `max_parallel` is less than 1, the executor name is unknown, or the workflow uses local artifacts without `artifact_limits`. |
 | `TypeError` | The workflow is neither a Hera `Workflow` nor a mapping. |
 
 `UnsupportedWorkflowError` and `WorkflowArgumentError` are subclasses of `LocalRunnerError`.

@@ -9,6 +9,8 @@ from pydantic import BaseModel
 from pydantic import ConfigDict
 from pydantic import Field
 
+from hera_extensions.local_runner.artifacts import ArtifactResult
+
 
 class Phase(StrEnum):
     """Terminal phase of a task or workflow, named after the matching Argo phases."""
@@ -51,6 +53,9 @@ class TaskResult(BaseModel):
 
     inputs: dict[str, str] = Field(default_factory=dict)
     """Input values after substitution and defaults."""
+
+    output_artifacts: tuple[ArtifactResult, ...] = ()
+    """Snapshots published after successful execution, in declaration order."""
 
     result: str | None = None
     """The task's `outputs.result`: stdout without the trailing newline. `None` unless the task succeeded."""

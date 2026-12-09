@@ -7,3 +7,5 @@
 ::: hera_extensions.local_runner.TaskResult
 
 ::: hera_extensions.local_runner.Phase
+
+::: hera_extensions.local_runner.ArtifactResult

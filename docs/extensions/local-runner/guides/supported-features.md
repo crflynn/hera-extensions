@@ -41,7 +41,8 @@ This page describes the runner's local behavior, not proof that a workflow behav
 | Workflow `activeDeadlineSeconds` | Subset | **Supported:** Positive integer; bounds entrypoint scripts only. `SubprocessExecutor` uses the shorter remaining workflow deadline or Script template `activeDeadlineSeconds`/`timeout`; onExit handlers ignore the workflow deadline but keep their own template deadlines.<br>**Unsupported:** A zero workflow deadline (Argo uses zero to terminate a running Workflow); executors without `run_with_timeout(...)` cannot run a task subject to this deadline. |
 | Cancellation | Subset | **Supported:** `KeyboardInterrupt` calls `Executor.cancel()` and propagates; `run(..., cancel_event=event)` stops new tasks and retries, then raises `CancelledError`; `SubprocessExecutor` terminates active processes.<br>**Unsupported:** For `InProcessExecutor`, active Python code cannot be forcibly stopped, so cancellation waits for it to finish. |
 | Other Argo expressions and variables | No | Expression functions such as `asInt()`, regex `when` comparisons using `=~`, and workflow metadata references such as `workflow.name` are not implemented. The runner's Script-only `timeout` and `pendingTimeout` fields are not accepted on DAG or Steps templates. |
-| Output parameters, artifacts, and volumes | No | Includes Hera annotated outputs; currently unsupported and Phase 3 candidates. |
+| Local Script artifacts | Subset | **Supported:** File and directory snapshots passed between non-fan-out Python Script tasks in the same DAG or Steps scope. **Unsupported:** Graph artifact inputs and outputs, remote artifact locations, and cross-scope bindings. See [Pass files between tasks](usage.md#pass-files-between-tasks). |
+| Output parameters and volumes | No | Includes Hera annotated output parameters. |
 | Container templates | No | Currently unsupported; a Phase 3 candidate. |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | No | These template types are not accepted. |
 | WorkflowTemplate, ClusterWorkflowTemplate, and CronWorkflow | No | Only `Workflow` resources are accepted. |
@@ -55,7 +56,7 @@ See [how it works](how-it-works.md) for the execution model.
 
 `Not supported now; Phase 3 candidate` means the feature is not accepted by the current runner.
 Phase labels refer to the PRD's proposed feature groups, not delivery commitments.
-The current Phase 3 design is still a proposal; it does not make these features available.
+The local file handoff above is available now; it does not require or start a container runtime.
 
 Capability checks run before any task starts.
 `validate()` reports unsupported features, and `run()` raises `UnsupportedWorkflowError` with those findings.
@@ -88,13 +89,15 @@ The phases refer to the feature phases in the [PRD](../../../design/prd.md).
 | `metadata` | `name`, `generateName`, `namespace`, `labels`, `annotations`; the runner does not use them |
 | `spec` | `entrypoint`, `arguments`, `templates`, `onExit`, `activeDeadlineSeconds` |
 | `spec.arguments.parameters[]` | `name`, `value`, `description` |
-| Template | `name`, `inputs`, and exactly one of `dag`, `steps`, or `script`; Script templates also accept `activeDeadlineSeconds`, `timeout`, `pendingTimeout`, and `retryStrategy` |
+| Template | `name`, `inputs`, and exactly one of `dag`, `steps`, or `script`; Script templates also accept `outputs.artifacts`, `activeDeadlineSeconds`, `timeout`, `pendingTimeout`, and `retryStrategy` |
 | `inputs.parameters[]` | `name`, `default`, `description` |
+| Script `inputs.artifacts[]`, `outputs.artifacts[]` | `name`, `path` |
 | `script` | `image`, `command` (`["python"]` or `["python3"]`), `source`, and `args` for runner-constructor scripts only |
 | `dag` | `tasks`, `failFast` |
 | DAG task | `name`, `template`, `arguments`, `depends`, `dependencies`, `when`, `withItems`, `withParam`, `withSequence`, `continueOn` |
 | Step | `name`, `template`, `arguments`, `when`, `withItems`, `withParam`, `withSequence`, `continueOn` |
 | `arguments.parameters[]` | `name`, `value`, `description` |
+| DAG task or Step `arguments.artifacts[]` | `name`, `from` |
 
 A task must pass a value for each input that has no default.
 A task cannot pass an argument that its template does not declare as an input.

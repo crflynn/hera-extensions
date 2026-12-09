@@ -1,9 +1,9 @@
-# Phase 3 workspace and artifacts: proposed technical specification
+# Phase 3 workspace and artifacts
 
-**Status:** Proposed design for PRD Phase 3, not an approved delivery commitment.
+**Status:** Local Script-to-Script file and directory handoff is implemented; Phase 3 as a whole is not complete.
 
-This specification defines local workspace and artifact-hand-off contracts for a future local-runner phase.
-It covers files and directory artifacts passed between supported tasks.
+This specification defines the workspace and local artifact handoff contract.
+It covers files and directory artifacts passed between supported Script tasks.
 It does not define typed parameter serialization or the OCI runtime interface.
 Those features need separate contracts before implementation.
 
@@ -13,14 +13,14 @@ The [local runner PRD](prd.md) treats Phase 3 as a candidate phase.
 Its exit condition requires a multi-task workflow with local artifacts and containerized tasks, plus verified cleanup and retention on success and failure.
 This document defines the workspace and artifact part of that candidate.
 
-| PRD requirement | Proposed component contract | Verification evidence |
+| PRD requirement | Component contract | Verification evidence |
 | --- | --- | --- |
 | REQ-01: local invocation returns terminal results | A per-run workspace owns task directories, artifact snapshots, and cleanup. | Run a DAG that produces and consumes a file and a directory artifact. |
 | REQ-03: reject unsupported workflow features | Parse only the declared local artifact subset and reject unsupported fields or sources before task execution. | Preflight tests check field paths and assert that no executor starts. |
-| REQ-04: expose status and outputs | Add immutable artifact metadata to task and workflow results; do not log artifact contents. | Result tests cover successful, missing, and failed artifacts. |
-| REQ-05: preserve task dependencies | Artifact references add an execution dependency on their producer; Steps inputs are available only after earlier groups complete. | Planner and scheduler tests cover ordering and parallel consumers. |
+| REQ-04: expose status and outputs | Task results carry immutable output metadata, not file content. | Result tests cover successful, missing, and failed artifacts. |
+| REQ-05: preserve task dependencies | References require an existing DAG ancestor or earlier Steps group. | Planner and scheduler tests cover ordering and multiple consumers. |
 | REQ-06: failures cannot become success | Publish outputs only after task success and artifact validation. | Failure tests prove partial files are not visible to consumers as successful outputs. |
-| REQ-07: bounded cancellation | Artifact copies and cleanup check cancellation at bounded work boundaries. | Cancellation tests interrupt staging and materialization without starting downstream tasks. |
+| REQ-07: bounded cancellation | Artifact copies check cancellation between entries and file chunks. | A cancelled copy exposes no partial artifact. |
 | REQ-08: identify local/Argo differences | Document local paths, copy semantics, retention, and non-equivalence to remote artifact repositories or Kubernetes volumes. | User guide examples and mismatch tests. |
 | REQ-09: inspect or retain task files | Preserve the existing `workdir` behavior and expose paths only while the workspace is retained. | Tests cover temporary cleanup and retained work directories on success and failure. |
 
@@ -36,23 +36,17 @@ This document defines the workspace and artifact part of that candidate.
 
 ## Architecture and workspace ownership
 
-A private `RunWorkspace` should own the run root, task directories, artifact store, and cleanup decision.
+A private `RunWorkspace` owns the run root, artifact store, and cleanup decision.
 The scheduler remains the owner of task state.
 The workspace manager receives an explicit task identity and artifact declaration; it does not inspect scheduler state.
 
 The current runner already creates a unique run directory and a separate task working directory for each script.
 With no `workdir`, the run directory is temporary and is deleted when `run()` returns.
 With `workdir`, the runner creates a new child directory and retains it.
-Phase 3 should preserve these rules.
+These rules also apply to artifact runs.
 
-Proposed on-disk layout:
-
-```text
-<run-root>/
-  <task-path>/                 # Existing task directory and script working directory
-  .artifacts/
-    <producer-task>/<name>/    # Immutable snapshots, not task working directories
-```
+The `.artifacts` directory holds snapshots separately from task working directories.
+Only the paths in retained artifact results are public; the layout of the store is not.
 
 Nested task paths continue to use the existing qualified hierarchy.
 Artifact storage is private to the run and remains until the run workspace is removed.
@@ -100,15 +94,13 @@ Keep unrelated task files unchanged.
 
 ### Dependency and result behavior
 
-An artifact input adds an implicit dependency on its producing task.
-An explicit `depends` expression remains in force; an artifact reference must not make an explicitly skipped or omitted producer execute.
-If the producer is unsuccessful or its artifact is unavailable, the consumer does not execute and receives an explicit error or omission consistent with the supported dependency expression.
-The planner must define this precedence before implementation; do not silently convert a missing artifact into an empty file.
+An artifact input in a DAG must reference an existing ancestor of the consumer; the reference does not add a scheduling edge.
+An explicit `depends` expression remains in force.
+If the dependency condition admits a consumer but its producer did not succeed or its artifact is unavailable, the consumer is `Error` and does not execute.
 
-Add immutable artifact metadata to results rather than embedding file contents.
-Each artifact record should include its name, producer or consumer task, relative path, file/directory kind, and size.
-Absolute paths should be included only when the workspace is retained.
-The public result shape and behavior for temporary workspaces remain an open product/API decision below.
+Each output record contains the artifact name, the source path relative to its producing task, the kind, and the size in bytes.
+The producing task owns the record.
+If the workspace is retained, the record also contains the snapshot's absolute path.
 
 ## Correctness, resource limits, and compatibility
 
@@ -116,9 +108,9 @@ The public result shape and behavior for temporary workspaces remain an open pro
 - Duplicate input destinations and overlapping artifact paths within one task are rejected during preflight.
 - Copying a directory preserves relative names and empty directories; it does not preserve ownership, permissions, timestamps, hard links, or extended attributes unless a separate requirement is approved.
 - Files are copied as bytes; no text decoding or parameter interpolation occurs.
-- The first implementation needs a configurable or explicitly documented artifact count and total-size limit.
-  The PRD supplies no numeric values, so do not invent a default limit in implementation.
-- Disk-full, permission, cancellation, and cleanup errors are reported with the relevant task and artifact name.
+- The caller supplies `ArtifactLimits` when running a workflow that declares artifacts.
+  The count and byte limits cover the snapshots and materialized input copies, not arbitrary files written by user scripts.
+- Artifact I/O errors identify the affected artifact and task.
   Cleanup is best-effort and must not replace the primary task failure.
 - Task retries can repeat external side effects; artifact publication is local and atomic, but it does not make user code idempotent.
 - Local artifacts do not provide Argo artifact repository behavior, cross-run persistence, Kubernetes volume semantics, or isolation from arbitrary task code.
@@ -139,11 +131,8 @@ Temporary workspace cleanup remains automatic on success, failure, and cancellat
 
 ## Rollout and migration
 
-1. Keep artifacts unsupported until planner validation, workspace ownership, and result/API decisions are approved.
-1. Implement regular-file and directory snapshots behind the documented feature matrix.
-1. Add local-only workflow fixtures for a file hand-off, a directory hand-off, multiple consumers, nested tasks, retries, and failure cleanup.
-1. Add container execution only after the host workspace contract passes; define mount, network, credentials, and runtime policy separately.
-1. Do not change existing workflows that do not declare artifacts.
+Local Script snapshots do not change workflows that declare no artifacts.
+Add container execution only after the host workspace contract passes; define mount, network, credentials, and runtime policy separately.
 
 ## Verification plan
 
@@ -158,11 +147,13 @@ Temporary workspace cleanup remains automatic on success, failure, and cancellat
 
 ## Decisions and open questions
 
-1. **Artifact visibility after `run()` returns:** The PRD requires artifacts to be available, while the current default removes temporary workspaces. Recommended: keep task-to-task hand-off available with temporary workspaces, but require explicit retention (`workdir`) or an explicit export destination for caller-visible output artifacts. Decide whether to add an export API or retain all runs that declare workflow outputs.
-1. **Resource limits:** Select maximum artifact count, per-artifact size, and total run artifact size. No values are specified by the PRD.
-1. **Directory semantics:** Confirm symlink rejection and the metadata preservation policy. This design recommends rejecting symlinks and copying content only.
-1. **Failure phases:** Confirm whether an unavailable input after `continueOn` should be `Error` or `Omitted`. This design recommends an explicit `Error` before the consumer starts unless the dependency condition already omitted it.
-1. **Hera API scope:** Confirm whether initial declarations use Hera object APIs, manifest mappings, or both. The current runner accepts both forms; Phase 3 should keep parity if Hera exposes the same artifact contract.
-1. **OCI interaction:** Define supported operating systems, runtime selection, mounts, network access, credentials, and image-pull policy in a separate technical design.
+1. **Artifact visibility after `run()` returns:** `workdir` retains snapshots and makes their paths available in results.
+   Temporary runs return metadata without paths.
+1. **Resource limits:** Callers set the maximum copy count, per-artifact byte limit, and combined byte limit.
+1. **Directory semantics:** The runner rejects symlinks and copies file contents and directory structure only.
+1. **Failure phases:** An eligible consumer with an unavailable input is `Error`; dependency conditions can still omit it before the runner checks the input.
+1. **Hera API scope:** Use the same declarations in a Hera `Workflow` or manifest mapping.
+1. **OCI interaction (open):** Define supported operating systems, runtime selection, mounts, network access, credentials, and image-pull policy in a separate technical design.
 
-No implementation should claim Phase 3 completion until these decisions are closed and the PRD exit condition passes for both success and failure paths.
+Phase 3 also needs a typed parameter contract and an OCI design.
+Its PRD exit condition requires a workflow with containerized tasks and local artifacts, including cleanup and retention on success and failure.

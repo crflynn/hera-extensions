@@ -8,9 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 
+from hera_extensions.local_runner._workspace import ArtifactError
+from hera_extensions.local_runner._workspace import RunWorkspace
 from hera_extensions.local_runner.executors import Executor
 from hera_extensions.local_runner.results import Phase
 from hera_extensions.local_runner.results import TaskResult
+from hera_extensions.local_runner.spec import ArtifactSpec
 from hera_extensions.local_runner.spec import RetryBackoff
 from hera_extensions.local_runner.spec import ScriptTemplate
 from hera_extensions.logging import logger
@@ -25,6 +28,8 @@ class TaskInvocation:
     source: str
     inputs: dict[str, str]  # Prepared by the scheduler and not changed after submission.
     task_dir: Path
+    workspace: RunWorkspace
+    artifact_inputs: tuple[tuple[ArtifactSpec, Path, str], ...]
     started: float
     workflow_deadline: float | None
     workflow_active_deadline_seconds: int | None
@@ -52,6 +57,10 @@ def _wait_for_retry(delay: float, cancel_event: Event | None, stop_event: Event 
             time.sleep(remaining)
 
 
+class _ArtifactDeadlineExceeded(Exception):
+    pass
+
+
 def run_attempts(
     task: TaskInvocation, executor: Executor, cancel_event: Event | None, stop_event: Event | None = None
 ) -> TaskResult:
@@ -67,6 +76,12 @@ def run_attempts(
             if shared_deadline is None or template_deadline < shared_deadline:
                 shared_deadline = template_deadline
                 deadline_label = f"template timeout {script.timeout_seconds:g}s"
+
+        def check_artifact_io() -> None:
+            raise_if_cancelled(cancel_event, stop_event)
+            if shared_deadline is not None and time.monotonic() >= shared_deadline:
+                raise _ArtifactDeadlineExceeded(f"{deadline_label} exceeded")
+
         run_with_timeout = getattr(executor, "run_with_timeout", None)
         if (script.active_deadline_seconds is not None or shared_deadline is not None) and not callable(
             run_with_timeout
@@ -74,12 +89,16 @@ def run_attempts(
             raise RuntimeError(
                 "executor does not support activeDeadlineSeconds or template timeout; use SubprocessExecutor"
             )
+        if task.artifact_inputs:
+            task.workspace.materialize(task.task_dir, task.artifact_inputs, check_artifact_io)
         retry_started = time.monotonic()
         outcome = None
         shared_deadline_limited = False
         shared_deadline_expired = False
         for attempt in range(script.retry_limit + 1):
             raise_if_cancelled(cancel_event, stop_event)
+            if attempt and script.output_artifacts:
+                task.workspace.clear_outputs(task.task_dir, script.output_artifacts, check_artifact_io)
             attempt_timeout_seconds: float | None = script.active_deadline_seconds
             shared_deadline_limited = False
             if shared_deadline is not None:
@@ -133,6 +152,15 @@ def run_attempts(
                 message=f"{deadline_label} expired before task start",
                 duration_seconds=time.monotonic() - task.started,
             )
+    except _ArtifactDeadlineExceeded as error:
+        return TaskResult(
+            name=task.name,
+            template=script.name,
+            phase=Phase.FAILED,
+            inputs=task.inputs,
+            message=str(error),
+            duration_seconds=time.monotonic() - task.started,
+        )
     except Exception as error:  # an internal error, not a task failure
         raise_if_cancelled(cancel_event, stop_event)
         logger.exception("task %r could not run", task.name)
@@ -152,12 +180,23 @@ def run_attempts(
         message = f"activeDeadlineSeconds {script.active_deadline_seconds} exceeded"
     else:
         message = None if succeeded else f"exit code {outcome.exit_code}"
+    phase = Phase.SUCCEEDED if succeeded else Phase.FAILED
+    artifacts = ()
+    if succeeded and script.output_artifacts:
+        try:
+            artifacts = task.workspace.publish(task.task_dir, script.output_artifacts, check_artifact_io)
+        except _ArtifactDeadlineExceeded as error:
+            phase, message = Phase.FAILED, str(error)
+        except ArtifactError as error:
+            raise_if_cancelled(cancel_event, stop_event)
+            phase, message = Phase.ERROR, str(error)
     return TaskResult(
         name=task.name,
         template=script.name,
-        phase=Phase.SUCCEEDED if succeeded else Phase.FAILED,
+        phase=phase,
         inputs=task.inputs,
-        result=_result(outcome.stdout) if succeeded else None,
+        output_artifacts=artifacts,
+        result=_result(outcome.stdout) if phase is Phase.SUCCEEDED else None,
         stdout=outcome.stdout,
         stderr=outcome.stderr,
         exit_code=outcome.exit_code,
