@@ -78,7 +78,7 @@ Dynamic `withParam` accepts exact references to the same sources.
 The resolved value must be a JSON array with at most 10,000 supported scalar values or objects with supported scalar fields.
 Invalid JSON, unsupported values, or oversized arrays produce an `Error` before item tasks start; an empty dynamic array succeeds with no item tasks.
 
-The phases refer to the feature phases in the [local runner PRD](../../../design/local-runner-prd.md).
+The phases refer to the feature phases in the [local runner PRD](../../../design/local-runner.md).
 
 ## Accepted fields
 

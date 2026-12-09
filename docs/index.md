@@ -15,7 +15,7 @@ A successful local run does not prove that the workflow behaves the same way in 
 ## Status
 
 The project is alpha.
-The [extension PRDs](design/prd.md) define product scope for all five extensions.
+Product requirements: [Local runner](design/local-runner.md), [Validation](design/validation.md), [Helm](design/helm.md), [Schedules](design/schedules.md), and [TemplateTag](design/template-tags.md).
 The API can change between releases.
 
 ## Install

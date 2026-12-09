@@ -2,8 +2,8 @@
 
 ## Status
 
-Phase 0 (the local-runner contract and execution-model spike) is complete; see [Phase 0 closeout](phase-0.md#phase-0-closeout).
-Phase 1 implementation is complete based on the [acceptance audit](phase-1.md#phase-1-implementation-closeout), with representative Hera upstream examples now exercised by the integration suite.
+Phase 0 contract and execution-model spike is complete.
+Phase 1 implementation is complete based on the acceptance audit; representative Hera examples are exercised by the integration suite.
 Phase 2 implementation is complete for the [documented control-flow subset](#phase-2-implementation-closeout).
 Phase 3 is complete for the documented local data and Docker Container subset; see [Phase 3 closeout](#phase-3-implementation-closeout).
 Published Hera and Argo examples provide feature acceptance evidence; no private workflows are required for that acceptance.
@@ -96,7 +96,6 @@ The phases are an implementation proposal, not delivery commitments. Each phase 
 | 4. Extended templates and adapters | Additional Argo/Hera features | Evaluate HTTP, Data, ContainerSet, and other Hera-supported template types one by one. Add local adapters only where their semantics are meaningful and safe. Any external side effect or cluster interaction requires an explicit adapter and opt-in. | Each added template has a feature-specific contract and tests; remaining unsupported features are listed rather than implied to work. |
 Phase 1 intentionally starts with Python-backed tasks, not every Argo container template. Its parallel scheduling covers independent DAG tasks and explicit parallel Steps groups, not loop-based fan-out. Running Python on the host differs from running it in the declared image. Phase 3 addresses container execution but still cannot reproduce Kubernetes networking, volumes, identity, scheduling, or policy by default.
 
-The [Phase 3 workspace and artifact design](phase-3-workspace-artifacts.md) records the local handoff contract and the decisions that remain open.
 
 ### Initial compatibility boundaries
 

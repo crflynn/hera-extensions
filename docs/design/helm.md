@@ -6,11 +6,11 @@ The Helm extension helps Hera users produce chart source that can contain both H
 
 ## Problem and evidence
 
-Hera-generated manifests can contain Argo expressions such as `{{workflow.parameters.name}}`. Helm uses the same `{{ ... }}` delimiters, so it can interpret an Argo expression before Argo receives the manifest. Users need to preserve the expression for Argo while allowing Helm to evaluate Helm values in the same manifest. [Templating design](templating.md)
+Hera-generated manifests can contain Argo expressions such as `{{workflow.parameters.name}}`. Helm uses the same `{{ ... }}` delimiters, so it can interpret an Argo expression before Argo receives the manifest. Users need to preserve the expression for Argo while allowing Helm to evaluate Helm values in the same manifest.
 
 The Argo UI supports submitting a `WorkflowTemplate` with parameters, but does not offer the same parameter-setting flow for a `CronWorkflow`. A separately defined template and schedule can duplicate workflow fields. The extension composes the UI-facing template and scheduled workflow in one output. [API reference](../extensions/helm/api/helm.md)
 
-Evidence here is the published API and design documentation; no user research or usage data is provided.
+Evidence comes from the published API and implementation documentation; no user research or usage data is provided.
 
 ## Users and use cases
 
@@ -66,4 +66,3 @@ Authors construct expression values and pass them into Hera fields that accept s
 
 - [Helm extension overview](../extensions/helm/index.md)
 - [Helm API reference](../extensions/helm/api/helm.md)
-- [Templating design](templating.md)

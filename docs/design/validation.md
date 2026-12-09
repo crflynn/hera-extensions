@@ -51,7 +51,7 @@ An author supplies a manifest to `validate()` and inspects each returned issue's
 ## Assumptions and open decisions
 
 - **Argo compatibility target — unresolved:** No Argo release is selected. The implementation does not claim parity with `main` or any release. Selecting and pinning a target is a prerequisite to any future parity claim.
-- **Future parity — proposed, not current:** The design document inventories possible upstream-derived checks and suggests a future parity effort. It does not alter the published contract or promise implementation. Broader input kinds (WorkflowTemplate, ClusterWorkflowTemplate, CronWorkflow), strict schema validation, external reference resolution, complete variable semantics, and version-specific checks require separate decisions and scope.
+- **Future parity — not committed:** Broader input kinds (WorkflowTemplate, ClusterWorkflowTemplate, CronWorkflow), strict schema validation, external reference resolution, complete variable semantics, and version-specific checks are possible scope; each requires a separate product decision.
 - **Cluster boundary:** Even a future version-targeted offline validator cannot reproduce cluster-specific admission, live resources, installation configuration, or runtime state. Bundled structural schemas, if later adopted, would not establish live acceptance.
 - **Outcome measurement:** No user research, baseline, coverage target, or quality target is present in repository evidence; these remain undecided.
 
@@ -67,5 +67,4 @@ An author supplies a manifest to `validate()` and inspects each returned issue's
 
 - [Validation overview](../extensions/validation/index.md)
 - [Validation API](../extensions/validation/api/validation.md)
-- [Offline validation design and proposed parity inventory](server-validation.md)
 - [Standalone validator implementation](../../src/hera_extensions/validation/)
