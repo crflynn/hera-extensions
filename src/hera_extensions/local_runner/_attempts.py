@@ -8,8 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 
+from hera_extensions.local_runner._workspace import DownloadArtifact
 from hera_extensions.local_runner._workspace import RunWorkspace
 from hera_extensions.local_runner._workspace import WorkspaceError
+from hera_extensions.local_runner.artifacts import ArtifactResult
 from hera_extensions.local_runner.executors import Executor
 from hera_extensions.local_runner.executors._docker import DockerRuntime
 from hera_extensions.local_runner.results import Phase
@@ -89,6 +91,32 @@ def run_attempts(
             if shared_deadline is not None and time.monotonic() >= shared_deadline:
                 raise _OutputDeadlineExceeded(f"{deadline_label} exceeded")
 
+        artifacts: tuple[ArtifactResult, ...] = ()
+        output_parameters: dict[str, str] = {}
+        collection_failure: tuple[Phase, str] | None = None
+
+        def collect_outputs(download: DownloadArtifact | None = None) -> None:
+            nonlocal artifacts, output_parameters, collection_failure
+            try:
+                if template.output_parameters:
+                    output_parameters = task.workspace.read_parameters(
+                        task.task_dir, template.output_parameters, check_output_io
+                    )
+                if template.output_artifacts:
+                    artifacts = task.workspace.publish(
+                        task.task_dir, template.output_artifacts, check_output_io, download=download
+                    )
+            except _OutputDeadlineExceeded as error:
+                collection_failure = Phase.FAILED, str(error)
+            except WorkspaceError as error:
+                raise_if_cancelled(cancel_event, stop_event)
+                collection_failure = Phase.ERROR, str(error)
+
+        # Absolute artifacts must be collected while the stopped container still exists.
+        collect_in_container = (
+            collect_outputs if any(output.path.startswith("/") for output in template.output_artifacts) else None
+        )
+
         run_with_timeout = None
         if isinstance(template, ContainerTemplate):
             task.workspace.prepare_container_task(task.task_dir)
@@ -98,8 +126,11 @@ def run_attempts(
                 raise RuntimeError(
                     "executor does not support activeDeadlineSeconds or template timeout; use SubprocessExecutor"
                 )
-        if task.artifact_inputs:
+        file_inputs = (
             task.workspace.materialize(task.task_dir, task.artifact_inputs, check_output_io)
+            if task.artifact_inputs
+            else ()
+        )
         retry_started = time.monotonic()
         outcome = None
         shared_deadline_limited = False
@@ -134,6 +165,8 @@ def run_attempts(
                         timeout_seconds=attempt_timeout_seconds,
                         cancel_event=cancel_event,
                         stop_event=stop_event,
+                        file_inputs=file_inputs,
+                        collect_outputs=collect_in_container,
                     )
                 else:
                     assert isinstance(task.program, str)
@@ -207,21 +240,10 @@ def run_attempts(
     else:
         message = None if succeeded else f"exit code {outcome.exit_code}"
     phase = Phase.SUCCEEDED if succeeded else Phase.FAILED
-    artifacts = ()
-    output_parameters: dict[str, str] = {}
-    if succeeded and (template.output_parameters or template.output_artifacts):
-        try:
-            if template.output_parameters:
-                output_parameters = task.workspace.read_parameters(
-                    task.task_dir, template.output_parameters, check_output_io
-                )
-            if template.output_artifacts:
-                artifacts = task.workspace.publish(task.task_dir, template.output_artifacts, check_output_io)
-        except _OutputDeadlineExceeded as error:
-            phase, message = Phase.FAILED, str(error)
-        except WorkspaceError as error:
-            raise_if_cancelled(cancel_event, stop_event)
-            phase, message = Phase.ERROR, str(error)
+    if succeeded and collect_in_container is None:
+        collect_outputs()
+    if collection_failure is not None:
+        phase, message = collection_failure
     return TaskResult(
         name=task.name,
         template=template.name,

@@ -6,16 +6,25 @@ import csv
 import io
 import json
 import os
+import selectors
 import shutil
 import signal
 import subprocess
 import time
+from collections.abc import Callable
+from collections.abc import Generator
 from concurrent.futures import CancelledError
+from contextlib import AbstractContextManager
+from contextlib import contextmanager
 from pathlib import Path
+from pathlib import PurePosixPath
 from threading import Event
 from uuid import uuid4
 
+from hera_extensions.local_runner._workspace import DownloadArtifact
+from hera_extensions.local_runner._workspace import WorkspaceError
 from hera_extensions.local_runner.exceptions import LocalRunnerError
+from hera_extensions.local_runner.executors import _docker_archive
 from hera_extensions.local_runner.executors.base import ProcessOutcome
 from hera_extensions.logging import logger
 
@@ -24,6 +33,7 @@ _CREATE_SECONDS = 600
 _POLL_SECONDS = 0.1
 _CREATE_CLEANUP_SECONDS = 1
 _ATTACH_STAGE = "start/attach"
+_COPY_DIAGNOSTIC_BYTES = 16 * 1024
 # The Docker CLI injects these from its config unless the invocation overrides them.
 _PROXY_VARIABLES = tuple(
     name for key in ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "NO_PROXY", "ALL_PROXY") for name in (key, key.lower())
@@ -70,6 +80,17 @@ def _stop_cli(process: subprocess.Popen[bytes]) -> tuple[bytes, bytes]:
         return b"", b""
 
 
+def _task_wait_time(stage: str, deadline: float | None, cancel_event: Event | None, stop_event: Event | None) -> float:
+    if (cancel_event is not None and cancel_event.is_set()) or (stop_event is not None and stop_event.is_set()):
+        raise CancelledError("workflow run cancelled")
+    if deadline is None:
+        return _POLL_SECONDS
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _TaskDeadlineExceeded(stage)
+    return min(_POLL_SECONDS, remaining)
+
+
 def _call_cli(
     argv: tuple[str, ...],
     env: dict[str, str],
@@ -83,15 +104,9 @@ def _call_cli(
     control_deadline = time.monotonic() + limit if limit is not None else None
 
     def wait_time() -> float:
-        if (cancel_event is not None and cancel_event.is_set()) or (stop_event is not None and stop_event.is_set()):
-            raise CancelledError("workflow run cancelled")
-        now = time.monotonic()
-        wait = _POLL_SECONDS
-        if deadline is not None:
-            if now >= deadline:
-                raise _TaskDeadlineExceeded(stage)
-            wait = min(wait, deadline - now)
+        wait = _task_wait_time(stage, deadline, cancel_event, stop_event)
         if control_deadline is not None:
+            now = time.monotonic()
             if now >= control_deadline:
                 assert limit is not None
                 raise LocalRunnerError(f"Docker {stage} failed: Docker CLI did not finish within {limit:g}s")
@@ -127,6 +142,150 @@ def _call_cli(
     except BaseException:
         _stop_cli(process)
         raise
+
+
+class _ArchivePipe:
+    """Pump Docker's archive pipe while draining only a bounded stderr diagnostic."""
+
+    def __init__(
+        self,
+        process: subprocess.Popen[bytes],
+        selector: selectors.BaseSelector,
+        stage: str,
+        task_wait: Callable[[], float],
+    ) -> None:
+        self._process = process
+        self._selector = selector
+        self._stage = stage
+        self._task_wait = task_wait
+        assert process.stderr is not None
+        self._stderr_fd = process.stderr.fileno()
+        self._stderr = bytearray()
+        self._eof = False
+        os.set_blocking(self._stderr_fd, False)
+        selector.register(self._stderr_fd, selectors.EVENT_READ)
+        if process.stdin is not None:
+            fd = process.stdin.fileno()
+            os.set_blocking(fd, False)
+            selector.register(fd, selectors.EVENT_WRITE)
+        if process.stdout is not None:
+            fd = process.stdout.fileno()
+            os.set_blocking(fd, False)
+            selector.register(fd, selectors.EVENT_READ)
+
+    def _wait(self, until: float) -> float:
+        wait = self._task_wait()
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            raise LocalRunnerError(f"Docker {self._stage} failed: no archive progress for {_CONTROL_SECONDS:g}s")
+        return min(wait, remaining)
+
+    def _ready(self, until: float) -> bool:
+        ready = False
+        for key, _ in self._selector.select(self._wait(until)):
+            if key.fd != self._stderr_fd:
+                ready = True
+                continue
+            try:
+                chunk = os.read(key.fd, _COPY_DIAGNOSTIC_BYTES)
+            except BlockingIOError:
+                continue
+            if chunk:
+                self._stderr.extend(chunk[: _COPY_DIAGNOSTIC_BYTES - len(self._stderr)])
+            else:
+                self._selector.unregister(key.fd)
+        return ready
+
+    def read(self, size: int) -> bytes:
+        if self._eof:
+            return b""
+        assert self._process.stdout is not None
+        fd = self._process.stdout.fileno()
+        until = time.monotonic() + _CONTROL_SECONDS
+        while True:
+            if self._ready(until):
+                try:
+                    chunk = os.read(fd, size)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    self._eof = True
+                    self._selector.unregister(fd)
+                    # Prefer the CLI diagnostic to a truncated-archive error.
+                    self.finish()
+                return chunk
+
+    def write(self, data: bytes) -> None:
+        assert self._process.stdin is not None
+        fd = self._process.stdin.fileno()
+        pending = memoryview(data)
+        until = time.monotonic() + _CONTROL_SECONDS
+        while pending:
+            if self._ready(until):
+                try:
+                    written = os.write(fd, pending)
+                except BlockingIOError:
+                    continue
+                except BrokenPipeError:
+                    self.finish()
+                    raise
+                pending = pending[written:]
+                until = time.monotonic() + _CONTROL_SECONDS
+
+    def finish(self) -> None:
+        stdin = self._process.stdin
+        if stdin is not None and not stdin.closed:
+            self._selector.unregister(stdin.fileno())
+            stdin.close()
+        until = time.monotonic() + _CONTROL_SECONDS
+        while self._selector.get_map():
+            self._ready(until)
+        while True:
+            try:
+                code = self._process.wait(timeout=self._wait(until))
+                break
+            except subprocess.TimeoutExpired:
+                pass
+        if code:
+            raise _failure(self._stage, subprocess.CompletedProcess(self._process.args, code, b"", bytes(self._stderr)))
+
+
+@contextmanager
+def _archive_cli(
+    argv: tuple[str, ...],
+    env: dict[str, str],
+    stage: str,
+    task_wait: Callable[[], float],
+    *,
+    upload: bool = False,
+) -> Generator[_ArchivePipe]:
+    task_wait()
+    process = None
+    try:
+        process = subprocess.Popen(
+            argv,
+            env=env,
+            stdin=subprocess.PIPE if upload else subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL if upload else subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+            bufsize=0,
+        )
+        with selectors.DefaultSelector() as selector:
+            stream = _ArchivePipe(process, selector, stage, task_wait)
+            yield stream
+            stream.finish()
+    except (OSError, ValueError) as error:
+        raise LocalRunnerError(f"Docker {stage} failed: {error}") from error
+    finally:
+        if process is not None:
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                if pipe is not None:
+                    pipe.close()
+            # Do not let _stop_cli use communicate() to read unbounded archive bytes or stderr.
+            process.stdin = process.stdout = process.stderr = None
+            if process.returncode is None:
+                _stop_cli(process)
 
 
 def _workspace_mount(task_dir: Path) -> str:
@@ -180,11 +339,33 @@ class DockerRuntime:
         timeout_seconds: float | None,
         cancel_event: Event | None,
         stop_event: Event | None,
+        file_inputs: tuple[tuple[Path, str], ...] = (),
+        collect_outputs: Callable[[DownloadArtifact], None] | None = None,
     ) -> ProcessOutcome:
-        """Run explicit argv and capture the container exit status and both output streams."""
+        """Run explicit argv, transferring opted-in files around execution."""
         deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
         name = f"hera-local-{uuid4().hex}"
         mount = _workspace_mount(task_dir)
+
+        def copy(stage: str, *args: str, upload: bool = False) -> AbstractContextManager[_ArchivePipe]:
+            return _archive_cli(
+                (*self._docker, "cp", *args),
+                self._env,
+                stage,
+                lambda: _task_wait_time(stage, deadline, cancel_event, stop_event),
+                upload=upload,
+            )
+
+        def download(source: str, destination: Path, charge: Callable[[int], None]) -> None:
+            try:
+                # Without --follow-link, a final symlink is archived as a link and rejected.
+                with copy(f"artifact download ({source!r})", f"{name}:{source}", "-") as stream:
+                    _docker_archive.read_file(stream.read, PurePosixPath(source).name, destination, charge)
+            except WorkspaceError:
+                raise
+            except LocalRunnerError as error:
+                raise WorkspaceError(str(error)) from error
+
         # Bare --env removes proxy variables because the CLI environment also omits them.
         # The CLI still uses the user's Docker config and credential helpers to pull images.
         create_in_flight = True
@@ -221,6 +402,14 @@ class DockerRuntime:
             create_in_flight = False
             if created.returncode:
                 raise _failure("create/pull", created)
+            for source, target in file_inputs:
+                path = PurePosixPath(target)
+                # Stdin is unpacked into this already-existing directory; the member
+                # names the exact file. Archive ownership matches the task's --user.
+                with copy(
+                    f"artifact upload ({target!r})", "--archive", "-", f"{name}:{path.parent}", upload=True
+                ) as stream:
+                    _docker_archive.write_file(stream.write, source, path.name)
             attached = _call_cli(
                 (*self._docker, "start", "--attach", name),
                 self._env,
@@ -251,6 +440,8 @@ class DockerRuntime:
                 raise LocalRunnerError(f"Docker {_ATTACH_STAGE} failed: {state['Error']}")
             if state["Status"] != "exited" or attached.returncode != state["ExitCode"]:
                 raise _failure(_ATTACH_STAGE, attached)
+            if state["ExitCode"] == 0 and collect_outputs is not None:
+                collect_outputs(download)
             return ProcessOutcome(exit_code=state["ExitCode"], stdout=_text(output[0]), stderr=_text(output[1]))
         except _TaskDeadlineExceeded as error:
             if error.stage == _ATTACH_STAGE:

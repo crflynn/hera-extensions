@@ -27,7 +27,7 @@ class ArtifactLimits(BaseModel):
 
 
 class ArtifactResult(BaseModel):
-    """Metadata for a successfully published Script output artifact."""
+    """Metadata for a successfully published task output artifact."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -35,7 +35,7 @@ class ArtifactResult(BaseModel):
     """Declared artifact name."""
 
     relative_path: str
-    """Declared source path relative to the producing task's working directory."""
+    """Declared source path: task-relative, or absolute inside a Docker task's container."""
 
     kind: Literal["file", "directory"]
     """Kind of artifact published."""
