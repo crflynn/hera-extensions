@@ -33,6 +33,7 @@ combined_source = cron_template.to_yaml()
 ```
 
 Helm emits that Argo expression as the literal `{{workflow.parameters.message}}`.
+Argo expressions that use backtick literals also pass through Helm without changing those literals.
 
 ## Why `CronWorkflowTemplate` exists
 

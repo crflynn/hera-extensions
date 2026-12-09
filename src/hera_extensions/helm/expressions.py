@@ -29,4 +29,7 @@ class ArgoExpression(Expression):
 
     def __new__(cls, expression: str) -> ArgoExpression:
         body = expression.strip()
+        if "`" in body:
+            # Join raw string pieces with a quoted backtick between them.
+            return super().__new__(cls, "{{ print `{{" + body.replace("`", '` "`" `') + "}}` }}")
         return super().__new__(cls, "{{ `" + "{{" + body + "}}" + "` }}")
