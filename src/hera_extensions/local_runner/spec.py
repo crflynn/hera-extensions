@@ -44,7 +44,7 @@ _TEMPLATE_TYPES = {
 _SUPPORTED_TYPES = {"dag", "script", "steps"}
 _TEMPLATE_KEYS = {"name", "inputs", "activeDeadlineSeconds", "timeout", "pendingTimeout"}
 _CONTINUE_ON_KEYS = {"failed", "error"}
-_SCRIPT_KEYS = {"image", "command", "source", "args"}
+_SCRIPT_KEYS = {"image", "command", "source", "args", "env"}
 _RETRY_STRATEGY_KEYS = {"limit", "backoff", "retryPolicy"}
 _RETRY_POLICY_VALUES = {"Always", "OnError", "OnFailure"}
 _RETRY_BACKOFF_KEYS = {"duration", "factor", "cap", "maxDuration"}
@@ -80,6 +80,7 @@ _TASK_KEYS = {
 }
 _STEP_KEYS = {"name", "template", "arguments", "when", "withItems", "withParam", "withSequence", "continueOn"}
 _ARGUMENTS_KEYS = {"parameters"}
+_OUTPUT_PARAMETER_KEYS = {"name", "valueFrom", "description"}
 _ARTIFACT_DECLARATION_KEYS = {"name", "path"}
 _ARTIFACT_ARGUMENT_KEYS = {"name", "from"}
 _FANOUT_FIELDS = ("withItems", "withParam", "withSequence")
@@ -194,6 +195,11 @@ class ArtifactSpec(_Frozen):
     path: str
 
 
+class OutputParameter(_Frozen):
+    name: str
+    path: str
+
+
 class ArtifactReference(_Frozen):
     task: str
     artifact: str
@@ -213,6 +219,7 @@ class ScriptTemplate(_Frozen):
     inputs: tuple[InputParameter, ...]
     input_artifacts: tuple[ArtifactSpec, ...] = ()
     output_artifacts: tuple[ArtifactSpec, ...] = ()
+    output_parameters: tuple[OutputParameter, ...] = ()
     active_deadline_seconds: int | None = None
     timeout_seconds: float | None = None
     pending_timeout_seconds: float | None = None
@@ -563,6 +570,10 @@ class _Checker:
         has_cycle = self.check_cycles(nodes, location)
         ancestors = {node: set(nodes) for node in nodes} if has_cycle else _ancestors(nodes)
         graph_nodes = {node.name for node in nodes.values() if self.template_kind(node.template) in ("dag", "steps")}
+        parameter_sources: dict[str, Node | None] = {}
+        for node in nodes.values():
+            source, indexed, _ = node.name.partition("[")
+            parameter_sources[source] = None if indexed or node.is_dynamic_fanout else node
         input_names = {p.name for p in inputs}
         for node in nodes.values():
             node_location = f"{location}.{'dag.tasks' if kind == 'dag' else 'steps'}[{node.name}]"
@@ -601,6 +612,7 @@ class _Checker:
                     graph_nodes=graph_nodes,
                     item=node.item,
                     allow_dynamic_item=node.is_dynamic_fanout,
+                    parameter_sources=parameter_sources,
                 )
             if node.with_param_from is not None:
                 self.check_references(
@@ -785,41 +797,83 @@ class _Checker:
                 self.issue(f"{item_location}.name", f"duplicate artifact name {name!r}")
             else:
                 names.add(name)
-            path = declaration.get("path")
-            if not isinstance(path, str) or (parts := _artifact_path_parts(path)) is None:
-                self.issue(f"{item_location}.path", "expected a portable normalized relative POSIX artifact path")
+            path = self.workspace_path(declaration.get("path"), f"{item_location}.path", paths, "artifact")
+            if path is None:
                 continue
-            if parts[0] in {"script.py", "inputs.json"}:
-                self.issue(f"{item_location}.path", "path overlaps a local runner execution file")
-                continue
-            for other, other_path in paths.items():
-                common = min(len(parts), len(other))
-                if parts[:common] == other[:common]:
-                    self.issue(f"{item_location}.path", f"artifact path overlaps {other_path!r}")
-                    break
-            paths[parts] = path
             if isinstance(name, str) and len(self.issues) == previous_issue_count:
                 result.append(ArtifactSpec(name=name, path=path))
         return tuple(result)
 
-    def script_artifacts(
-        self, template: dict[str, Any], raw_inputs: dict[str, Any], location: str
-    ) -> tuple[tuple[ArtifactSpec, ...], tuple[ArtifactSpec, ...]]:
+    def workspace_path(
+        self, path: object, location: str, paths: dict[tuple[str, ...], str], kind: Literal["artifact", "parameter"]
+    ) -> str | None:
+        if not isinstance(path, str) or (parts := _artifact_path_parts(path)) is None:
+            self.issue(location, f"expected a portable normalized relative POSIX {kind} path")
+            return None
+        if parts[0] in {"script.py", "inputs.json"}:
+            self.issue(location, "path overlaps a local runner execution file")
+            return None
+        for other, other_path in paths.items():
+            common = min(len(parts), len(other))
+            if parts[:common] == other[:common]:
+                self.issue(location, f"{kind} path overlaps {other_path!r}")
+                return None
+        paths[parts] = path
+        return path
+
+    def output_parameter_specs(
+        self, value: Any, location: str, paths: dict[tuple[str, ...], str], *, runner: bool
+    ) -> tuple[OutputParameter, ...]:
+        if not isinstance(value, list):
+            self.issue(location, "expected a list of output parameter declarations")
+            return ()
+        result: list[OutputParameter] = []
+        names: set[str] = set()
+        for index, raw in enumerate(value):
+            item_location = f"{location}[{index}]"
+            previous_issue_count = len(self.issues)
+            declaration = self.keys(raw, _OUTPUT_PARAMETER_KEYS, item_location)
+            name = declaration.get("name")
+            if not isinstance(name, str) or not re.fullmatch(templating.PARAMETER_NAME, name):
+                self.issue(f"{item_location}.name", "expected a valid output parameter name")
+                continue
+            if name in names:
+                self.issue(f"{item_location}.name", f"duplicate output parameter name {name!r}")
+            names.add(name)
+            if "description" in declaration and not isinstance(declaration["description"], str):
+                self.issue(f"{item_location}.description", "expected a string")
+            value_from = self.keys(declaration.get("valueFrom", {}), {"path"}, f"{item_location}.valueFrom")
+            path = value_from.get("path")
+            path_location = f"{item_location}.valueFrom.path"
+            if runner:
+                expected = f"{constructors.HERA_OUTPUTS_DIRECTORY}/parameters/{name}"
+                if path != expected:
+                    self.issue(path_location, f"expected Hera's default output parameter path {expected!r}")
+                    continue
+                path = f"{constructors.LOCAL_OUTPUTS_DIRECTORY}/parameters/{name}"
+            path = self.workspace_path(path, path_location, paths, "parameter")
+            if path is not None and len(self.issues) == previous_issue_count:
+                result.append(OutputParameter(name=name, path=path))
+        return tuple(result)
+
+    def script_io(
+        self, template: dict[str, Any], raw_inputs: dict[str, Any], location: str, *, runner: bool
+    ) -> tuple[tuple[ArtifactSpec, ...], tuple[ArtifactSpec, ...], tuple[OutputParameter, ...]]:
         paths: dict[tuple[str, ...], str] = {}
         inputs = self.artifact_specs(raw_inputs.get("artifacts", []), f"{location}.inputs.artifacts", paths)
         outputs_location = f"{location}.outputs"
         raw_outputs = template.get("outputs", {})
         outputs = self.keys(raw_outputs, {"artifacts", "parameters"}, outputs_location)
         artifacts = self.artifact_specs(outputs.get("artifacts", []), f"{outputs_location}.artifacts", paths)
-        if "parameters" in outputs or ("outputs" in template and isinstance(raw_outputs, Mapping) and not outputs):
-            self.issue(
-                f"{outputs_location}.parameters" if artifacts else outputs_location,
-                "only script artifact declarations are supported in outputs",
-            )
-        return inputs, artifacts
+        if "outputs" in template and isinstance(raw_outputs, Mapping) and not outputs:
+            self.issue(outputs_location, "expected script artifact or output parameter declarations")
+        parameters = self.output_parameter_specs(
+            outputs.get("parameters", []), f"{outputs_location}.parameters", paths, runner=runner
+        )
+        return inputs, artifacts, parameters
 
     def check_unbound_script(self, script: ScriptTemplate) -> None:
-        if script.output_artifacts and (
+        if (script.output_artifacts or script.output_parameters) and (
             not _TASK_NAME.fullmatch(script.name) or _artifact_path_parts(script.name) is None
         ):
             self.issue(f"spec.templates[{script.name}].name", "expected a portable standalone task directory name")
@@ -908,29 +962,52 @@ class _Checker:
         script = self.keys(template["script"], _SCRIPT_KEYS, f"{location}.script")
         raw_inputs = self.keys(template.get("inputs", {}), _INPUTS_KEYS | {"artifacts"}, f"{location}.inputs")
         inputs = self.inputs(raw_inputs, location)
-        input_artifacts, output_artifacts = self.script_artifacts(template, raw_inputs, location)
         command = script.get("command", ["python"])
         if command not in _PYTHON_COMMANDS:
             self.issue(f"{location}.script.command", f"only Python scripts can run locally, got command {command!r}")
         source = script.get("source")
+        entrypoint = (
+            self.check_runner_entrypoint(script["args"], source, location)
+            if "args" in script and isinstance(source, str)
+            else None
+        )
+        runner = entrypoint is not None
+        input_artifacts, output_artifacts, output_parameters = self.script_io(
+            template, raw_inputs, location, runner=runner
+        )
+        if runner and command in _PYTHON_COMMANDS and output_parameters:
+            expected_env = [{"name": constructors.OUTPUTS_ENV, "value": constructors.HERA_OUTPUTS_DIRECTORY}]
+            if script.get("env") != expected_env:
+                self.issue(
+                    f"{location}.script.env", f"expected only Hera's default output environment {expected_env!r}"
+                )
+        elif "env" in script:
+            self.issue(f"{location}.script.env", "field is not supported by the local runner")
         if not isinstance(source, str):
             self.issue(f"{location}.script.source", "script has no source")
             return None
-        if "args" in script:
-            return self.runner_script(
-                name,
-                script,
-                source,
-                inputs,
-                input_artifacts,
-                output_artifacts,
-                active_deadline_seconds,
-                timeout_seconds,
-                retry_limit,
-                retry_backoff,
-                retry_policy,
-                pending_timeout_seconds,
-            )
+        if "args" in script and not runner:
+            return None
+        if not runner:
+            self.check_inline_source(name, source, inputs, location)
+        return ScriptTemplate(
+            name=name,
+            image=script.get("image"),
+            source=source,
+            inputs=inputs,
+            input_artifacts=input_artifacts,
+            output_artifacts=output_artifacts,
+            output_parameters=output_parameters,
+            entrypoint=entrypoint,
+            active_deadline_seconds=active_deadline_seconds,
+            timeout_seconds=timeout_seconds,
+            pending_timeout_seconds=pending_timeout_seconds,
+            retry_limit=retry_limit,
+            retry_backoff=retry_backoff,
+            retry_policy=retry_policy,
+        )
+
+    def check_inline_source(self, name: str, source: str, inputs: tuple[InputParameter, ...], location: str) -> None:
         try:
             compile(source, f"<template {name}>", "exec")
         except SyntaxError as error:
@@ -949,64 +1026,22 @@ class _Checker:
             results=set(),
             graph_nodes=set(),
         )
-        return ScriptTemplate(
-            name=name,
-            image=script.get("image"),
-            source=source,
-            inputs=inputs,
-            input_artifacts=input_artifacts,
-            output_artifacts=output_artifacts,
-            active_deadline_seconds=active_deadline_seconds,
-            timeout_seconds=timeout_seconds,
-            pending_timeout_seconds=pending_timeout_seconds,
-            retry_limit=retry_limit,
-            retry_backoff=retry_backoff,
-            retry_policy=retry_policy,
-        )
 
-    def runner_script(
-        self,
-        name: str,
-        script: dict[str, Any],
-        source: str,
-        inputs: tuple[InputParameter, ...],
-        input_artifacts: tuple[ArtifactSpec, ...],
-        output_artifacts: tuple[ArtifactSpec, ...],
-        active_deadline_seconds: int | None,
-        timeout_seconds: float | None,
-        retry_limit: int,
-        retry_backoff: RetryBackoff | None,
-        retry_policy: _RetryPolicy,
-        pending_timeout_seconds: float | None,
-    ) -> ScriptTemplate | None:
-        """Check a script made by Hera's runner constructor, the only form with `args` that can run locally."""
-        location = f"spec.templates[{name}].script"
-        entrypoint = constructors.runner_entrypoint(script["args"])
+    def check_runner_entrypoint(self, args: Any, source: str, location: str) -> str | None:
+        entrypoint = constructors.runner_entrypoint(args)
         if entrypoint is None:
             self.issue(
-                f"{location}.args",
+                f"{location}.script.args",
                 "only the args that Hera's runner constructor writes"
                 f" (-m {constructors.RUNNER_MODULE} -e <module>:<function>) are supported",
             )
             return None
         if source.strip() != constructors.RUNNER_SOURCE:
-            self.issue(f"{location}.source", f"a Hera runner script must have source {constructors.RUNNER_SOURCE!r}")
+            self.issue(
+                f"{location}.script.source", f"a Hera runner script must have source {constructors.RUNNER_SOURCE!r}"
+            )
             return None
-        return ScriptTemplate(
-            name=name,
-            image=script.get("image"),
-            source=source,
-            inputs=inputs,
-            input_artifacts=input_artifacts,
-            output_artifacts=output_artifacts,
-            entrypoint=entrypoint,
-            active_deadline_seconds=active_deadline_seconds,
-            timeout_seconds=timeout_seconds,
-            pending_timeout_seconds=pending_timeout_seconds,
-            retry_limit=retry_limit,
-            retry_backoff=retry_backoff,
-            retry_policy=retry_policy,
-        )
+        return entrypoint
 
     def arguments(
         self, value: Any, location: str, prefix: Literal["tasks", "steps"], template: str
@@ -1354,6 +1389,7 @@ class _Checker:
         graph_nodes: set[str],
         item: _fanout.ItemScalar | dict[str, _fanout.ItemScalar] | None = None,
         allow_dynamic_item: bool = False,
+        parameter_sources: dict[str, Node | None] | None = None,
     ) -> None:
         for reference in templating.references(text):
             if reference.startswith("="):
@@ -1419,7 +1455,7 @@ class _Checker:
                     self.issue(
                         location,
                         f"{{{{{reference}}}}} refers to a DAG or Steps template, which has no outputs.result;"
-                        " output parameters are planned for Phase 3",
+                        " graph output parameter forwarding is not supported",
                     )
                 elif kind[1] not in results:
                     self.issue(
@@ -1427,6 +1463,33 @@ class _Checker:
                         f"{{{{{reference}}}}} refers to a {'task' if prefix == 'tasks' else 'step'}"
                         " that has not run before this one",
                     )
+            elif len(kind) == 4:
+                if parameter_sources is None or kind[0] != prefix:
+                    self.issue(location, f"{{{{{reference}}}}} is not available here")
+                else:
+                    self.check_output_parameter_reference(
+                        kind[1], kind[3], parameter_sources, results, location, prefix
+                    )
+
+    def check_output_parameter_reference(
+        self, source: str, name: str, sources: dict[str, Node | None], results: set[str], location: str, prefix: str
+    ) -> None:
+        producer_node = sources.get(source)
+        if source in sources and producer_node is None:
+            self.issue(location, f"named output parameters from fan-out source {source!r} are not supported")
+        elif source not in results or producer_node is None:
+            message = (
+                "output parameter source must be an ancestor DAG task"
+                if prefix == "tasks"
+                else "output parameter source must be a step in an earlier group"
+            )
+            self.issue(location, message)
+        else:
+            producer = (
+                self.script(producer_node.template) if self.template_kind(producer_node.template) == "script" else None
+            )
+            if producer is None or not any(parameter.name == name for parameter in producer.output_parameters):
+                self.issue(location, f"{source!r} has no declared script output parameter {name!r}")
 
 
 def _parse_depends(expression: Any) -> tuple[DependsToken, ...] | None:

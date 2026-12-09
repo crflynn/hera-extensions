@@ -104,9 +104,9 @@ A task has one of five terminal phases:
 
 | Phase | Meaning |
 | --- | --- |
-| `Succeeded` | The task's script exited with code 0. |
+| `Succeeded` | The task's script exited with code 0 and the runner collected all declared outputs. |
 | `Failed` | The task's script exited with a code other than 0. |
-| `Error` | The runner could not execute the task or collect its declared artifacts. `message` holds the cause. |
+| `Error` | The runner could not execute the task or collect its declared outputs. `message` holds the cause. |
 | `Skipped` | Its supported `when` condition did not match, so the task did not run. |
 | `Omitted` | Its `depends` condition did not match, a dependency did not succeed, or another task failed and the DAG is fail-fast. `message` holds the reason. |
 
@@ -150,6 +150,24 @@ The in-process executor always runs one task at a time.
 The limit counts the tasks of nested templates together with the tasks of the entrypoint.
 When more tasks are ready than `max_parallel` allows, the ready tasks start in name order, using dotted names for nested tasks.
 With `max_parallel=1`, the order of a run is the same every time.
+
+## Pass named values between tasks
+
+Use `Annotated[..., Parameter(name="value")]` on a Hera runner-constructor return, or declare fields on a Hera `Output` model.
+The runner accepts Hera's default generated output directory and redirects it to `.hera-outputs` inside the task directory.
+It does not use the manifest's `/tmp/hera-outputs` path on the host.
+For an inline Script, declare `outputs.parameters[].valueFrom.path` relative to the task directory and write the value to that file.
+
+Bind a consumer's argument to `{{tasks.build.outputs.parameters.value}}` in a DAG or `{{steps.build.outputs.parameters.value}}` in Steps.
+With Hera's Python API, use `producer.get_parameter("value")` in the consumer's `arguments`.
+The producer must be an existing DAG ancestor or a step in an earlier group of the same template.
+Named outputs do not create dependencies.
+
+`TaskResult.output_parameters` maps names to text, separate from stdout in `TaskResult.result`.
+Hera serialization keeps strings as text and JSON-encodes other types; Hera runner consumers can parse that text using their own input annotations.
+Each file must be UTF-8 and at most 256 KiB, and the runner removes exactly one trailing newline.
+If collection fails, the task is `Error` and publishes no named parameters or artifacts.
+The values remain in the result after temporary workspace cleanup; `workdir` also retains the files.
 
 ## Keep task files
 

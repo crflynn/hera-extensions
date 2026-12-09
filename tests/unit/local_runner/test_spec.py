@@ -238,7 +238,6 @@ def test_steps_plan_makes_each_group_depend_on_the_previous_group():
         (unsupported_container_template, "spec.templates[echo].container"),
         (unsupported_depends_operators, "spec.templates[main].dag.tasks[after].depends"),
         (unsupported_nested_result, "spec.templates[main].dag.tasks[use].arguments.parameters[a]"),
-        (unsupported_runner_outputs, "spec.templates[identity].outputs"),
         (unsupported_runner_outputs, "spec.templates[identity].script.env"),
         (unsupported_template_recursion, "spec.templates[loop].dag.tasks[again].template"),
         (unsupported_when, "spec.templates[main].dag.tasks[conditional].when"),
@@ -1381,10 +1380,9 @@ def test_nested_steps_template_uses_steps_references():
 def test_result_of_a_nested_template_is_rejected_with_a_reason():
     messages = [issue.message for issue in plan_issues(unsupported_nested_result.workflow)]
 
-    assert messages == [
-        "{{tasks.call.outputs.result}} refers to a DAG or Steps template, which has no outputs.result;"
-        " output parameters are planned for Phase 3"
-    ]
+    assert any(
+        "{{tasks.call.outputs.result}}" in message and "has no outputs.result" in message for message in messages
+    )
 
 
 def test_indirect_template_recursion_is_rejected():

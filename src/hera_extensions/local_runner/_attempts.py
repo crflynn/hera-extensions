@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 
-from hera_extensions.local_runner._workspace import ArtifactError
 from hera_extensions.local_runner._workspace import RunWorkspace
+from hera_extensions.local_runner._workspace import WorkspaceError
 from hera_extensions.local_runner.executors import Executor
 from hera_extensions.local_runner.results import Phase
 from hera_extensions.local_runner.results import TaskResult
@@ -57,7 +57,7 @@ def _wait_for_retry(delay: float, cancel_event: Event | None, stop_event: Event 
             time.sleep(remaining)
 
 
-class _ArtifactDeadlineExceeded(Exception):
+class _OutputDeadlineExceeded(Exception):
     pass
 
 
@@ -77,10 +77,10 @@ def run_attempts(
                 shared_deadline = template_deadline
                 deadline_label = f"template timeout {script.timeout_seconds:g}s"
 
-        def check_artifact_io() -> None:
+        def check_output_io() -> None:
             raise_if_cancelled(cancel_event, stop_event)
             if shared_deadline is not None and time.monotonic() >= shared_deadline:
-                raise _ArtifactDeadlineExceeded(f"{deadline_label} exceeded")
+                raise _OutputDeadlineExceeded(f"{deadline_label} exceeded")
 
         run_with_timeout = getattr(executor, "run_with_timeout", None)
         if (script.active_deadline_seconds is not None or shared_deadline is not None) and not callable(
@@ -90,15 +90,20 @@ def run_attempts(
                 "executor does not support activeDeadlineSeconds or template timeout; use SubprocessExecutor"
             )
         if task.artifact_inputs:
-            task.workspace.materialize(task.task_dir, task.artifact_inputs, check_artifact_io)
+            task.workspace.materialize(task.task_dir, task.artifact_inputs, check_output_io)
         retry_started = time.monotonic()
         outcome = None
         shared_deadline_limited = False
         shared_deadline_expired = False
         for attempt in range(script.retry_limit + 1):
             raise_if_cancelled(cancel_event, stop_event)
-            if attempt and script.output_artifacts:
-                task.workspace.clear_outputs(task.task_dir, script.output_artifacts, check_artifact_io)
+            if attempt:
+                if script.output_artifacts:
+                    task.workspace.clear_outputs(task.task_dir, script.output_artifacts, check_output_io)
+                if script.output_parameters:
+                    task.workspace.clear_outputs(
+                        task.task_dir, script.output_parameters, check_output_io, kind="parameter"
+                    )
             attempt_timeout_seconds: float | None = script.active_deadline_seconds
             shared_deadline_limited = False
             if shared_deadline is not None:
@@ -152,7 +157,7 @@ def run_attempts(
                 message=f"{deadline_label} expired before task start",
                 duration_seconds=time.monotonic() - task.started,
             )
-    except _ArtifactDeadlineExceeded as error:
+    except _OutputDeadlineExceeded as error:
         return TaskResult(
             name=task.name,
             template=script.name,
@@ -182,12 +187,18 @@ def run_attempts(
         message = None if succeeded else f"exit code {outcome.exit_code}"
     phase = Phase.SUCCEEDED if succeeded else Phase.FAILED
     artifacts = ()
-    if succeeded and script.output_artifacts:
+    output_parameters: dict[str, str] = {}
+    if succeeded and (script.output_parameters or script.output_artifacts):
         try:
-            artifacts = task.workspace.publish(task.task_dir, script.output_artifacts, check_artifact_io)
-        except _ArtifactDeadlineExceeded as error:
+            if script.output_parameters:
+                output_parameters = task.workspace.read_parameters(
+                    task.task_dir, script.output_parameters, check_output_io
+                )
+            if script.output_artifacts:
+                artifacts = task.workspace.publish(task.task_dir, script.output_artifacts, check_output_io)
+        except _OutputDeadlineExceeded as error:
             phase, message = Phase.FAILED, str(error)
-        except ArtifactError as error:
+        except WorkspaceError as error:
             raise_if_cancelled(cancel_event, stop_event)
             phase, message = Phase.ERROR, str(error)
     return TaskResult(
@@ -195,6 +206,7 @@ def run_attempts(
         template=script.name,
         phase=phase,
         inputs=task.inputs,
+        output_parameters=output_parameters if phase is Phase.SUCCEEDED else {},
         output_artifacts=artifacts,
         result=_result(outcome.stdout) if phase is Phase.SUCCEEDED else None,
         stdout=outcome.stdout,

@@ -20,6 +20,9 @@ from pathlib import Path
 RUNNER_MODULE = "hera.workflows.runner"
 RUNNER_SOURCE = "{{inputs.parameters}}"
 INPUTS_FILE = "inputs.json"
+OUTPUTS_ENV = "hera__outputs_directory"
+HERA_OUTPUTS_DIRECTORY = "/tmp/hera-outputs"
+LOCAL_OUTPUTS_DIRECTORY = ".hera-outputs"
 ENTRYPOINT = re.compile(r"[A-Za-z_][\w.]*:[A-Za-z_]\w*")
 
 
@@ -54,7 +57,7 @@ def import_root(module: str) -> Path | None:
     return path.parents[len(parts) - 1]
 
 
-def runner_source(entrypoint: str, inputs: Mapping[str, str]) -> str:
+def runner_source(entrypoint: str, inputs: Mapping[str, str], *, annotated_outputs: bool = False) -> str:
     """Return a program that runs Hera's runner for `entrypoint` with `inputs` as the template's input values."""
     module = entrypoint.split(":", 1)[0]
     root = import_root(module)
@@ -68,9 +71,22 @@ def runner_source(entrypoint: str, inputs: Mapping[str, str]) -> str:
     ]
     if root is not None:
         lines.append(f"sys.path.insert(0, {str(root)!r})")
-    lines += [
-        f"sys.argv = [{RUNNER_MODULE!r}, '-e', {entrypoint!r}, {INPUTS_FILE!r}]",
-        f"runpy.run_module({RUNNER_MODULE!r}, run_name='__main__', alter_sys=True)",
-        "",
-    ]
+    lines.append(f"sys.argv = [{RUNNER_MODULE!r}, '-e', {entrypoint!r}, {INPUTS_FILE!r}]")
+    launch = f"runpy.run_module({RUNNER_MODULE!r}, run_name='__main__', alter_sys=True)"
+    if annotated_outputs:
+        lines.insert(0, "import os")
+        lines += [
+            f"_previous_outputs_directory = os.environ.get({OUTPUTS_ENV!r})",
+            f"os.environ[{OUTPUTS_ENV!r}] = str(pathlib.Path.cwd() / {LOCAL_OUTPUTS_DIRECTORY!r})",
+            "try:",
+            f"    {launch}",
+            "finally:",
+            "    if _previous_outputs_directory is None:",
+            f"        os.environ.pop({OUTPUTS_ENV!r}, None)",
+            "    else:",
+            f"        os.environ[{OUTPUTS_ENV!r}] = _previous_outputs_directory",
+        ]
+    else:
+        lines.append(launch)
+    lines.append("")
     return "\n".join(lines)

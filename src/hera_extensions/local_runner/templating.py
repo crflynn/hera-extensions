@@ -5,6 +5,7 @@
 - `workflow.parameters.<name>`
 - `tasks.<name>.outputs.result` in DAG templates
 - `steps.<name>.outputs.result` in Steps templates
+- `tasks.<name>.outputs.parameters.<name>` and `steps.<name>.outputs.parameters.<name>` in graph arguments
 - `workflow.status` in inline Script sources, DAG/Steps `when` conditions, and graph task arguments
 - direct variable-reference expression tags in inline Script sources and graph task arguments
 - expression tags comparing a string parameter to a literal in those same fields
@@ -21,11 +22,12 @@ import re
 from collections.abc import Callable
 
 _TAG = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
-_NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
-_INPUT = re.compile(rf"inputs\.parameters\.({_NAME})")
-_WORKFLOW = re.compile(rf"workflow\.parameters\.({_NAME})")
-_RESULT = re.compile(rf"(tasks|steps)\.({_NAME})\.outputs\.result")
-_STATUS = re.compile(rf"(tasks|steps)\.({_NAME})\.status")
+PARAMETER_NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+_INPUT = re.compile(rf"inputs\.parameters\.({PARAMETER_NAME})")
+_WORKFLOW = re.compile(rf"workflow\.parameters\.({PARAMETER_NAME})")
+_RESULT = re.compile(rf"(tasks|steps)\.({PARAMETER_NAME})\.outputs\.result")
+_STATUS = re.compile(rf"(tasks|steps)\.({PARAMETER_NAME})\.status")
+_OUTPUT_PARAMETER = re.compile(rf"(tasks|steps)\.([A-Za-z0-9][A-Za-z0-9_-]*)\.outputs\.parameters\.({PARAMETER_NAME})")
 
 _EXPRESSION_IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
 _EXPRESSION = re.compile(
@@ -82,12 +84,14 @@ def parameter_comparison(tag: str) -> tuple[str, str, str] | None:
     return _reference(expression), operator, expression["literal"][1:-1]
 
 
-def classify(reference: str) -> tuple[str, str] | tuple[str, str, str] | None:
-    """Classify a simple reference as an input, workflow parameter, task/step result, or task/step status."""
+def classify(reference: str) -> tuple[str, str] | tuple[str, str, str] | tuple[str, str, str, str] | None:
+    """Classify a simple reference to an input, workflow parameter, or task/step value."""
     if match := _INPUT.fullmatch(reference):
         return ("input", match.group(1))
     if match := _WORKFLOW.fullmatch(reference):
         return ("workflow", match.group(1))
+    if match := _OUTPUT_PARAMETER.fullmatch(reference):
+        return (match.group(1), match.group(2), "parameter", match.group(3))
     if match := _RESULT.fullmatch(reference):
         return (match.group(1), match.group(2), "result")
     if match := _STATUS.fullmatch(reference):
