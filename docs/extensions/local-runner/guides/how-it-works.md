@@ -24,6 +24,8 @@
    For a runner-constructor script, `script.py` is a short launcher for Hera's runner module instead.
    With Docker selected, the runner launches Container templates in their image and mounts only the task directory from the host.
    When a task uses [local artifacts](usage.md#pass-files-between-tasks), the runner copies inputs before execution and publishes output snapshots only after it succeeds.
+   For absolute Docker artifact paths, the runner uses bounded Docker archive transfers: inputs are copied in before the container starts, and outputs are copied out of the stopped container after a zero exit.
+   The runner removes the container after the attempt; `workdir` retains the host snapshots, not the container files.
 1. **Report.**
    The runner returns a `WorkflowResult` with the phase, inputs, output, and timing of every task.
 

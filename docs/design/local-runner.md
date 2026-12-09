@@ -106,7 +106,7 @@ Phase 1 intentionally starts with Python-backed tasks, not every Argo container 
 | Container templates | Phase 3, constrained | `container_runtime="docker"` runs supported templates on a local Docker daemon. There is no host-command fallback. |
 | Parameters and results | Script and Container parameters; nested DAG and Steps output forwarding | Hera handles typed runner arguments and return serialization. A nested DAG or Steps template can forward a direct named child output with `valueFrom.parameter`. Graph outputs on the entrypoint or `onExit`, global outputs, and expression-valued output declarations are not supported. |
 | `when`, `depends`, expressions, loops | Phase 2 supported subset | Support string equality and inequality conditions, DAG status terms with boolean composition, and `continueOn` for failed or errored tasks and steps. Support static and bounded dynamic fan-out from declared parameters, inputs, or prior results. Support direct expression references and quoted string parameter comparisons in the documented fields. Reject forms outside the supported subset. |
-| Artifacts and volumes | Local Script and Container artifact subset; volumes unsupported | Local file and directory handoff uses task-relative paths and does not reproduce artifact repositories or Kubernetes volumes. |
+| Artifacts and volumes | Local Script and Container artifact subset; volumes unsupported | Local handoff uses task-relative paths for files and directories and selected absolute container paths for regular files only. It does not reproduce artifact repositories or Kubernetes volumes. |
 | Retries, timeouts, cancellation, exit handlers | Supported Script and Container subset | Bound retries, backoff, and pending timeout. The subprocess executor and Docker enforce task and workflow deadlines. Cancellation stops new tasks and retries, but the in-process executor cannot interrupt active Python code. |
 | HTTP and Data templates | Phase 4 evaluation | Network access creates external side effects and needs explicit policy and timeout behavior. |
 | Resource templates, Suspend, plugins | Unsupported initially; Phase 4 evaluation | Resource templates mutate/read Kubernetes resources; Suspend depends on controller/user interaction; plugins require external contracts. No implicit cluster calls. |
@@ -143,7 +143,7 @@ The runner must report these states without converting partial execution into su
 - Local execution can run arbitrary user code. Document the trust model and do not describe process execution as a security sandbox.
 - Container execution must not be enabled implicitly. Document host mounts, environment variables, network access, credentials, image pulls, and available runtime controls.
 - Do not print secrets or serialize sensitive inputs into logs by default. Clarify which workflow values and task outputs are retained.
-- Resolve artifact paths within the selected workspace and define symlink and cleanup behavior.
+- Keep artifact snapshots in the selected workspace, define symlink and cleanup behavior, and do not add host mounts for absolute container paths.
 - Avoid any implicit Kubernetes or Argo API access. If future adapters make network calls or mutate external systems, require explicit opt-in and surface the effects before execution.
 - Provide actionable errors for invalid workflow structures and unavailable local dependencies.
 
@@ -304,12 +304,13 @@ FIXTURES
 
 These changes are separate from the published `1.1.0` results and reproducer above.
 Direct named parameter forwarding through nested DAG and Steps calls addresses `dag_input_output` without adding expression-valued outputs.
-Phase 4 adapter evaluation remains paused; the follow-up tests the pilot cases without relaxing artifact path or Docker restrictions.
+Opted-in Docker file artifact transfers address `upstream/artifact_passing` without adding host mounts or absolute paths for host Script artifacts.
+Phase 4 adapter evaluation remains paused.
 
-| Upstream case | Local adaptation |
+| Upstream case | Local coverage |
 | --- | --- |
 | `dags/dag_diamond_with_container` | The [container diamond](../../tests/fixtures/workflows/hera_pilot_container_diamond.py) uses a literal `echo` command with the parameter in `args` and checks all four task labels on `busybox:1.37`. |
-| `upstream/artifact_passing` | The [artifact handoff](../../tests/fixtures/workflows/hera_pilot_artifact_passing.py) uses two `busybox:1.37` containers and updates both artifact declarations and commands to use task-relative paths. The consumer prints the same bytes as the producer. |
+| `upstream/artifact_passing` | The live test loads a [verbatim snapshot](../../tests/fixtures/upstream/artifact_passing.py.txt) of the [pinned Hera source](https://github.com/argoproj-labs/hera/blob/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows/upstream/artifact_passing.py). It substitutes `busybox:1.37` for the source's `busybox` and `alpine:latest` images, but leaves both `/tmp` artifact paths and all commands unchanged. The test checks that the consumer prints the producer's bytes; the [relative-path adaptation](../../tests/fixtures/workflows/hera_pilot_artifact_passing.py) remains a separate regression case. |
 | `dags/conditional_dag_parameter_output` | The [conditional DAG](../../tests/fixtures/workflows/hera_pilot_conditional_dag.py) drops the expression-valued output and makes the coin result configurable. The tests choose each branch in turn and read the selected leaf's result. |
 | `scripts/script_runner_io` | The [typed I/O example](../../tests/fixtures/workflows/hera_pilot_typed_io.py) binds parameters by their function argument names and reads and writes artifacts at explicitly declared relative paths. Hera parses a compact nested JSON parameter into a Pydantic model and returns the intended exit code `1`. Automatic typed-artifact I/O is still unsupported. |
 
@@ -319,7 +320,7 @@ Run the host adaptations from the repository root:
 uv run --group dev pytest tests/integration/local_runner/test_pilot_adaptations.py
 ```
 
-Run the two live Container adaptations with a Docker CLI and a local Unix-socket Linux Docker daemon:
+Run the live Container pilot cases with a Docker CLI and a local Unix-socket Linux Docker daemon:
 
 ```bash
 HERA_EXTENSIONS_TEST_DOCKER=1 uv run --group dev pytest tests/integration/local_runner/test_docker.py -k pilot

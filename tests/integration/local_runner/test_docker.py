@@ -7,6 +7,7 @@ import time
 from concurrent.futures import CancelledError
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from runpy import run_path
 from threading import Event
 
 import pytest
@@ -44,6 +45,77 @@ def test_pilot_container_steps_pass_artifact_bytes_via_relative_paths():
 
     assert result.succeeded, result.failed_tasks
     assert result.tasks["generate-artifact"].stdout == result.tasks["consume-artifact"].stdout == "hello world\n"
+
+
+@pytest.fixture
+def upstream_artifact_passing():
+    source = Path(__file__).parents[2] / "fixtures/upstream/artifact_passing.py.txt"
+    manifest = run_path(str(source))["w"].to_dict()
+    # Use the same cached BusyBox tag as the other live cases, without rewriting any paths or commands.
+    for template in manifest["spec"]["templates"]:
+        if "container" in template:
+            template["container"]["image"] = IMAGE
+    return manifest
+
+
+@requires_docker
+@pytest.mark.parametrize("retain", [False, True])
+def test_pilot_upstream_artifact_passing_preserves_absolute_paths(upstream_artifact_passing, retain, tmp_path):
+    result = run(
+        upstream_artifact_passing,
+        container_runtime="docker",
+        artifact_limits=ArtifactLimits(max_artifacts=2, max_artifact_bytes=12, max_total_bytes=24),
+        workdir=tmp_path if retain else None,
+    )
+
+    assert result.succeeded, result.failed_tasks
+    producer = result.tasks["generate-artifact"]
+    assert producer.stdout == result.tasks["consume-artifact"].stdout == "hello world\n"
+    (artifact,) = producer.output_artifacts
+    assert (artifact.name, artifact.relative_path, artifact.kind, artifact.size_bytes) == (
+        "hello-art",
+        "/tmp/hello_world.txt",
+        "file",
+        12,
+    )
+    if retain:
+        assert result.run_dir is not None
+        assert artifact.path is not None and artifact.path.is_relative_to(result.run_dir)
+        assert artifact.path.read_bytes() == b"hello world\n"
+    else:
+        assert artifact.path is None
+
+
+@requires_docker
+@pytest.mark.parametrize(
+    ("destination", "limits", "expected_error"),
+    [
+        ("/tmp/message", ArtifactLimits(max_artifacts=1, max_artifact_bytes=64, max_total_bytes=256), "max_artifacts"),
+        ("/tmp/message", ArtifactLimits(max_artifacts=4, max_artifact_bytes=64, max_total_bytes=23), "max_total_bytes"),
+        ("/tmp/missing-parent/message", LIMITS, "/tmp/missing-parent"),
+    ],
+    ids=["count", "total-bytes", "missing-parent"],
+)
+def test_docker_absolute_input_staging_failure_prevents_command(
+    upstream_artifact_passing, destination, limits, expected_error
+):
+    reader = next(
+        template
+        for template in upstream_artifact_passing["spec"]["templates"]
+        if template["name"] == "print-message-from-file"
+    )
+    reader["inputs"]["artifacts"][0]["path"] = destination
+    reader["container"]["args"] = ["echo started; cat /tmp/message"]
+
+    result = run(upstream_artifact_passing, container_runtime="docker", artifact_limits=limits)
+
+    producer = result.tasks["generate-artifact"]
+    assert producer.phase is Phase.SUCCEEDED
+    assert producer.output_artifacts[0].size_bytes == 12
+    consumer = result.tasks["consume-artifact"]
+    assert consumer.phase is Phase.ERROR and consumer.exit_code is None
+    assert consumer.message is not None and expected_error in consumer.message
+    assert not consumer.stdout
 
 
 def container(command, **fields):
@@ -190,6 +262,122 @@ def test_artifacts_pass_between_host_and_docker_and_workspaces_follow_retention(
         assert task.phase is Phase.FAILED
         assert result.tasks["read"].phase is Phase.OMITTED
         assert not task.output_artifacts and not task.output_parameters
+
+
+@requires_docker
+@pytest.mark.parametrize(
+    ("create_data", "max_artifact_bytes", "max_total_bytes", "expected_limit"),
+    [
+        ("true", 64, 256, None),
+        ("ln -s /tmp/target /tmp/data", 64, 256, None),
+        ("mkdir /tmp/data", 64, 256, None),
+        ("printf 12345 >/tmp/data", 4, 256, "max_artifact_bytes"),
+        ("printf 123 >/tmp/data", 64, 4, "max_total_bytes"),
+    ],
+    ids=["missing", "symlink", "directory", "per-artifact-bytes", "total-bytes"],
+)
+def test_docker_absolute_output_failure_rolls_back_publication_and_removes_container(
+    create_data, max_artifact_bytes, max_total_bytes, expected_limit, tmp_path
+):
+    worker = container(
+        f"cat /etc/hostname; printf ok >first; printf target >/tmp/target; printf 7 >count; {create_data}",
+        outputs={
+            "artifacts": [{"name": "first", "path": "first"}, {"name": "data", "path": "/tmp/data"}],
+            "parameters": [{"name": "count", "valueFrom": {"path": "count"}}],
+        },
+    )
+
+    result = run(
+        workflow("worker", worker),
+        container_runtime="docker",
+        artifact_limits=ArtifactLimits(
+            max_artifacts=4, max_artifact_bytes=max_artifact_bytes, max_total_bytes=max_total_bytes
+        ),
+        workdir=tmp_path,
+    )
+
+    task = result.tasks["worker"]
+    assert task.phase is Phase.ERROR and task.exit_code == 0
+    assert task.message is not None and "data" in task.message
+    if expected_limit is not None:
+        assert expected_limit in task.message
+    assert not task.output_artifacts and not task.output_parameters
+    assert result.run_dir is not None
+    assert not list((result.run_dir / ".artifacts").rglob("*"))
+    assert_container_removed(task.stdout.strip())
+
+
+@requires_docker
+def test_docker_absolute_input_is_restaged_on_retry_between_relative_host_artifacts(tmp_path):
+    producer = {
+        "name": "produce",
+        "script": {
+            "image": "python:3.12",
+            "source": "from pathlib import Path\nPath('original').write_bytes(b'original\\n')\n",
+        },
+        "outputs": {"artifacts": [{"name": "payload", "path": "original"}]},
+    }
+    worker = container(
+        "cat /etc/hostname >>attempts\n"
+        "if [ ! -f attempted ]; then\n"
+        "    touch attempted\n"
+        "    printf changed >/tmp/in\n"
+        "    printf stale >/tmp/out\n"
+        "    exit 7\n"
+        "fi\n"
+        "test ! -e /tmp/out\n"
+        "cat /tmp/in >/tmp/out\n",
+        retryStrategy={"limit": 1},
+        inputs={"artifacts": [{"name": "payload", "path": "/tmp/in"}]},
+        outputs={"artifacts": [{"name": "payload", "path": "/tmp/out"}]},
+    )
+    reader = {
+        "name": "read",
+        "script": {
+            "image": "python:3.12",
+            "source": "from pathlib import Path\nprint(Path('received').read_text(), end='')\n",
+        },
+        "inputs": {"artifacts": [{"name": "payload", "path": "received"}]},
+    }
+    main = {
+        "name": "main",
+        "steps": [
+            [{"name": "produce", "template": "produce"}],
+            [
+                {
+                    "name": "worker",
+                    "template": "worker",
+                    "arguments": {
+                        "artifacts": [{"name": "payload", "from": "{{steps.produce.outputs.artifacts.payload}}"}],
+                    },
+                }
+            ],
+            [
+                {
+                    "name": "read",
+                    "template": "read",
+                    "arguments": {
+                        "artifacts": [{"name": "payload", "from": "{{steps.worker.outputs.artifacts.payload}}"}],
+                    },
+                }
+            ],
+        ],
+    }
+
+    result = run(
+        workflow("main", main, producer, worker, reader),
+        container_runtime="docker",
+        artifact_limits=LIMITS,
+        workdir=tmp_path,
+    )
+
+    assert result.succeeded, result.failed_tasks
+    assert result.tasks["read"].stdout == "original\n"
+    assert result.run_dir is not None
+    first, second = (result.run_dir / "worker/attempts").read_text().splitlines()
+    assert first != second
+    assert_container_removed(first)
+    assert_container_removed(second)
 
 
 @requires_docker

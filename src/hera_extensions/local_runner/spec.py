@@ -888,6 +888,8 @@ class _Checker:
         value: Any,
         location: str,
         paths: dict[tuple[str, ...], str],
+        *,
+        container: bool,
     ) -> tuple[ArtifactSpec, ...]:
         if not isinstance(value, list):
             self.issue(location, "expected a list of artifact declarations")
@@ -905,7 +907,9 @@ class _Checker:
                 self.issue(f"{item_location}.name", f"duplicate artifact name {name!r}")
             else:
                 names.add(name)
-            path = self.workspace_path(declaration.get("path"), f"{item_location}.path", paths, "artifact")
+            path = self.workspace_path(
+                declaration.get("path"), f"{item_location}.path", paths, "artifact", container=container
+            )
             if path is None:
                 continue
             if isinstance(name, str) and len(self.issues) == previous_issue_count:
@@ -913,12 +917,27 @@ class _Checker:
         return tuple(result)
 
     def workspace_path(
-        self, path: object, location: str, paths: dict[tuple[str, ...], str], kind: Literal["artifact", "parameter"]
+        self,
+        path: object,
+        location: str,
+        paths: dict[tuple[str, ...], str],
+        kind: Literal["artifact", "parameter"],
+        *,
+        container: bool = False,
     ) -> str | None:
-        if not isinstance(path, str) or (parts := _artifact_path_parts(path)) is None:
-            self.issue(location, f"expected a portable normalized relative POSIX {kind} path")
+        absolute = isinstance(path, str) and path.startswith("/")
+        if absolute and not container:
+            self.issue(location, "absolute paths are supported only for Docker file artifacts")
             return None
-        if parts[0] in {"script.py", "inputs.json"}:
+        if not isinstance(path, str) or (parts := _artifact_path_parts(path[1:] if absolute else path)) is None:
+            self.issue(location, f"expected a portable normalized POSIX {kind} path")
+            return None
+        if absolute:
+            if parts[0] in {"dev", "proc", "sys", "workspace"}:
+                self.issue(location, "absolute Docker artifact paths cannot target /dev, /proc, /sys, or /workspace")
+                return None
+            parts = ("/", *parts)
+        elif parts[0] in {"script.py", "inputs.json"}:
             self.issue(location, "path overlaps a local runner execution file")
             return None
         for other, other_path in paths.items():
@@ -965,14 +984,18 @@ class _Checker:
         return tuple(result)
 
     def executable_io(
-        self, template: dict[str, Any], raw_inputs: dict[str, Any], location: str, *, runner: bool
+        self, template: dict[str, Any], raw_inputs: dict[str, Any], location: str, *, runner: bool, container: bool
     ) -> tuple[tuple[ArtifactSpec, ...], tuple[ArtifactSpec, ...], tuple[OutputParameter, ...]]:
         paths: dict[tuple[str, ...], str] = {}
-        inputs = self.artifact_specs(raw_inputs.get("artifacts", []), f"{location}.inputs.artifacts", paths)
+        inputs = self.artifact_specs(
+            raw_inputs.get("artifacts", []), f"{location}.inputs.artifacts", paths, container=container
+        )
         outputs_location = f"{location}.outputs"
         raw_outputs = template.get("outputs", {})
         outputs = self.keys(raw_outputs, {"artifacts", "parameters"}, outputs_location)
-        artifacts = self.artifact_specs(outputs.get("artifacts", []), f"{outputs_location}.artifacts", paths)
+        artifacts = self.artifact_specs(
+            outputs.get("artifacts", []), f"{outputs_location}.artifacts", paths, container=container
+        )
         if "outputs" in template and isinstance(raw_outputs, Mapping) and not outputs:
             self.issue(outputs_location, "expected artifact or output parameter declarations")
         parameters = self.output_parameter_specs(
@@ -1080,7 +1103,7 @@ class _Checker:
         )
         runner = entrypoint is not None
         input_artifacts, output_artifacts, output_parameters = self.executable_io(
-            template, raw_inputs, location, runner=runner
+            template, raw_inputs, location, runner=runner, container=kind == "container"
         )
         fields: dict[str, Any] = {
             "name": name,

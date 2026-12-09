@@ -164,7 +164,7 @@ It runs the command as the caller's numeric UID and GID, disables task networkin
 The runner does not expose the Docker socket, support arbitrary mounts, or reproduce Kubernetes volumes.
 Use trusted workflow code and images; the local runner is not a security sandbox.
 
-Task timeouts cover pulling and running the container.
+Task timeouts cover pulling the image, transferring absolute-path artifacts, and running the container.
 The runner removes task containers and their anonymous volumes after each attempt, including failure, timeout, and cancellation; it does not remove images.
 Cleanup can fail if Docker becomes unavailable.
 `workdir` still controls whether the host task files and artifact snapshots are retained.
@@ -237,7 +237,14 @@ For a runner-constructor script, the directory also holds `inputs.json`, the inp
 
 Supported Script and Container templates can declare file or directory outputs in `outputs.artifacts` and consume them through `inputs.artifacts`.
 Each declaration uses `name` and `path`.
-The path is relative to the task directory; absolute paths, traversal, symlinks, overlapping paths, and paths under `script.py` or `inputs.json` are not accepted.
+Relative paths resolve in the task directory, which is `/workspace` in a container.
+The runner rejects traversal, symlinks, overlapping paths, and paths under `script.py` or `inputs.json`.
+
+With `container_runtime="docker"`, a Container template can also declare a normalized absolute POSIX artifact path such as `/tmp/report.txt`.
+Only regular files are supported at absolute paths, and the parent directory of an absolute input must already exist in the container.
+The runner copies these files through Docker without mounting any additional host paths.
+Absolute declarations at or below `/workspace`, `/proc`, `/sys`, and `/dev` are not accepted; use a relative declaration for a file in `/workspace`.
+Absolute artifact paths in host Scripts and absolute output parameter paths in Containers or inline Scripts are not supported.
 
 On the consuming task or step, set `arguments.artifacts` to bind each input name to a producer's output:
 
@@ -266,13 +273,18 @@ limits = ArtifactLimits(
 result = run(workflow, artifact_limits=limits, workdir="runs")
 ```
 
-The limits apply to published snapshots and input copies together, not to files that task code writes itself.
+Add `container_runtime="docker"` if the workflow uses Container templates.
+
+The same count, per-artifact size, and total size limits apply to relative and absolute paths.
+The limits count published snapshots and input copies together, not files that task code writes itself.
 When a task succeeds, the runner snapshots its declared outputs, then gives each consumer a private writable copy.
 If an output is missing or cannot be copied, the producer is `Error` and publishes none of its outputs.
-Before a retry, the runner clears only the declared output paths so a new attempt cannot publish stale output.
+Before a retry, the runner clears declared outputs in the task directory so a new attempt cannot publish stale output.
+Each Docker attempt starts a new container and receives a fresh copy of its absolute-path inputs.
 
 `result.tasks["build"].output_artifacts` lists the published outputs and their sizes in bytes.
-With `workdir`, each record's `path` points to the retained snapshot.
+Each record's `relative_path` is the declared path, including the leading `/` for an absolute container path.
+With `workdir`, each record's `path` points to the retained host snapshot, not to the original file in the container.
 Without `workdir`, handoff still works, but the workspace is deleted and `path` is `None`.
 Artifact data is not included in results or written to runner logs.
 

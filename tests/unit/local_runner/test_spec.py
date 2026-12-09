@@ -1523,6 +1523,29 @@ def test_standalone_container_plan_binds_parameters_and_shares_timeouts_and_retr
     assert container.retry_backoff.cap_seconds == 2
 
 
+@pytest.mark.parametrize(
+    "path", ["/", "/tmp/../report", "//tmp/report", "/tmp/report/", "/workspace/report", "/proc/info"]
+)
+def test_container_rejects_nonportable_or_reserved_absolute_artifact_paths(path):
+    manifest = _container_manifest()
+    echo = template(manifest, "echo")
+    echo["outputs"] = {"artifacts": [{"name": "report", "path": path}]}
+
+    issues = validate(manifest, container_runtime="docker")
+
+    assert any(issue.location == "spec.templates[echo].outputs.artifacts[0].path" for issue in issues)
+
+
+def test_container_absolute_artifacts_do_not_allow_absolute_output_parameters():
+    manifest = _container_manifest()
+    echo = template(manifest, "echo")
+    echo["outputs"] = {"parameters": [{"name": "report", "valueFrom": {"path": "/tmp/report"}}]}
+
+    issues = validate(manifest, container_runtime="docker")
+
+    assert any(issue.location == "spec.templates[echo].outputs.parameters[0].valueFrom.path" for issue in issues)
+
+
 @pytest.mark.parametrize("kind", ["dag", "steps"])
 def test_mixed_plan_binds_container_artifacts_and_named_parameters_in_both_directions(kind):
     manifest = _container_manifest()

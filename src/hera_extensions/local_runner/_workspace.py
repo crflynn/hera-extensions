@@ -28,6 +28,8 @@ _STORE = ".artifacts"
 _CHUNK_BYTES = 64 * 1024
 _MAX_PARAMETER_BYTES = 256 * 1024
 
+DownloadArtifact = Callable[[str, Path, Callable[[int], None]], None]
+
 
 class WorkspaceError(LocalRunnerError):
     """A task's workspace files could not be collected, materialized, or cleared."""
@@ -55,7 +57,12 @@ class RunWorkspace:
         _directory(self.root, self._task_parts(task_dir), create=True)
 
     def publish(
-        self, task_dir: Path, outputs: tuple[ArtifactSpec, ...], check: Callable[[], None]
+        self,
+        task_dir: Path,
+        outputs: tuple[ArtifactSpec, ...],
+        check: Callable[[], None],
+        *,
+        download: DownloadArtifact | None = None,
     ) -> tuple[ArtifactResult, ...]:
         """Copy every declared output, then make the complete producer batch available."""
         if not outputs:
@@ -70,15 +77,21 @@ class RunWorkspace:
                 with _workspace_operation(f"output artifact {output.name!r} for task {task_dir}", check) as boundary:
                     boundary()
                     task_parts = self._task_parts(task_dir)
-                    parts = _declared_parts(output.path)
-                    source = _directory(self.root, (*task_parts, *parts[:-1])) / parts[-1]
                     stored_name = str(len(results))
                     self._reserve(reservation)
                     if stage is None:
                         parent = _directory(self.root, (_STORE, *task_parts[:-1]), create=True)
                         destination = parent / task_parts[-1]
                         stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=parent))
-                    kind = self._copy(source, stage / stored_name, reservation, boundary)
+                    if output.path.startswith("/"):
+                        if download is None:
+                            raise WorkspaceError("absolute Docker artifact requires a container transfer")
+                        download(output.path, stage / stored_name, lambda size: self._charge(reservation, size))
+                        kind: Literal["file", "directory"] = "file"
+                    else:
+                        parts = _declared_parts(output.path)
+                        source = _directory(self.root, (*task_parts, *parts[:-1])) / parts[-1]
+                        kind = self._copy(source, stage / stored_name, reservation, boundary)
                     assert destination is not None
                     snapshot = destination / stored_name
                     snapshots[output.name] = snapshot
@@ -110,12 +123,13 @@ class RunWorkspace:
 
     def materialize(
         self, task_dir: Path, inputs: tuple[tuple[ArtifactSpec, Path, str], ...], check: Callable[[], None]
-    ) -> None:
-        """Copy the referenced snapshots into a task's directory without sharing writable files."""
+    ) -> tuple[tuple[Path, str], ...]:
+        """Copy relative inputs and return private file snapshots to stage inside the container."""
         if not inputs:
-            return
+            return ()
         destinations: list[Path] = []
         parents: list[Path] = []
+        container_inputs: list[tuple[Path, str]] = []
         reservation = _Reservation()
         try:
             for declaration, producer, name in inputs:
@@ -129,12 +143,21 @@ class RunWorkspace:
                     if snapshot is None:
                         raise WorkspaceError("producer output was not published")
                     _directory(self.root, snapshot.parent.relative_to(self.root).parts)
+                    self._reserve(reservation)
+                    if declaration.path.startswith("/"):
+                        metadata = snapshot.lstat()
+                        if _kind(snapshot, metadata) != "file":
+                            raise WorkspaceError("absolute Docker input artifact requires a regular file")
+                        self._charge(reservation, metadata.st_size)
+                        boundary()
+                        container_inputs.append((snapshot, declaration.path))
+                        continue
                     task_parts = self._task_parts(task_dir)
                     parts = _declared_parts(declaration.path)
-                    self._reserve(reservation)
                     parent = _directory(self.root, (*task_parts, *parts[:-1]), create=True, created=parents)
                     self._copy(snapshot, parent / parts[-1], reservation, boundary, created=destinations)
                     boundary()
+            return tuple(container_inputs)
         except BaseException as primary:
             try:
                 _rollback(primary, reversed(destinations), _remove)
@@ -181,8 +204,10 @@ class RunWorkspace:
         *,
         kind: Literal["artifact", "parameter"] = "artifact",
     ) -> None:
-        """Remove only declared output paths, leaving inputs and other task files alone."""
+        """Clear workspace outputs; absolute container files die with the previous attempt's container."""
         for output in outputs:
+            if output.path.startswith("/"):
+                continue
             with _workspace_operation(f"output {kind} {output.name!r} for task {task_dir}", check) as boundary:
                 boundary()
                 task_parts = self._task_parts(task_dir)
