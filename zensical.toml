@@ -40,7 +40,14 @@ nav = [
   ] },
   { "Development" = "development/index.md" },
   { "Design" = [
-    { "PRD" = "design/prd.md" },
+    { "PRDs" = [
+      "design/prd.md",
+      { "Local runner" = "design/local-runner-prd.md" },
+      { "Validation" = "design/validation-prd.md" },
+      { "Helm" = "design/helm-prd.md" },
+      { "Schedules" = "design/schedules-prd.md" },
+      { "TemplateTag" = "design/template-tags-prd.md" },
+    ] },
     { "Phase 0 notes" = "design/phase-0.md" },
     { "Phase 1 notes" = "design/phase-1.md" },
     { "Templating extension" = "design/templating.md" },

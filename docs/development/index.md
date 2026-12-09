@@ -99,6 +99,6 @@ Do not use the autorefs `[text][identifier]` form, because mdformat escapes its 
 
 ## Design documents
 
-- The [PRD](../design/prd.md) defines the product scope and feature phases.
+- The [local runner PRD](../design/local-runner-prd.md) defines its product scope and feature phases.
 - The [Phase 0 notes](../design/phase-0.md) record findings and decisions from the first spike.
 - The [Phase 1 notes](../design/phase-1.md) record decisions for Phase 1 features, such as nested templates.

@@ -15,7 +15,7 @@ A successful local run does not prove that the workflow behaves the same way in 
 ## Status
 
 The project is alpha.
-The [local runner PRD](design/prd.md) describes the execution scope.
+The [extension PRDs](design/prd.md) define product scope for all five extensions.
 The API can change between releases.
 
 ## Install

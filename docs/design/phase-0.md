@@ -1,6 +1,6 @@
 # Phase 0 notes
 
-This page records spike findings for the Phase 0 contract in the [PRD](prd.md).
+This page records spike findings for the Phase 0 contract in the [local runner PRD](local-runner-prd.md).
 It is a working log, not a compatibility commitment.
 
 ## Hera 7.2.0 object model

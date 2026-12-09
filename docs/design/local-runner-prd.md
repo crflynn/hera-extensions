@@ -1,0 +1,252 @@
+# Local Runner PRD
+
+## Status
+
+Phase 0 (the local-runner contract and execution-model spike) is complete; see [Phase 0 closeout](phase-0.md#phase-0-closeout).
+Phase 1 implementation is complete based on the [acceptance audit](phase-1.md#phase-1-implementation-closeout), with representative Hera upstream examples now exercised by the integration suite.
+Phase 2 implementation is complete for the [documented control-flow subset](#phase-2-implementation-closeout).
+Phase 3 is complete for the documented local data and Docker Container subset; see [Phase 3 closeout](#phase-3-implementation-closeout).
+Published Hera and Argo examples provide feature acceptance evidence; no private workflows are required for that acceptance.
+Package ownership and adoption targets remain open.
+
+## Summary
+
+Create a Python package that executes a documented subset of Hera workflows on a developer's machine. It should let users test workflow logic and task wiring without submitting a workflow to Argo or starting Kubernetes. The package must state which workflow features it supports, reject unsupported features clearly, and avoid implying that local results prove Argo equivalence.
+
+The proposed product is a local execution engine, not a local Argo Workflows installation. The project should prioritize a small, reliable subset and expand by explicit feature phases.
+
+## Problem and evidence
+
+Hera primarily constructs and submits workflow specifications for execution by Argo. Argo workflows cover more than Python function calls: they include containerized templates, DAG and Steps control flow, parameter and artifact passing, retries, expressions, fan-out, resource operations, suspension, and cluster integration.
+
+Hera previously had experimental decorator support for running some DAG and Steps functions as Python locally. Hera's current stable documentation marks this decorator feature as historical and unsupported. Documented limitations included incomplete handling of Argo expressions and loops. In November 2025, Hera issue #1492 was closed with the maintainer's comment that using the upstream Argo engine outside Kubernetes was the preferred direction. This leaves a product gap for a supported Python-package experience that runs a useful Hera workflow subset locally.
+
+Evidence:
+
+- [Hera README](https://github.com/argoproj-labs/hera): Hera is a Python SDK for constructing and submitting workflows to Argo; its documented setup requires an Argo server.
+- [Hera retired decorator guide](https://hera.readthedocs.io/en/stable/user-guides/retired/decorators/): prior local-run behavior and limitations; feature marked no longer supported.
+- [Hera issue #992](https://github.com/argoproj-labs/hera/issues/992): request for a local runner and an example of a user-written DAG executor.
+- [Hera issue #1492](https://github.com/argoproj-labs/hera/issues/1492): request for stronger local runtime semantics and project direction at closure.
+- [Argo core concepts](https://argo-workflows.readthedocs.io/en/latest/workflow-concepts/): workflow/template model and major template types.
+- [Argo field reference](https://argo-workflows.readthedocs.io/en/latest/fields/): broad workflow and template configuration surface.
+
+The Hera compatibility range is `>=7.2.0,<8`; CI checks its lower and upper dependency-resolution boundaries. This is a Hera compatibility policy, not an Argo-version conformance test.
+
+## Users and use cases
+
+- **Hera workflow author:** run a workflow locally to validate task logic, arguments, dependency order, and expected outputs before cluster submission.
+- **Application developer:** debug a failed or partially completed supported workflow without waiting for a Kubernetes environment.
+- **CI maintainer:** run deterministic workflow checks in CI without provisioning a cluster, while keeping Argo integration tests separate.
+
+Primary journey: author a workflow with Hera, invoke the Python API, provide workflow inputs, observe task execution and outputs, and receive an explicit result or a precise unsupported-feature error.
+
+## Goals and non-goals
+
+### Goals
+
+- Run supported Hera workflows without an Argo server, Kubernetes API, or cluster.
+- Support both sequential and dependency-driven orchestration within a declared feature subset.
+- Make task inputs, outputs, artifacts, statuses, and failures observable to the caller.
+- Make unsupported features and semantic differences explicit before execution where feasible.
+- Keep local execution opt-in and prevent accidental workflow submission or cluster mutation.
+- Define tests for the declared Hera range and each supported feature. Review changes to documented Argo behavior, but do not claim compatibility with a specific Argo release.
+
+### Non-goals
+
+- Implement the Argo controller, Kubernetes scheduler, workflow API, UI, or persistence layer.
+- Provide a CLI in the initial release; the Python API is the supported interface.
+- Claim full equivalence with Argo or validate Kubernetes deployment behavior.
+- Silently emulate cluster-only operations such as creating Kubernetes resources, using cluster RBAC, or relying on Kubernetes scheduling.
+- Replace Hera's existing submission and monitoring APIs.
+- Automatically change the workflow definition to make an unsupported workflow appear runnable.
+
+## Success metrics
+
+No baselines or numeric targets have been provided. Validate these measures before setting targets:
+
+- Number and share of target workflows that run locally without edits beyond the local-run invocation.
+- Share of supported-feature examples whose local outputs and task outcomes match the documented expected results.
+- Rate of unsupported-feature cases reported as explicit errors rather than partial or misleading success.
+- Time to run a representative local workflow compared with the team's current cluster-based development loop.
+
+## Requirements
+
+### Core requirements
+
+- **REQ-01 (must):** A caller can invoke a local workflow run with workflow inputs and receive a terminal workflow result.
+- **REQ-02 (must):** Running locally does not submit a Workflow, create Kubernetes resources, or call an Argo server unless the user explicitly selects a separately documented integration.
+- **REQ-03 (must):** The runner executes only features listed as supported for the installed runner/Hera version. It reports unsupported constructs with the workflow/template location and a useful reason; it must not silently skip them.
+- **REQ-04 (must):** The runner exposes workflow and task/template status, outputs, and errors in a documented result/API.
+- **REQ-05 (must):** The runner preserves declared task dependencies and the sequential/parallel structure of supported DAG and Steps templates.
+- **REQ-06 (must):** A failed task cannot be reported as successful. Workflow-level success/failure reflects the configured behavior of supported tasks and failure policies.
+- **REQ-07 (must):** The runner has bounded concurrency and cancellation behavior. The defaults and user controls must be documented.
+- **REQ-08 (must):** The runner identifies differences between local execution and Argo execution, including host/container environment differences and unsupported Kubernetes semantics.
+- **REQ-09 (should):** Users can select a working directory and inspect or retain task files. Argo artifact handoff is Phase 3.
+
+### Proposed feature phases
+
+The phases are an implementation proposal, not delivery commitments. Each phase expands the declared Hera-compatible feature subset; a feature is not supported until its semantics and acceptance tests are defined. This does not imply Argo-version equivalence.
+
+| Phase | Capability | Candidate scope | Exit condition |
+|---|---|---|---|
+| 0. Contract and spike | Compatibility and execution model | Select Hera versions and accepted input form (Hera object/spec and/or source entrypoint); identify the Script constructors/source forms that can execute without Argo; prove template validation and local execution without cluster access; publish the first feature matrix and unsupported-feature behavior. | A minimal end-to-end example runs locally; unsupported constructs fail before task execution; the input and Script execution contract is documented. |
+| 1. Python task workflows | Basic Hera workflow control flow | DAG and Steps orchestration; only Python Script templates using the Phase 0-validated source/constructor path; entrypoint, scalar parameters, task dependencies, results, task/workflow status, deterministic failure propagation, and bounded scheduling of independent tasks. Parallelism means independent DAG tasks or a declared parallel Steps group; it excludes Argo `withItems`/`withParam` fan-out. | Linear, independent-parallel, and diamond examples pass without an Argo/Kubernetes service; concurrency remains within its configured bound; unsupported script forms and loop constructs fail clearly. |
+| 2. Common control semantics | Runtime behavior | Conditional execution, enhanced DAG dependencies, bounded fan-out, Script retries and timeouts, workflow deadlines, cancellation, and exit handlers for the [supported subset](../extensions/local-runner/guides/supported-features.md). | Upstream-derived fixtures cover success, skip, failure, retry, timeout, cancellation, and loop fan-out; unsupported expression and operator forms fail before task execution. |
+| 3. Local data and containers | Process and artifact execution | Parameter typing/serialization; files and artifact handoff in a managed local workspace; container/script execution through an explicitly selected local OCI runtime; environment, working directory, mount, output, and cleanup rules. | A user can run a multi-task workflow with local artifacts and containerized tasks; cleanup and retention behavior is verified on success and failure. |
+| 4. Extended templates and adapters | Additional Argo/Hera features | Evaluate HTTP, Data, ContainerSet, and other Hera-supported template types one by one. Add local adapters only where their semantics are meaningful and safe. Any external side effect or cluster interaction requires an explicit adapter and opt-in. | Each added template has a feature-specific contract and tests; remaining unsupported features are listed rather than implied to work. |
+Phase 1 intentionally starts with Python-backed tasks, not every Argo container template. Its parallel scheduling covers independent DAG tasks and explicit parallel Steps groups, not loop-based fan-out. Running Python on the host differs from running it in the declared image. Phase 3 addresses container execution but still cannot reproduce Kubernetes networking, volumes, identity, scheduling, or policy by default.
+
+The [Phase 3 workspace and artifact design](phase-3-workspace-artifacts.md) records the local handoff contract and the decisions that remain open.
+
+### Initial compatibility boundaries
+
+| Argo/Hera feature area | Initial treatment | Notes |
+|---|---|---|
+| Workflow entrypoint, DAG, Steps | Phase 1 core | Respect dependencies and group ordering; parallel execution of independent tasks must have bounded concurrency. Static Steps `withItems` lists that mix supported scalar values or objects with supported scalar fields, including object-field mapping, literal-JSON `withParam` arrays, and `withSequence` ranges capped at 10,000 items with supported integer formatting, plus non-empty static DAG `withItems` lists, non-empty literal-JSON DAG `withParam` arrays, bounded dynamic DAG `withParam` references to prior task `outputs.result` JSON arrays of at most 10,000 supported values, static DAG `withSequence` ranges of supported values with dependent `.Succeeded` conditions using Argo task-group phase, dynamic DAG `withSequence` ranges with one `count`, `start`, or `end` field from a prior task result, bounded dynamic Steps `withParam` references to prior step `outputs.result` JSON arrays of at most 10,000 supported values, and bounded dynamic Steps `withSequence` ranges with one `count`, `start`, or `end` field from a prior step result are supported Phase 2 subsets; DAG fan-out `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` dependencies are also supported; other Argo loop constructs remain Phase 2. |
+| Script templates | Phase 1, constrained | Only source/constructor forms validated in Phase 0. Image, package, environment, and filesystem differences must be visible; other forms are rejected. |
+| Container templates | Phase 3, constrained | `container_runtime="docker"` runs supported templates on a local Docker daemon. There is no host-command fallback. |
+| Parameters and results | Script and Container parameter subset | Hera handles typed runner arguments and return serialization. Local execution supports named task output files and direct references from graph task arguments, not graph or global output forwarding. |
+| `when`, `depends`, expressions, loops | Phase 2 supported subset | Support string equality and inequality conditions, DAG status terms with boolean composition, and `continueOn` for failed or errored tasks and steps. Support static and bounded dynamic fan-out from declared parameters, inputs, or prior results. Support direct expression references and quoted string parameter comparisons in the documented fields. Reject forms outside the supported subset. |
+| Artifacts and volumes | Local Script and Container artifact subset; volumes unsupported | Local file and directory handoff uses task-relative paths and does not reproduce artifact repositories or Kubernetes volumes. |
+| Retries, timeouts, cancellation, exit handlers | Supported Script and Container subset | Bound retries, backoff, and pending timeout. The subprocess executor and Docker enforce task and workflow deadlines. Cancellation stops new tasks and retries, but the in-process executor cannot interrupt active Python code. |
+| HTTP and Data templates | Phase 4 evaluation | Network access creates external side effects and needs explicit policy and timeout behavior. |
+| Resource templates, Suspend, plugins | Unsupported initially; Phase 4 evaluation | Resource templates mutate/read Kubernetes resources; Suspend depends on controller/user interaction; plugins require external contracts. No implicit cluster calls. |
+| ContainerSet, daemon/service templates, Kubernetes-specific fields | Unsupported initially | These depend on pod/container lifecycle or Kubernetes behavior not reproduced by a local Python process. |
+| CronWorkflow, WorkflowTemplate/ClusterWorkflowTemplate, events, synchronization | Not part of initial run contract | Definitions may be generated by Hera, but schedules, cluster references, event triggers, and distributed locks are control-plane concerns. Revisit individually if user demand warrants. |
+
+The matrix is a proposal based on Argo's documented template categories and Hera's documented feature surface. It is not a claim that the proposed package can already interpret these fields.
+
+## User journeys and behavior
+
+1. User installs Hera and the new local-runner package with compatible versions.
+1. User supplies a Hera workflow definition and inputs through the documented Python API or CLI.
+1. The runner validates the workflow against its capability matrix before executing side-effecting tasks.
+1. If valid, the runner executes supported tasks locally, records task and workflow states, and makes outputs/artifacts available.
+1. If a task fails, the runner records the failure and applies only explicitly supported failure policies. It returns a failed result and non-zero CLI status.
+1. If the workflow uses an unsupported feature, the runner identifies the affected task/template/field and stops rather than skipping it or claiming success.
+
+## Edge cases and failure states
+
+- Missing entrypoint, unresolved template reference, invalid task dependency, dependency cycle, or malformed workflow input.
+- Unsupported Argo variable/expression syntax, nested loops, skipped tasks, or output references to tasks that did not run.
+- Task process crash, non-zero exit, timeout, cancellation, retry exhaustion, or interruption during artifact writes.
+- Concurrent tasks write to the same file or output path.
+- Missing container runtime, image pull failure, unavailable local image, or a container command that assumes Kubernetes service-account files or cluster DNS.
+- Temporary directory exhaustion, path traversal in artifact names, symlink behavior, and cleanup failure.
+- Retry of a task with external side effects; local retries can duplicate the side effect.
+- Local `when`/expression behavior differs from Argo due to unsupported operators, string coercion, or missing status variables.
+- A workflow definition is mutated after validation but before execution.
+
+The runner must report these states without converting partial execution into success. Detailed policy and implementation limits remain design work.
+
+## Privacy, security, accessibility, and operations
+
+- Local execution can run arbitrary user code. Document the trust model and do not describe process execution as a security sandbox.
+- Container execution must not be enabled implicitly. Document host mounts, environment variables, network access, credentials, image pulls, and available runtime controls.
+- Do not print secrets or serialize sensitive inputs into logs by default. Clarify which workflow values and task outputs are retained.
+- Resolve artifact paths within the selected workspace and define symlink and cleanup behavior.
+- Avoid any implicit Kubernetes or Argo API access. If future adapters make network calls or mutate external systems, require explicit opt-in and surface the effects before execution.
+- Provide actionable errors for invalid workflow structures and unavailable local dependencies.
+
+## Dependencies and rollout
+
+- Hera Python package and its evolving Workflow/template models; support `>=7.2.0,<8` and test the declared range boundaries.
+- Python versions used by supported Hera releases.
+- A local Docker CLI and Unix-socket Linux Docker daemon for Container execution only.
+- Existing upstream Argo behavior and documentation for semantic comparisons.
+
+Roll out as a new package with an explicit alpha feature matrix. Start with Hera `>=7.2.0,<8`; CI tests the lowest and highest compatible dependency resolutions across the configured Python versions. Expand Hera support or workflow features only after their fixtures pass. Keep the existing Hera submit path unchanged.
+
+## Assumptions, risks, and open decisions
+
+- **Input API:** Accept a Hera `Workflow` object or its Argo Workflow manifest mapping. Source entrypoints are not supported.
+- **Execution environment:** Script templates use host Python and report the declared-image difference. Container templates require Docker opt-in and run in their declared image.
+- **Compatibility:** The supported Hera range is `>=7.2.0,<8`; the CI dependency-range job tests its lower and upper boundaries. Argo-version conformance is not a goal for the initial local runner. Review documented Argo behavior when changing semantics, and report local/Argo differences.
+- **Local execution:** Phase 1 uses host-process Python; it does not require a local container runtime.
+- **Scope of equivalence:** The initial product targets local business-logic tests for the documented subset. It does not emulate all Argo behavior or prove cluster equivalence.
+- **Expression support:** Use the documented variable and comparison syntax only. General-purpose expression evaluation is outside Phase 2.
+- **Parallelism:** The subprocess executor is the default, with `max_parallel=4`. The in-process executor runs tasks serially and must wait for active Python code to finish after cancellation. See [Running workflows](../extensions/local-runner/guides/usage.md#cancel-a-running-workflow).
+- **External actions:** Decide if HTTP, Resource, or plugin templates are ever enabled and what opt-in boundaries they require.
+- **Name and ownership:** Confirm package name availability, maintainers, release policy, and whether the package is independent of or affiliated with the Hera project.
+- **Success targets:** Establish representative workflows, baselines, and numeric targets with intended users.
+
+Risks: a partial interpreter can create false confidence; Hera's representation may not retain executable callables; Argo expression/variable semantics are extensive; container execution introduces platform and supply-chain risks; retries and parallel task execution can repeat side effects or expose races.
+
+## Acceptance criteria
+
+For the initial release candidate:
+
+- Given a supported Hera DAG/Steps workflow with supported Python Script tasks and inputs, when invoked through the package with no Argo server or Kubernetes cluster, the runner executes all reachable tasks respecting declared dependencies and returns terminal statuses and outputs.
+- Given independent tasks, the runner may execute them concurrently only within its configured concurrency limit; dependent tasks do not start before prerequisites complete.
+- Given a task failure, the result identifies the task and cause, and the workflow result is not successful.
+- Given an unsupported template or Argo feature, validation reports the responsible template/field and the runner does not silently skip that behavior.
+- Given a workflow with no configured external adapters, execution does not submit to Argo or call Kubernetes APIs.
+- Given local execution of code declared for a container image, the result or logs make the host-versus-image runtime difference explicit.
+- CI tests the declared Hera range at its lower and upper dependency-resolution boundaries across configured Python versions; unit and integration fixtures cover each supported Phase 1 template and control-flow feature. This is not an Argo-version conformance matrix. Review changes that alter documented Argo behavior.
+
+The integration suite executes selected official Hera examples for Script-backed diamond DAGs, result passing, nested DAGs, and nested Steps through both local executors.
+Hera's own example tests compare generated manifests with YAML snapshots.
+
+### Phase 2 implementation closeout
+
+Phase 2 meets its feature acceptance criteria with fixtures adapted from published Hera and Argo examples.
+
+| Acceptance case | Fixture evidence |
+| --- | --- |
+| Success and skip | Hera DAG and Steps `when` examples run only the selected task; Argo's nested-quotes example checks expression conditions in both graph types. |
+| Failure and error | Hera's enhanced DAG dependency example joins after a branch fails; Argo-derived `continueOn` and `onExit` cases check continuation and status propagation without changing the original failure or error. |
+| Retry | Hera's Script retry and Argo's backoff examples cover retry limits, success after retry, and final failure. |
+| Timeout | Argo-derived examples cover Script execution deadlines, pending Script timeouts, workflow deadlines, and exit handlers after a deadline. |
+| Cancellation | An adaptation of Argo's timeout example proves that programmatic cancellation stops an active subprocess. Targeted tests check interruption, pending tasks, and retry suppression. |
+| Loop fan-out | Hera examples exercise static `withItems` and static and dynamic `withParam` and `withSequence` across DAGs and Steps. Focused tests cover fan-out group status and rejection of invalid expansion inputs. |
+| Unsupported syntax | Preflight tests reject unsupported expression operators, conditions, and dependency status terms before tasks start. |
+
+The [supported-features guide](../extensions/local-runner/guides/supported-features.md) defines the remaining limits.
+Full expression evaluation, cluster-only behavior, and non-Script deadlines are not Phase 2 acceptance requirements.
+These fixtures verify local behavior, not Argo-version conformance or release readiness.
+
+### Phase 3 implementation closeout
+
+Phase 3 meets its exit condition for the [documented subset](../extensions/local-runner/guides/supported-features.md).
+A mixed DAG passes a file from a host Python Script to a Docker Container and passes the container's artifact and named output parameter back to a host Script.
+The [Ubuntu `test-docker` job](https://github.com/crflynn/hera-extensions/actions/runs/48356985807/job/148492811027) passed the live cases: temporary cleanup and explicit retention on both success and failure, container removal, timeout, and cancellation.
+Separate integration fixtures exercise directory artifacts and Hera annotated parameter serialization.
+
+Docker is opt-in for supported Container templates only; Script templates still run on host Python.
+Running Script templates inside images, using other OCI runtimes, forwarding graph-level outputs, and reproducing Kubernetes behavior are outside this closeout.
+
+**Release verification:** `uv build --no-sources` built the `1.1.0` wheel and source distribution from the prospective merge of [release PR #11](https://github.com/crflynn/hera-extensions/pull/11) with `main` at `8ce0fb6`.
+Both distributions passed host Script and Docker artifact and named parameter smoke tests after non-editable installs in separate clean Python 3.12 environments.
+The PyPI `1.0.0` install passed the host smoke test and predates Docker support.
+The `1.1.0` candidate was not published as part of this closeout; its lockfile also needs synchronization before release (`uv lock --check` failed).
+
+
+## Sources
+
+Research reviewed on 2026-12-06:
+
+- [Hera repository](https://github.com/argoproj-labs/hera)
+- [Hera workflow API](https://hera.readthedocs.io/en/stable/api/workflows/workflow_classes/workflow/)
+- [Hera retired decorator guide](https://hera.readthedocs.io/en/stable/user-guides/retired/decorators/)
+- [Hera issue #992: Add a local runner](https://github.com/argoproj-labs/hera/issues/992)
+- [Hera issue #1492: Local runtime for DAG/Steps decorators](https://github.com/argoproj-labs/hera/issues/1492)
+- [Argo workflow concepts](https://argo-workflows.readthedocs.io/en/latest/workflow-concepts/)
+- [Argo DAG template](https://argo-workflows.readthedocs.io/en/latest/walk-through/dag/)
+- [Argo synchronization](https://argo-workflows.readthedocs.io/en/latest/synchronization/)
+- [Argo field reference](https://argo-workflows.readthedocs.io/en/latest/fields/)
+
+## Amendment: feature opportunity research
+
+Research reviewed on 2026-12-06. These opportunities extend the discovery evidence; they do not change the proposed phase commitments or create approved requirements. The issue tracker sample is qualitative. Issue vote counts were not verified, so this is not a popularity ranking.
+
+### Opportunities
+
+1. **Stub tasks and templates during local runs.** Hera issue [#971](https://github.com/argoproj-labs/hera/issues/971) remains open and describes replacing expensive templates or individual tasks with predefined outputs to test workflow paths. This is a close fit for the local runner. Evaluate a local-only API for stubbing selected tasks or templates, including output validation and behavior when the stubbed task is skipped or fails.
+1. **Extend local artifacts and typed I/O.** Hera issue [#1482](https://github.com/argoproj-labs/hera/issues/1482) describes friction returning directory artifacts through Pydantic I/O. Local Script file handoff and named output parameters are supported subsets; Pydantic directory artifact returns are outside the current contract.
+1. **Render and inspect workflows offline.** Argo issue [#10017](https://github.com/argoproj/argo-workflows/issues/10017) remains open and describes local rendering and snapshot testing to find parameter and templating mistakes without submitting to a server. Consider a preview workflow that complements offline validation and the existing Helm expressions. Keep it distinct from execution, and report unsupported Argo expression semantics rather than implying full Argo rendering.
+1. **Improve task-level failure diagnostics.** Hera issue [#972](https://github.com/argoproj-labs/hera/issues/972) remains open and describes difficulty debugging errors in the Hera runner. Consider exposing task identity, exception context, and captured process output in local-run results, with secret-safe logging defaults.
+1. **Run asynchronous script functions.** Hera issue [#1382](https://github.com/argoproj-labs/hera/issues/1382) remains open and requests support for `async` functions in the Hera runner. Consider support in local execution after defining event-loop ownership, concurrency behavior, and how coroutine failures map to task status.
+
+### Scope note
+
+Hera issue [#1492](https://github.com/argoproj-labs/hera/issues/1492), which requested stronger local behavior for loops and `when` expressions, was closed as not planned in November 2025. Its maintainer pointed to running the upstream Argo engine outside Kubernetes as the preferred direction. Treat that as a caution against expanding a local Argo-semantics interpreter without validating current product direction. The existing Phase 2 proposal remains a proposal, not a commitment.

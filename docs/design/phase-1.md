@@ -1,6 +1,6 @@
 # Phase 1 notes
 
-This page records design decisions for the Phase 1 scope in the [PRD](prd.md).
+This page records design decisions for the Phase 1 scope in the [local runner PRD](local-runner-prd.md).
 It is a working log, not a compatibility commitment.
 
 ## Decision: nested DAG and Steps templates
