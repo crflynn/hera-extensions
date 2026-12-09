@@ -4,6 +4,7 @@
 Fixed tags are strings and can be used directly in Hera fields.
 Parameterized tags are format-only attributes, not string enum members.
 Call `.format(...)` before using them in Hera fields or rendering them as text.
+Iterating `TemplateTag` lists only fixed tags.
 
 ```python
 from hera_extensions.template_tags import TemplateTag
@@ -24,7 +25,7 @@ The references below follow the [Argo Workflows variable reference](https://argo
 
 ### All templates
 
-| Enum member | Tag | Meaning |
+| Attribute | Tag | Meaning |
 | --- | --- | --- |
 | `INPUT_PARAMETER` | `{{inputs.parameters.<NAME>}}` | An input parameter. |
 | `INPUT_PARAMETERS_JSON` | `{{inputs.parameters}}` | All input parameters as a JSON string. |
@@ -33,7 +34,7 @@ The references below follow the [Argo Workflows variable reference](https://argo
 
 ### Steps templates
 
-| Enum member | Tag | Meaning |
+| Attribute | Tag | Meaning |
 | --- | --- | --- |
 | `STEP_NAME` | `{{steps.name}}` | The current step name. |
 | `STEP_ID` | `{{steps.<STEPNAME>.id}}` | The unique ID of a previous container step. |
@@ -50,7 +51,7 @@ The references below follow the [Argo Workflows variable reference](https://argo
 
 ### DAG templates
 
-| Enum member | Tag | Meaning |
+| Attribute | Tag | Meaning |
 | --- | --- | --- |
 | `TASK_NAME` | `{{tasks.name}}` | The current task name. |
 | `TASK_ID` | `{{tasks.<TASKNAME>.id}}` | The unique ID of a previous container task. |
@@ -69,7 +70,7 @@ The references below follow the [Argo Workflows variable reference](https://argo
 
 These tags are available only in an HTTP template's `successCondition`.
 
-| Enum member | Tag | Meaning |
+| Attribute | Tag | Meaning |
 | --- | --- | --- |
 | `REQUEST_METHOD` | `{{request.method}}` | The request method. |
 | `REQUEST_URL` | `{{request.url}}` | The request URL. |
@@ -81,7 +82,7 @@ These tags are available only in an HTTP template's `successCondition`.
 
 ### CronWorkflows
 
-| Enum member | Tag | Meaning |
+| Attribute | Tag | Meaning |
 | --- | --- | --- |
 | `CRONWORKFLOW_NAME` | `{{cronworkflow.name}}` | The CronWorkflow name. |
 | `CRONWORKFLOW_NAMESPACE` | `{{cronworkflow.namespace}}` | The CronWorkflow namespace. |
@@ -95,7 +96,7 @@ These tags are available only in an HTTP template's `successCondition`.
 
 ### Retry strategy expressions
 
-| Enum member | Tag | Meaning |
+| Attribute | Tag | Meaning |
 | --- | --- | --- |
 | `LAST_RETRY_EXIT_CODE` | `{{lastRetry.exitCode}}` | The last retry's exit code. |
 | `LAST_RETRY_STATUS` | `{{lastRetry.status}}` | The last retry's status. |
@@ -106,7 +107,7 @@ Argo documents these retry values as strings in retry expressions.
 
 ### Container and script templates
 
-| Enum member | Tag | Meaning |
+| Attribute | Tag | Meaning |
 | --- | --- | --- |
 | `POD_NAME` | `{{pod.name}}` | The container or script pod name. |
 | `NODE_TASK_NAME` | `{{node.taskName}}` | The attempt name; available in Argo v4.2 and later. |
@@ -118,14 +119,14 @@ Argo documents these retry values as strings in retry expressions.
 
 ### Loops
 
-| Enum member | Tag | Meaning |
+| Attribute | Tag | Meaning |
 | --- | --- | --- |
 | `ITEM` | `{{item}}` | The current item in a `withItems` or `withParam` loop. |
 | `ITEM_FIELD` | `{{item.<FIELDNAME>}}` | A field of the current item when the loop item is a map. |
 
 ### Template metrics
 
-| Enum member | Tag | Meaning |
+| Attribute | Tag | Meaning |
 | --- | --- | --- |
 | `METRIC_STATUS` | `{{status}}` | The phase status of the template emitting the metric. |
 | `METRIC_DURATION` | `{{duration}}` | The template duration in seconds. |
@@ -142,7 +143,7 @@ For real-time metrics, Argo documents `{{workflow.duration}}` for Workflow-level
 
 ### Global workflow variables
 
-| Enum member | Tag | Meaning |
+| Attribute | Tag | Meaning |
 | --- | --- | --- |
 | `WORKFLOW_NAME` | `{{workflow.name}}` | The workflow name. |
 | `WORKFLOW_NAMESPACE` | `{{workflow.namespace}}` | The workflow namespace. |
@@ -167,7 +168,7 @@ For real-time metrics, Argo documents `{{workflow.duration}}` for Workflow-level
 
 ### Exit handlers
 
-| Enum member | Tag | Meaning |
+| Attribute | Tag | Meaning |
 | --- | --- | --- |
 | `EXIT_HANDLER_WORKFLOW_STATUS` | `{{workflow.status}}` | The workflow status: `Succeeded`, `Failed`, or `Error`. |
 | `EXIT_HANDLER_WORKFLOW_FAILURES` | `{{workflow.failures}}` | JSON objects describing nodes that failed or errored. |
