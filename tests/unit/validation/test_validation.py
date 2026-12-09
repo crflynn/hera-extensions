@@ -34,6 +34,45 @@ def test_argo_validator_reports_references_and_cycles():
     assert any("missing-template" in issue.message for issue in issues)
 
 
+@pytest.mark.parametrize("kind", ["dag", "steps"])
+def test_argo_binding_checks_require_an_inline_template(kind):
+    external_parameters = [{"name": "payload", "value": "data"}]
+    external = {
+        "name": "external",
+        "templateRef": {"name": "shared", "template": "work", "clusterScope": kind == "steps"},
+        "arguments": {"parameters": external_parameters},
+    }
+    inline = {
+        "name": "inline",
+        "template": "work",
+        "arguments": {"parameters": [{"name": "undeclared", "value": "data"}]},
+    }
+    calls = [external, inline]
+    graph = {"dag": {"tasks": calls}} if kind == "dag" else {"steps": [calls]}
+    manifest = {
+        "kind": "Workflow",
+        "metadata": {"name": "template-arguments"},
+        "spec": {
+            "entrypoint": "main",
+            "templates": [
+                {"name": "main", **graph},
+                {"name": "work", "script": {"image": "python:3.12", "source": "print('ok')"}},
+            ],
+        },
+    }
+    prefix = "spec.templates[main].dag.tasks" if kind == "dag" else "spec.templates[main].steps[0].steps"
+    inline_issue = f"{prefix}[inline].arguments.parameters[undeclared]"
+
+    assert [issue.location for issue in validate_argo(manifest)] == [inline_issue]
+
+    external_parameters.append({"name": "payload"})
+    assert {issue.location for issue in validate_argo(manifest)} == {
+        inline_issue,
+        f"{prefix}[external].arguments.parameters[1]",
+        f"{prefix}[external].arguments.parameters[1].name",
+    }
+
+
 @pytest.mark.parametrize("dependency", [{"depends": "build.Succeeded"}, {"dependencies": ["build"]}])
 def test_argo_validator_reports_empty_dag_task_names_with_dependencies(dependency):
     manifest = dag_task_results.workflow.to_dict()

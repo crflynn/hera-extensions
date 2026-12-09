@@ -175,10 +175,13 @@ class WorkflowValidator(FeatureChecks):
                 if not isinstance(args, Mapping):
                     continue
                 self._check_argument_list(args, f"{location}.arguments", False)
-                provided = named_values(args.get("parameters"))
                 template_name = task.get("template")
                 callee = self.templates.get(template_name) if isinstance(template_name, str) else None
-                callee_inputs = callee.get("inputs", {}) if isinstance(callee, Mapping) else {}
+                if callee is None:
+                    # External template declarations are not available to the offline validator.
+                    continue
+                provided = named_values(args.get("parameters"))
+                callee_inputs = callee.get("inputs", {})
                 declared = named_values(callee_inputs.get("parameters")) if isinstance(callee_inputs, Mapping) else {}
                 for param_name, param in declared.items():
                     if param_name not in provided and param.get("default") is None:
