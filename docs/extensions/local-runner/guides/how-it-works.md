@@ -21,6 +21,7 @@
    For each task, the runner substitutes `{{...}}` values into the task arguments and into the script source, writes the source to `script.py` in the task directory, and hands it to the executor.
    The task directory of a nested task is under the directory of the task that called its template, for example `double/first`.
    For a runner-constructor script, `script.py` is a short launcher for Hera's runner module instead.
+   When a Script uses [local artifacts](usage.md#pass-files-between-tasks), the runner copies inputs before starting the script and publishes output snapshots only after it succeeds.
 1. **Report.**
    The runner returns a `WorkflowResult` with the phase, inputs, output, and timing of every task.
 

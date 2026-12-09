@@ -5,6 +5,7 @@
 Phase 0 (the local-runner contract and execution-model spike) is complete; see [Phase 0 closeout](phase-0.md#phase-0-closeout).
 Phase 1 implementation is complete based on the [acceptance audit](phase-1.md#phase-1-implementation-closeout), with representative Hera upstream examples now exercised by the integration suite.
 Phase 2 implementation is complete for the [documented control-flow subset](#phase-2-implementation-closeout).
+Phase 3 has begun with local file and directory handoff between supported Script tasks; typed output parameters and OCI execution remain unsupported.
 Published Hera and Argo examples provide feature acceptance evidence; no private workflows are required for that acceptance.
 Package ownership and adoption targets remain open.
 
@@ -95,7 +96,7 @@ The phases are an implementation proposal, not delivery commitments. Each phase 
 | 4. Extended templates and adapters | Additional Argo/Hera features | Evaluate HTTP, Data, ContainerSet, and other Hera-supported template types one by one. Add local adapters only where their semantics are meaningful and safe. Any external side effect or cluster interaction requires an explicit adapter and opt-in. | Each added template has a feature-specific contract and tests; remaining unsupported features are listed rather than implied to work. |
 Phase 1 intentionally starts with Python-backed tasks, not every Argo container template. Its parallel scheduling covers independent DAG tasks and explicit parallel Steps groups, not loop-based fan-out. Running Python on the host differs from running it in the declared image. Phase 3 addresses container execution but still cannot reproduce Kubernetes networking, volumes, identity, scheduling, or policy by default.
 
-The proposed [Phase 3 workspace and artifact design](phase-3-workspace-artifacts.md) defines local file hand-off and identifies product decisions that remain open.
+The [Phase 3 workspace and artifact design](phase-3-workspace-artifacts.md) records the local handoff contract and the decisions that remain open.
 
 ### Initial compatibility boundaries
 
@@ -106,7 +107,7 @@ The proposed [Phase 3 workspace and artifact design](phase-3-workspace-artifacts
 | Container templates | Phase 3 candidate | Require a supported OCI runtime or explicit command execution policy; do not silently run declared image commands on the host. |
 | Parameters and results | Phase 1 basic; fuller serialization later | Define type conversion, missing/default values, output capture and Argo variable interpolation limits. |
 | `when`, `depends`, expressions, loops | Phase 2 supported subset | Support string equality and inequality conditions, DAG status terms with boolean composition, and `continueOn` for failed or errored tasks and steps. Support static and bounded dynamic fan-out from declared parameters, inputs, or prior results. Support direct expression references and quoted string parameter comparisons in the documented fields. Reject forms outside the supported subset. |
-| Artifacts and volumes | Phase 3 candidate | Local file mapping does not reproduce artifact repositories or Kubernetes volume semantics. |
+| Artifacts and volumes | Local Script artifact subset; volumes unsupported | Local file and directory handoff uses task-relative paths and does not reproduce artifact repositories or Kubernetes volumes. |
 | Retries, timeouts, cancellation, exit handlers | Phase 2 supported subset | Bound Script retries and backoff; enforce Script deadlines and workflow deadlines through the subprocess executor. Script `pendingTimeout` ends the wait for executor start, not the execution itself. Run supported workflow exit handlers with the final entrypoint status after success, failure, or error. Programmatic cancellation stops new tasks and retries; the in-process executor cannot interrupt Python code already running. |
 | HTTP and Data templates | Phase 4 evaluation | Network access creates external side effects and needs explicit policy and timeout behavior. |
 | Resource templates, Suspend, plugins | Unsupported initially; Phase 4 evaluation | Resource templates mutate/read Kubernetes resources; Suspend depends on controller/user interaction; plugins require external contracts. No implicit cluster calls. |

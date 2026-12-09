@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import platform
 import sys
-import tempfile
 import threading
 import time
 from collections.abc import Mapping
@@ -21,6 +20,9 @@ from hera_extensions.local_runner import _attempts
 from hera_extensions.local_runner import _fanout
 from hera_extensions.local_runner import constructors
 from hera_extensions.local_runner import templating
+from hera_extensions.local_runner._workspace import RunWorkspace
+from hera_extensions.local_runner._workspace import open_workspace
+from hera_extensions.local_runner.artifacts import ArtifactLimits
 from hera_extensions.local_runner.exceptions import UnsupportedWorkflowError
 from hera_extensions.local_runner.exceptions import WorkflowArgumentError
 from hera_extensions.local_runner.executors import Executor
@@ -29,6 +31,7 @@ from hera_extensions.local_runner.executors import SubprocessExecutor
 from hera_extensions.local_runner.results import Phase
 from hera_extensions.local_runner.results import TaskResult
 from hera_extensions.local_runner.results import WorkflowResult
+from hera_extensions.local_runner.spec import ArtifactSpec
 from hera_extensions.local_runner.spec import GraphTemplate
 from hera_extensions.local_runner.spec import Node
 from hera_extensions.local_runner.spec import Plan
@@ -67,6 +70,7 @@ def run(
     executor: Literal["subprocess", "in-process"] | Executor = "subprocess",
     max_parallel: int = DEFAULT_MAX_PARALLEL,
     workdir: str | Path | None = None,
+    artifact_limits: ArtifactLimits | None = None,
     validation: ValidationSettings | None = None,
     cancel_event: threading.Event | None = None,
 ) -> WorkflowResult:
@@ -87,6 +91,7 @@ def run(
         max_parallel: The most tasks that run at the same time. Ready tasks start in name order.
         workdir: A directory to keep task files in. Each run gets a new subdirectory.
             When omitted, a temporary directory is used and deleted after the run.
+        artifact_limits: Required when reachable scripts declare input or output artifacts.
         validation: Static Argo and Kubernetes validation groups to run. All groups are enabled by default.
         cancel_event: When set by another thread, stop scheduling tasks, call `Executor.cancel()`, and raise
             `concurrent.futures.CancelledError`.
@@ -98,7 +103,7 @@ def run(
         UnsupportedWorkflowError: The workflow uses unsupported features or is invalid. No task has run.
         WorkflowArgumentError: The workflow parameters are unknown or missing. No task has run.
         CancelledError: `cancel_event` was set before the run completed.
-        ValueError: `max_parallel` is less than 1, or the executor name is unknown.
+        ValueError: Invalid parallelism, unknown executor, or missing artifact limits.
         TypeError: `workflow` is neither a Hera `Workflow` nor a mapping.
     """
     if max_parallel < 1:
@@ -109,39 +114,20 @@ def run(
     issues = _combine_issues(local_issues, validation_issues)
     if issues or plan is None:
         raise UnsupportedWorkflowError(issues)
+    if artifact_limits is None and any(
+        script.input_artifacts or script.output_artifacts for script in plan.scripts.values()
+    ):
+        raise ValueError("artifact_limits is required to run workflows with local artifacts")
     parameters = _workflow_parameters(plan, arguments or {})
     entry_inputs = _entry_inputs(plan.root, parameters, plan.entrypoint)
     on_exit_inputs = _entry_inputs(plan.on_exit, parameters, plan.on_exit.name) if plan.on_exit is not None else {}
     task_executor = _make_executor(executor)
     limit = min(max_parallel, task_executor.max_parallel or max_parallel)
 
-    if workdir is None:
-        with tempfile.TemporaryDirectory(prefix="hera-local-") as temporary:
-            return _Run(
-                plan,
-                parameters,
-                entry_inputs,
-                on_exit_inputs,
-                task_executor,
-                limit,
-                Path(temporary),
-                keep=False,
-                cancel_event=cancel_event,
-            ).execute()
-    root = Path(workdir)
-    root.mkdir(parents=True, exist_ok=True)
-    run_dir = Path(tempfile.mkdtemp(prefix=f"{plan.entrypoint}-", dir=root))
-    return _Run(
-        plan,
-        parameters,
-        entry_inputs,
-        on_exit_inputs,
-        task_executor,
-        limit,
-        run_dir,
-        keep=True,
-        cancel_event=cancel_event,
-    ).execute()
+    with open_workspace(workdir, plan.entrypoint, artifact_limits) as workspace:
+        return _Run(
+            plan, parameters, entry_inputs, on_exit_inputs, task_executor, limit, workspace, cancel_event=cancel_event
+        ).execute()
 
 
 def _combine_issues(local_issues: list[Issue], validation_issues: list[Issue]) -> list[Issue]:
@@ -276,6 +262,7 @@ class _Scope:
                 name=item_name,
                 template=node.template,
                 arguments=node.arguments,
+                artifact_arguments=node.artifact_arguments,
                 dependencies=node.dependencies,
                 depends=node.depends,
                 when=node.when,
@@ -463,9 +450,8 @@ class _Run:
         on_exit_inputs: dict[str, str],
         executor: Executor,
         max_parallel: int,
-        run_dir: Path,
+        workspace: RunWorkspace,
         *,
-        keep: bool,
         cancel_event: threading.Event | None = None,
     ) -> None:
         self.plan = plan
@@ -474,8 +460,7 @@ class _Run:
         self.on_exit_inputs = on_exit_inputs
         self.executor = executor
         self.max_parallel = max_parallel
-        self.run_dir = run_dir
-        self.keep = keep
+        self.workspace = workspace
         self.cancel_event = cancel_event
         self._stop_event = threading.Event()
         self.workflow_deadline: float | None = None
@@ -488,7 +473,7 @@ class _Run:
     def execute(self) -> WorkflowResult:
         if self.plan.active_deadline_seconds is not None:
             self.workflow_deadline = time.monotonic() + self.plan.active_deadline_seconds
-        logger.info("running workflow entrypoint %r locally in %s", self.plan.entrypoint, self.run_dir)
+        logger.info("running workflow entrypoint %r locally in %s", self.plan.entrypoint, self.workspace.root)
         root = _Scope(self.plan.root, (), self.entry_inputs, workflow_status="Running")
         with ThreadPoolExecutor(max_workers=self.max_parallel, thread_name_prefix="hera-local") as pool:
             self._execute_scope(root, pool)
@@ -519,7 +504,7 @@ class _Run:
             parameters=dict(self.parameters),
             tasks=tasks,
             warnings=self._warnings(),
-            run_dir=self.run_dir if self.keep else None,
+            run_dir=self.workspace.retained_root,
         )
 
     def _workflow_deadline_expired(self) -> bool:
@@ -857,6 +842,18 @@ class _Run:
                         message=message,
                         duration_seconds=0,
                     )
+            artifact_inputs: list[tuple[ArtifactSpec, Path, str]] = []
+            for artifact in script.input_artifacts:
+                binding = node.artifact_arguments[artifact.name]
+                producer = scope.results[binding.task]
+                if producer.phase is not Phase.SUCCEEDED:
+                    message = (
+                        f"input artifact {artifact.name!r} is unavailable: "
+                        f"task {producer.name!r} {producer.phase.value}"
+                    )
+                    return TaskResult(name=task_name, template=node.template, phase=Phase.ERROR, message=message)
+                producer_dir = self.workspace.root.joinpath(*scope.path, binding.task)
+                artifact_inputs.append((artifact, producer_dir, binding.artifact))
             arguments = {name: templating.substitute(value, lookup) for name, value in node.arguments.items()}
             inputs = {p.name: arguments[p.name] if p.name in arguments else str(p.default) for p in script.inputs}
             if script.entrypoint is not None:
@@ -872,7 +869,9 @@ class _Run:
                 script=script,
                 source=source,
                 inputs=inputs,
-                task_dir=self.run_dir.joinpath(*scope.path, node.name),
+                task_dir=self.workspace.root.joinpath(*scope.path, node.name),
+                workspace=self.workspace,
+                artifact_inputs=tuple(artifact_inputs),
                 started=started,
                 workflow_deadline=self.workflow_deadline if scope.workflow_status == "Running" else None,
                 workflow_active_deadline_seconds=self.plan.active_deadline_seconds,
