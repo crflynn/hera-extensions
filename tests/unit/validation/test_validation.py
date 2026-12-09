@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 from fixtures.workflows import dag_task_results
 from fixtures.workflows import unsupported_with_items
@@ -30,6 +32,19 @@ def test_argo_validator_reports_references_and_cycles():
     assert {issue.check for issue in issues} >= {"references", "control_flow"}
     assert any("cycle" in issue.message for issue in issues)
     assert any("missing-template" in issue.message for issue in issues)
+
+
+@pytest.mark.parametrize("dependency", [{"depends": "build.Succeeded"}, {"dependencies": ["build"]}])
+def test_argo_validator_reports_empty_dag_task_names_with_dependencies(dependency):
+    manifest = dag_task_results.workflow.to_dict()
+    dag = next(template for template in manifest["spec"]["templates"] if "dag" in template)
+    callee = dag["dag"]["tasks"][0]["template"]
+    dag["dag"]["tasks"] = [{"name": "build", "template": callee}, {"name": "", "template": callee, **dependency}]
+
+    assert any(
+        issue.location == f"spec.templates[{dag['name']}].dag.tasks[1].name" and issue.message == "name is required"
+        for issue in validate_argo(manifest)
+    )
 
 
 def test_settings_skip_only_selected_argo_checks():
@@ -105,6 +120,57 @@ def test_kubernetes_metadata_checks_are_separate_from_argo_checks():
     combined_issues = validate(manifest, validation=settings)
     assert any(issue.source == "argo" for issue in combined_issues)
     assert not any(issue.source == "kubernetes" for issue in combined_issues)
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "location"),
+    [
+        (("templates",), None, "spec.templates"),
+        (("templates",), 2, "spec.templates"),
+        (("arguments",), {"parameters": None}, "spec.arguments.parameters"),
+        (("templates", 0, "dag", "tasks"), {}, "spec.templates[main].dag.tasks"),
+        (
+            ("templates", 0, "dag", "tasks", 0, "dependencies"),
+            "build",
+            "spec.templates[main].dag.tasks[build].dependencies",
+        ),
+        (
+            ("templates", 0, "dag", "tasks", 0, "dependencies"),
+            [[]],
+            "spec.templates[main].dag.tasks[build].dependencies[0]",
+        ),
+        (
+            ("templates", 0, "dag", "tasks", 0, "arguments"),
+            {"parameters": None},
+            "spec.templates[main].dag.tasks[build].arguments.parameters",
+        ),
+        (("templates", 0), {"name": "main", "steps": None}, "spec.templates[main].steps"),
+        (("templates", 0), {"name": "main", "steps": [None]}, "spec.templates[main].steps[0]"),
+        (("templates", 1, "inputs"), {"parameters": None}, "spec.templates[work].inputs.parameters"),
+        (("templates", 1, "script", "image"), [], "spec.templates[work].script.image"),
+    ],
+)
+def test_malformed_fields_are_reported_before_run_even_without_static_checks(path, value, location, tmp_path):
+    spec = {
+        "entrypoint": "main",
+        "templates": [
+            {"name": "main", "dag": {"tasks": [{"name": "build", "template": "work"}]}},
+            {"name": "work", "script": {"image": "python:3.12", "source": "print('ok')"}},
+        ],
+    }
+    target: Any = spec
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    manifest = {"kind": "Workflow", "metadata": {"name": "invalid-fields"}, "spec": spec}
+    settings = ValidationSettings(**dict.fromkeys(ValidationSettings.model_fields, False))
+
+    assert any(issue.location == location for issue in validate(manifest, validation=settings))
+    workdir = tmp_path / "runs"
+    with pytest.raises(UnsupportedWorkflowError) as error:
+        run(manifest, validation=settings, workdir=workdir)
+    assert any(issue.location == location for issue in error.value.issues)
+    assert not workdir.exists()
 
 
 def test_local_runner_restrictions_remain_mandatory_when_configurable_checks_are_disabled():
