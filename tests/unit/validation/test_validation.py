@@ -53,6 +53,25 @@ def test_argo_validator_reports_an_unclosed_variable_tag():
     ]
 
 
+def test_kubernetes_metadata_accepts_prefixed_and_unprefixed_keys():
+    manifest = dag_task_results.workflow.to_dict()
+    manifest["metadata"]["labels"] = {"team": "platform", "example.com/team": "platform"}
+    manifest["metadata"]["annotations"] = {"summary": "workflow notes", "example.com/summary": "workflow notes"}
+
+    assert validate_kubernetes(manifest) == []
+    assert validate(manifest) == []
+
+
+@pytest.mark.parametrize("key", ["/team", "example.com/", "example.com/team/other"])
+def test_kubernetes_metadata_rejects_malformed_qualified_keys(key):
+    manifest = {"metadata": {"name": "example", "labels": {key: "value"}, "annotations": {key: "value"}}}
+
+    assert {issue.location for issue in validate_kubernetes(manifest)} == {
+        f"metadata.labels[{key}]",
+        f"metadata.annotations[{key}]",
+    }
+
+
 def test_kubernetes_metadata_checks_are_separate_from_argo_checks():
     manifest = dag_task_results.workflow.to_dict()
     manifest["metadata"]["name"] = "a" * 254

@@ -101,9 +101,7 @@ def _valid_dns_label(value: str) -> bool:
 
 
 def _valid_qualified_name(value: str) -> bool:
-    if value.count("/") > 1:
-        return False
-    prefix, separator, name = value.partition("/")
+    prefix, separator, name = value.rpartition("/")
     if separator and not _valid_dns_subdomain(prefix):
         return False
     return len(name.encode("utf-8")) <= QUALIFIED_NAME_MAX_LENGTH and QUALIFIED_NAME.fullmatch(name) is not None
