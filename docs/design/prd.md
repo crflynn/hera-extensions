@@ -5,8 +5,7 @@
 Phase 0 (the local-runner contract and execution-model spike) is complete; see [Phase 0 closeout](phase-0.md#phase-0-closeout).
 Phase 1 implementation is complete based on the [acceptance audit](phase-1.md#phase-1-implementation-closeout), with representative Hera upstream examples now exercised by the integration suite.
 Phase 2 implementation is complete for the [documented control-flow subset](#phase-2-implementation-closeout).
-Phase 3 supports local file and directory handoff, named task output parameters, and opt-in Docker execution for the documented Container subset.
-Script templates still run with host Python.
+Phase 3 is complete for the documented local data and Docker Container subset; see [Phase 3 closeout](#phase-3-implementation-closeout).
 Published Hera and Argo examples provide feature acceptance evidence; no private workflows are required for that acceptance.
 Package ownership and adoption targets remain open.
 
@@ -205,6 +204,21 @@ Phase 2 meets its feature acceptance criteria with fixtures adapted from publish
 The [supported-features guide](../extensions/local-runner/guides/supported-features.md) defines the remaining limits.
 Full expression evaluation, cluster-only behavior, and non-Script deadlines are not Phase 2 acceptance requirements.
 These fixtures verify local behavior, not Argo-version conformance or release readiness.
+
+### Phase 3 implementation closeout
+
+Phase 3 meets its exit condition for the [documented subset](../extensions/local-runner/guides/supported-features.md).
+A mixed DAG passes a file from a host Python Script to a Docker Container and passes the container's artifact and named output parameter back to a host Script.
+The [Ubuntu `test-docker` job](https://github.com/crflynn/hera-extensions/actions/runs/48356985807/job/148492811027) passed the live cases: temporary cleanup and explicit retention on both success and failure, container removal, timeout, and cancellation.
+Separate integration fixtures exercise directory artifacts and Hera annotated parameter serialization.
+
+Docker is opt-in for supported Container templates only; Script templates still run on host Python.
+Running Script templates inside images, using other OCI runtimes, forwarding graph-level outputs, and reproducing Kubernetes behavior are outside this closeout.
+
+**Release verification:** `uv build --no-sources` built the `1.1.0` wheel and source distribution from the prospective merge of [release PR #11](https://github.com/crflynn/hera-extensions/pull/11) with `main` at `8ce0fb6`.
+Both distributions passed host Script and Docker artifact and named parameter smoke tests after non-editable installs in separate clean Python 3.12 environments.
+The PyPI `1.0.0` install passed the host smoke test and predates Docker support.
+The `1.1.0` candidate was not published as part of this closeout; its lockfile also needs synchronization before release (`uv lock --check` failed).
 
 ## Sources
 
