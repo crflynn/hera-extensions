@@ -97,8 +97,6 @@ A public function or method without a docstring does not appear in the reference
 Link to an API object with a relative link to its page and its full path as the anchor, for example `` [`Executor`](../extensions/local-runner/api/executors.md#hera_extensions.local_runner.executors.Executor) ``.
 Do not use the autorefs `[text][identifier]` form, because mdformat escapes its brackets and the link disappears without a build error.
 
-## Design documents
+## Product requirements
 
-- The [PRD](../design/prd.md) defines the product scope and feature phases.
-- The [Phase 0 notes](../design/phase-0.md) record findings and decisions from the first spike.
-- The [Phase 1 notes](../design/phase-1.md) record decisions for Phase 1 features, such as nested templates.
+Each extension has one PRD: [Local runner](../design/local-runner.md), [Validation](../design/validation.md), [Helm](../design/helm.md), [Schedules](../design/schedules.md), and [TemplateTag](../design/template-tags.md).
