@@ -216,7 +216,88 @@ Running Script templates inside images, using other OCI runtimes, forwarding gra
 **Release verification:** `uv build --no-sources` built the `1.1.0` wheel and source distribution from the prospective merge of [release PR #11](https://github.com/crflynn/hera-extensions/pull/11) with `main` at `8ce0fb6`.
 Both distributions passed host Script and Docker artifact and named parameter smoke tests after non-editable installs in separate clean Python 3.12 environments.
 The PyPI `1.0.0` install passed the host smoke test and predates Docker support.
-The `1.1.0` candidate was not published as part of this closeout; its lockfile also needs synchronization before release (`uv lock --check` failed).
+The candidate's `uv lock --check` failed before [PR #23](https://github.com/crflynn/hera-extensions/pull/23) taught Release Please to update the locked project version.
+[Release PR #11](https://github.com/crflynn/hera-extensions/pull/11) then shipped [`1.1.0` to PyPI](https://pypi.org/project/hera-extensions/1.1.0/).
+The published wheel and source distribution passed the same host and Docker smoke tests in separate clean Python 3.12 environments.
+
+### Published `1.1.0` adoption pilot
+
+Four of nine pinned upstream Hera examples ran unchanged; one ran after edits, and four remained blocked.
+A separate mixed host/Docker control passed.
+This is a feature-diverse sample of public examples, not a compatibility rate for production workflows.
+
+The pilot installed the PyPI wheel into a clean Python 3.12.15 environment with Hera 7.2.0 on macOS arm64.
+It loaded the [upstream source examples at one commit](https://github.com/argoproj-labs/hera/tree/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows) without submitting them, then called `run()` with Docker enabled for Container cases.
+Each successful case ran three times and was checked against its expected output.
+All five original rejections reported field paths and occurred before a task workspace was created.
+
+| Workflow | Outcome | First blocker or verified result | Median `run()` |
+| --- | --- | --- | --- |
+| `dags/dag_diamond_with_script` | Unchanged | All four Script tasks returned their branch labels. | 56.1 ms |
+| `dags/inner_dag` | Unchanged | The two calls to one nested DAG received distinct inputs and produced the four expected greetings. | 37.9 ms |
+| `steps/inner_steps` | Unchanged | The two calls to one nested Steps template received distinct inputs and produced the four expected greetings. | 73.4 ms |
+| `loops/json_payload_fanout` | Unchanged | Ten tasks consumed the expected JSON records. | 76.7 ms |
+| `scripts/script_runner_io` | Blocked | Writer artifact `archive` rejected first; generated absolute artifact paths, Script `env`, and unmatched parameter names were also reported. | — |
+| `dags/dag_input_output` | Blocked | The nested DAG could not expose its task's named parameter to a downstream DAG call (`templates[my-dag-with-outputs].outputs`). | — |
+| `dags/conditional_dag_parameter_output` | Blocked | The DAG's `outputs` field was rejected before its expression could be evaluated. | — |
+| `dags/dag_diamond_with_container` | Adapted | Moved the parameter from `command[1]` into `args` and swapped the original image for cached `busybox:1.37`; all four labels matched. | 575.3 ms |
+| `upstream/artifact_passing` | Blocked | The producer's absolute `/tmp/hello_world.txt` artifact path was rejected; the consumer's absolute path was rejected too. | — |
+| Mixed host → Docker → host control | Passed | A host Script wrote `hello`; Docker returned the `HELLO` artifact and named count `5`; the final host Script received both. | 237.6 ms |
+
+These timings measure local calls with an installed package and cached Docker image; they exclude install, imports, image pulls, and the edit itself.
+The local loop can check supported task logic without submission, but it does not cover Argo's scheduling or runtime behavior.
+The available Kubernetes context lacked the Argo Workflow CRD and no Argo workflow was submitted, so there is no matched cluster timing or speedup claim.
+
+**Recommendation:** Try direct named parameter forwarding from a child task or step through its enclosing DAG or Steps template before adding Script-in-image execution.
+Nested calls and input binding already worked in both graph types, while two examples stopped at graph outputs.
+Use `dag_input_output` as the direct-reference case and keep expression-valued outputs separate: the conditional example does not demonstrate that direct forwarding alone would make it runnable.
+Absolute artifact paths also blocked two examples, one of which has multiple independent blockers; use `artifact_passing` to isolate path handling before considering broader typed I/O support.
+No case reached a failure caused by a missing dependency in host Python, so this sample does not establish a need for Script-in-image execution.
+Confirm the priority against an adopter's workflow before committing to Phase 4 scope.
+
+#### Reproduce the recurring blockers
+
+The pinned source files serve as inputs for these checks.
+They reproduce the published runner's preflight findings without creating task workspaces, pulling images, or contacting a cluster.
+
+```bash
+(
+  set -eu
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp"
+  base=https://raw.githubusercontent.com/argoproj-labs/hera/00c3682887864ac02a069dd20e6ad5d7413a7410/examples/workflows
+  while read -r example field; do
+    curl -fsS "$base/$example.py" -o fixture.py
+    uv run --isolated --no-project --python 3.12 --with hera-extensions==1.1.0 --with hera==7.2.0 \
+      python - "$example" "$field" <<'PY'
+import runpy
+import sys
+from pathlib import Path
+
+from hera_extensions.local_runner import UnsupportedWorkflowError, run
+
+example, field = sys.argv[1:]
+workflow = runpy.run_path("fixture.py")["w"]
+workspace = Path("runs")
+try:
+    run(workflow, workdir=workspace, container_runtime="docker")
+except UnsupportedWorkflowError as error:
+    match = next((str(issue) for issue in error.issues if str(issue).startswith(field + ":")), None)
+    assert match, error.issues
+    assert not workspace.exists()
+    print(f"{example}: {match}")
+else:
+    raise AssertionError(f"{example}: expected preflight rejection at {field}")
+PY
+  done <<'FIXTURES'
+dags/dag_input_output spec.templates[my-dag-with-outputs].outputs
+dags/conditional_dag_parameter_output spec.templates[main].outputs
+scripts/script_runner_io spec.templates[writer].outputs.artifacts[0].path
+upstream/artifact_passing spec.templates[hello-world-to-file].outputs.artifacts[0].path
+FIXTURES
+)
+```
 
 ## Sources
 
