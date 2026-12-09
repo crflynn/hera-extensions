@@ -301,16 +301,8 @@ class _Scope:
         for name, (node, item_names) in self.dynamic_fanouts.items():
             if name in self.results or not all(item_name in self.results for item_name in item_names):
                 continue
-            item_results = [self.results[item_name] for item_name in item_names]
-            if any(result.phase is Phase.ERROR for result in item_results):
-                phase = Phase.ERROR
-            elif any(result.phase is Phase.FAILED for result in item_results):
-                phase = Phase.FAILED
-            else:
-                phase = Phase.SUCCEEDED
-            failed_names = [
-                item_name for item_name in item_names if self.results[item_name].phase in (Phase.FAILED, Phase.ERROR)
-            ]
+            phase = self._fanout_phase(item_names)
+            failed_names = [item_name for item_name in item_names if self._failed(item_name)]
             self.results[name] = TaskResult(
                 name=self.qualified(name),
                 template=node.template,
@@ -318,6 +310,20 @@ class _Scope:
                 message=f"fan-out items did not succeed: {', '.join(failed_names)}" if failed_names else None,
             )
             logger.info("task %r %s", self.qualified(name), phase.value.lower())
+
+    def _fanout_phase(self, item_names: tuple[str, ...]) -> Phase:
+        phase = Phase.SUCCEEDED
+        for name in item_names:
+            item_phase = self.results[name].phase
+            if item_phase is Phase.ERROR:
+                return Phase.ERROR
+            if item_phase is Phase.FAILED:
+                phase = Phase.FAILED
+        return phase
+
+    def _failed(self, name: str) -> bool:
+        result = self.results.get(name)
+        return result is not None and result.phase in (Phase.FAILED, Phase.ERROR)
 
     def _dependency_satisfied(self, node: Node) -> bool:
         if node.depends is None:
@@ -335,21 +341,22 @@ class _Scope:
         for token in node.depends:
             if token.kind == "status":
                 assert token.task is not None and token.phase is not None
-                actual_phase = self.results[token.task].phase
-                if token.task in self.dynamic_fanouts and token.phase in ("AnySucceeded", "AllFailed"):
-                    item_names = self.dynamic_fanouts[token.task][1]
-                    if token.phase == "AnySucceeded":
-                        matches = any(self.results[item_name].phase is Phase.SUCCEEDED for item_name in item_names)
-                    else:
-                        matches = bool(item_names) and all(
-                            self.results[item_name].phase is Phase.FAILED for item_name in item_names
-                        )
+                dynamic = self.dynamic_fanouts.get(token.task)
+                static_items = self.graph.static_fanouts.get(token.task)
+                members = dynamic[1] if dynamic is not None else static_items
+                if members is not None and token.phase == "AnySucceeded":
+                    matches = any(self.results[name].phase is Phase.SUCCEEDED for name in members)
+                elif members is not None and token.phase == "AllFailed":
+                    matches = bool(members) and all(self.results[name].phase is Phase.FAILED for name in members)
                 else:
+                    actual_phase = (
+                        self._fanout_phase(static_items) if static_items is not None else self.results[token.task].phase
+                    )
                     matches = (
                         actual_phase is Phase.ERROR if token.phase == "Errored" else actual_phase.value == token.phase
                     )
-                if not matches and token.phase == "Succeeded" and self._continues(token.task, actual_phase):
-                    matches = True
+                    if not matches and token.phase == "Succeeded" and self._continues(token.task, actual_phase):
+                        matches = True
                 values.append(matches)
             elif token.kind == "not":
                 values.append(not values.pop())
@@ -368,10 +375,15 @@ class _Scope:
             or (token.kind == "status" and token.phase in ("Failed", "Errored", "AnySucceeded", "AllFailed"))
             for token in node.depends
         )
-        return has_recovery_operator and any(
-            name in self.results and self.results[name].phase in (Phase.FAILED, Phase.ERROR)
-            for name in node.dependencies
-        )
+        if not has_recovery_operator:
+            return False
+        for name in node.dependencies:
+            if self._failed(name):
+                return True
+            group = self.dynamic_fanouts.get(name)
+            if group is not None and any(self._failed(item) for item in group[1]):
+                return True
+        return False
 
     def _recoverable_dependencies(self) -> set[str]:
         """Return unstarted prerequisites needed to evaluate a matching recovery expression."""
@@ -646,12 +658,10 @@ class _Run:
                     changed = True
                 elif node.is_dynamic_fanout:
                     scope.take_pending(node.name)
-                    if not self._expand_dynamic_fanout(scope, node):
-                        changed = True
-                        if scope.stop_scheduling:
-                            break
-                    else:
-                        changed = True
+                    self._expand_dynamic_fanout(scope, node)
+                    changed = True
+                    # Its new items belong in the ready order before later nodes take slots.
+                    break
                 else:
                     task = scope.prepared.get(node.name)
                     if task is None:
@@ -718,13 +728,12 @@ class _Run:
             current = current.children[name]
         return parent
 
-    def _expand_dynamic_fanout(self, scope: _Scope, node: Node) -> bool:
-        def fail(message: str) -> bool:
+    def _expand_dynamic_fanout(self, scope: _Scope, node: Node) -> None:
+        def fail(message: str) -> None:
             scope.record(
                 node.name,
                 TaskResult(name=scope.qualified(node.name), template=node.template, phase=Phase.ERROR, message=message),
             )
-            return False
 
         if node.with_sequence_spec is not None:
             sequence = dict(node.with_sequence_spec)
@@ -768,7 +777,7 @@ class _Run:
             except _fanout.FanoutError as error:
                 return fail(str(error))
             scope.expand_dynamic_fanout(node, items)
-            return True
+            return
 
         if node.with_param_input is not None:
             result = scope.inputs.get(node.with_param_input)
@@ -789,7 +798,6 @@ class _Run:
         except _fanout.FanoutError as error:
             return fail(str(error))
         scope.expand_dynamic_fanout(node, items)
-        return True
 
     def _open_child(self, scope: _Scope, node: Node) -> None:
         graph = self.plan.graphs[node.template]

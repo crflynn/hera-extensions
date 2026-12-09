@@ -148,6 +148,7 @@ The workflow fails if any task fails or has an error.
 After a task failure or error, a matching explicit `.Failed` or `.Errored` expression can start.
 An explicit `.Errored` term matches a task in the runner's internal `Error` phase.
 The runner can start unstarted prerequisites needed to evaluate a matching `||` expression.
+For a fan-out, the runner can start remaining items when it needs their results to evaluate a recovery condition.
 This exception is a narrow local rule and does not claim Argo-version equivalence.
 
 When a DAG task's `when` condition is false, it is `Skipped` and does not run.

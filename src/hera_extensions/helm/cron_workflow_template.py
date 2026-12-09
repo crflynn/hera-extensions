@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import fields
 
+from hera import _yaml
 from hera.workflows import CronWorkflow
 from hera.workflows import WorkflowTemplate
 from hera.workflows.models.io.argoproj.workflow.v1alpha1 import WorkflowTemplateRef
@@ -42,8 +43,12 @@ class CronWorkflowTemplate(CronWorkflow):
             cron_workflow_kwargs["schedules"] = [str(schedule) for schedule in schedules]
         cron_workflow_kwargs["workflow_template_ref"] = WorkflowTemplateRef(name=template_name)
         cron_workflow_kwargs["kind"] = "CronWorkflow"
-        cron_workflow = CronWorkflow(**cron_workflow_kwargs)
+        cron_manifest = CronWorkflow(**cron_workflow_kwargs).to_dict()
+        cron_spec = cron_manifest["spec"]
+        # Hera can add workflow defaults during construction or through build hooks.
+        # Scheduled runs must inherit those fields from the referenced template.
+        cron_spec["workflowSpec"] = {"workflowTemplateRef": cron_spec["workflowSpec"]["workflowTemplateRef"]}
 
         workflow_template_yaml = workflow_template.to_yaml().rstrip()
-        cron_workflow_yaml = cron_workflow.to_yaml().lstrip()
+        cron_workflow_yaml = _yaml.dump(cron_manifest, sort_keys=False).lstrip()
         return f"{workflow_template_yaml}\n---\n{cron_workflow_yaml}"
