@@ -355,6 +355,38 @@ def test_script_uses_shortest_applicable_deadline(
     assert budgets == pytest.approx([expected], abs=0.02)
 
 
+def test_deadline_during_output_collection_fails_without_retrying(monkeypatch):
+    manifest = script_entrypoint.workflow.to_dict()
+    name = manifest["spec"]["entrypoint"]
+    script = manifest["spec"]["templates"][0]
+    script.update(
+        timeout="2s",
+        retryStrategy={"limit": 1, "retryPolicy": "Always"},
+        outputs={"parameters": [{"name": "count", "valueFrom": {"path": "count"}}]},
+    )
+    now = 100.0
+    clock = SimpleNamespace(monotonic=lambda: now)
+    monkeypatch.setattr("hera_extensions.local_runner.runner.time", clock)
+    monkeypatch.setattr("hera_extensions.local_runner._attempts.time", clock)
+
+    class TimedExecutor(FakeExecutor):
+        def run_with_timeout(self, source: str, task_dir: Path, timeout_seconds: float) -> ProcessOutcome:
+            nonlocal now
+            outcome = self.run(source, task_dir)
+            task_dir.mkdir()
+            (task_dir / "count").write_text("7")
+            now += timeout_seconds
+            return outcome
+
+    executor = TimedExecutor()
+    task = run(manifest, executor=executor).tasks[name]
+
+    assert executor.started == [name]
+    assert task.phase is Phase.FAILED and task.exit_code == 0
+    assert task.message == "template timeout 2s exceeded"
+    assert task.result is None and not task.output_parameters
+
+
 def test_template_timeout_bounds_attempts_and_backoff_but_not_exit_handler(monkeypatch):
     manifest = script_entrypoint.workflow.to_dict()
     script = manifest["spec"]["templates"][0]

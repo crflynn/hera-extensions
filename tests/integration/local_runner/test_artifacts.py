@@ -213,6 +213,49 @@ def test_publication_failure_does_not_expose_any_output(source, max_artifact_byt
     assert not list((result.run_dir / ".artifacts").rglob("*"))
 
 
+@pytest.mark.parametrize(("policy", "retry"), [("OnError", True), ("Always", True), ("OnFailure", False)])
+@pytest.mark.parametrize("missing", ["parameter", "artifact"])
+def test_output_collection_error_obeys_retry_policy(policy, retry, missing, tmp_path):
+    manifest = workflow()
+    producer = manifest["spec"]["templates"][1]
+    manifest["spec"]["entrypoint"] = "produce"
+    producer["retryStrategy"] = {"limit": 1, "retryPolicy": policy}
+    producer["outputs"]["parameters"] = [{"name": "count", "valueFrom": {"path": "count"}}]
+    first_output = "Path('data').write_text('old')" if missing == "parameter" else "Path('count').write_text('1')"
+    producer["script"]["source"] = (
+        "from pathlib import Path\n"
+        "if not Path('attempted').exists():\n"
+        "    Path('attempted').touch()\n"
+        "    Path('report').write_text('old')\n"
+        f"    {first_output}\n"
+        "    print('first attempt')\n"
+        "    raise SystemExit(0)\n"
+        "Path('report').write_text('new')\n"
+        "Path('data').write_text('fresh')\n"
+        "Path('count').write_text('2')\n"
+        "print('second attempt')\n"
+    )
+    limits = ArtifactLimits(max_artifacts=2, max_artifact_bytes=5, max_total_bytes=8)
+
+    result = run(manifest, executor="in-process", artifact_limits=limits, workdir=tmp_path)
+
+    task = result.tasks["produce"]
+    assert result.run_dir is not None
+    assert task.exit_code == 0
+    if retry:
+        assert task.phase is Phase.SUCCEEDED and task.stdout == "second attempt\n"
+        assert task.output_parameters == {"count": "2"}
+        contents = {}
+        for artifact in task.output_artifacts:
+            assert artifact.path is not None
+            contents[artifact.name] = artifact.path.read_text()
+        assert contents == {"report": "new", "data": "fresh"}
+    else:
+        assert task.phase is Phase.ERROR and task.stdout == "first attempt\n"
+        assert not task.output_parameters and not task.output_artifacts
+        assert not list((result.run_dir / ".artifacts").rglob("*"))
+
+
 def test_retry_does_not_publish_an_earlier_attempts_output(tmp_path):
     manifest = workflow()
     producer = manifest["spec"]["templates"][1]
