@@ -422,6 +422,9 @@ class _Scope:
                 value = None
                 if result is not None:
                     value = result.phase.value if field == "status" else result.result
+            case (prefix, name, "parameter", parameter) if prefix == self.graph.reference_prefix:
+                result = self.results.get(name)
+                value = result.output_parameters.get(parameter) if result is not None else None
             case _:
                 value = None
         if value is None:
@@ -857,7 +860,9 @@ class _Run:
             arguments = {name: templating.substitute(value, lookup) for name, value in node.arguments.items()}
             inputs = {p.name: arguments[p.name] if p.name in arguments else str(p.default) for p in script.inputs}
             if script.entrypoint is not None:
-                source = constructors.runner_source(script.entrypoint, inputs)
+                source = constructors.runner_source(
+                    script.entrypoint, inputs, annotated_outputs=bool(script.output_parameters)
+                )
             else:
                 source_values = {f"inputs.parameters.{name}": value for name, value in inputs.items()}
                 source_values.update({f"workflow.parameters.{k}": v for k, v in self.parameters.items()})

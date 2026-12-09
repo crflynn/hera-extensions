@@ -16,13 +16,13 @@ class Phase(StrEnum):
     """Terminal phase of a task or workflow, named after the matching Argo phases."""
 
     SUCCEEDED = "Succeeded"
-    """The task's script exited with code 0, or its template contains no failed or errored tasks."""
+    """The script and declared output collection succeeded, or the graph had no failed or errored tasks."""
 
     FAILED = "Failed"
     """The script exited nonzero, or its DAG/Steps template contains a failed task."""
 
     ERROR = "Error"
-    """The runner could not start a task, or a DAG/Script template contains an errored task."""
+    """The runner could not execute the task or collect its outputs, or the template contains an errored task."""
 
     SKIPPED = "Skipped"
     """The task did not run because its `when` condition did not match."""
@@ -53,6 +53,9 @@ class TaskResult(BaseModel):
 
     inputs: dict[str, str] = Field(default_factory=dict)
     """Input values after substitution and defaults."""
+
+    output_parameters: dict[str, str] = Field(default_factory=dict)
+    """Named output parameter text collected after successful execution."""
 
     output_artifacts: tuple[ArtifactResult, ...] = ()
     """Snapshots published after successful execution, in declaration order."""

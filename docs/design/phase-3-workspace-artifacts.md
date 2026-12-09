@@ -1,11 +1,10 @@
 # Phase 3 workspace and artifacts
 
-**Status:** Local Script-to-Script file and directory handoff is implemented; Phase 3 as a whole is not complete.
+**Status:** Local Script file and directory handoff and named output parameters are implemented; Phase 3 is not complete.
 
-This specification defines the workspace and local artifact handoff contract.
-It covers files and directory artifacts passed between supported Script tasks.
-It does not define typed parameter serialization or the OCI runtime interface.
-Those features need separate contracts before implementation.
+This specification defines the workspace contract for local files and directory artifacts passed between supported Script tasks.
+It also records the contract for named output parameter files that use the same workspace.
+OCI execution needs a separate design.
 
 ## Context and requirement traceability
 
@@ -102,6 +101,21 @@ Each output record contains the artifact name, the source path relative to its p
 The producing task owns the record.
 If the workspace is retained, the record also contains the snapshot's absolute path.
 
+## Named parameter files
+
+The planner accepts task-relative `valueFrom.path` on inline Scripts.
+For Hera runner scripts, it accepts the default generated parameter paths and environment declaration, then redirects them into the task directory.
+Hera retains responsibility for serializing annotated return values and parsing typed inputs; the local runner passes text between tasks.
+
+Collect all named values after process success and before publishing artifact snapshots.
+Reject missing files, symlinks, invalid UTF-8, and files larger than 256 KiB.
+If any declared output cannot be collected, expose no parameter values or artifact snapshots.
+Before a retry, clear only the declared output paths.
+`artifact_limits` applies to artifact copies, not parameter files.
+
+Consumers may bind named values only in arguments from existing same-scope DAG ancestors or earlier Steps groups.
+Graph output forwarding and fan-out aggregation are outside this contract.
+
 ## Correctness, resource limits, and compatibility
 
 - Same-name artifacts from different task outputs remain distinct by qualified producer task name.
@@ -155,5 +169,5 @@ Add container execution only after the host workspace contract passes; define mo
 1. **Hera API scope:** Use the same declarations in a Hera `Workflow` or manifest mapping.
 1. **OCI interaction (open):** Define supported operating systems, runtime selection, mounts, network access, credentials, and image-pull policy in a separate technical design.
 
-Phase 3 also needs a typed parameter contract and an OCI design.
+Phase 3 still needs an OCI design.
 Its PRD exit condition requires a workflow with containerized tasks and local artifacts, including cleanup and retention on success and failure.

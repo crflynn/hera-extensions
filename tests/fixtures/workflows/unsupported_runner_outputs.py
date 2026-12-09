@@ -1,8 +1,4 @@
-"""A Hera runner-constructor script with an annotated output parameter.
-
-Hera writes `outputs.parameters` and a `hera__outputs_directory` environment variable.
-Output parameters are a Phase 3 feature, so the runner rejects the workflow.
-"""
+"""A Hera runner-constructor script with a custom annotated output directory."""
 
 from typing import Annotated
 
@@ -10,9 +6,10 @@ from hera.workflows import DAG
 from hera.workflows import Parameter
 from hera.workflows import Workflow
 from hera.workflows import script
+from hera.workflows.script import RunnerScriptConstructor
 
 
-@script(constructor="runner")
+@script(constructor=RunnerScriptConstructor(outputs_directory="/tmp/custom-hera-outputs"))
 def identity(a: int) -> Annotated[int, Parameter(name="value")]:
     return a
 

@@ -5,7 +5,7 @@ from concurrent.futures import CancelledError
 import pytest
 
 from hera_extensions.local_runner import ArtifactLimits
-from hera_extensions.local_runner._workspace import ArtifactError
+from hera_extensions.local_runner._workspace import WorkspaceError
 from hera_extensions.local_runner._workspace import open_workspace
 from hera_extensions.local_runner.spec import ArtifactSpec
 
@@ -38,7 +38,7 @@ def test_cancelled_copy_leaves_no_artifact_and_releases_budget(cancel_during, tm
         if cancel_during == "publish":
             with pytest.raises(CancelledError):
                 workspace.publish(producer, (artifact,), cancel)
-            with pytest.raises(ArtifactError):
+            with pytest.raises(WorkspaceError):
                 workspace.materialize(consumer, bindings, proceed)
         workspace.publish(producer, (artifact,), proceed)
 

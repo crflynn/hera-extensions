@@ -11,14 +11,14 @@ This page describes the runner's local behavior, not proof that a workflow behav
 | --- | --- | --- |
 | DAG, Steps, or Script entrypoint | Yes | The entrypoint must resolve to a supported DAG, Steps, or Python Script template. |
 | Inline Python Script templates | Yes | Supports Hera's default inline constructor; printed stdout becomes the result. Inline scripts cannot return values. |
-| Hera runner-constructor scripts | Subset | **Supported:** `@script(constructor="runner")`, parameter inputs, and return values; Hera's generated `args` and `source` form.<br>**Unsupported:** Other `args` or `source` forms and annotated outputs. |
+| Hera runner-constructor scripts | Subset | **Supported:** `@script(constructor="runner")`, parameter inputs, return values, and named parameter outputs using Hera's default output directory.<br>**Unsupported:** Custom output directories, other `args` or `source` forms, and extra environment variables. |
 | DAG `depends` | Subset | **Supported:** Task names and `.Succeeded`, `.Failed`, `.Skipped`, `.Omitted`, or `.Errored`; `!` on one status term; `&&`, `||`, and parentheses (`&&` precedes `||`).<br>**Unsupported:** `!` on a grouped expression and operators other than `&&` and `||`. |
 | `dependencies` list | Yes | A list such as `[a, b]` means `a && b`. |
 | DAG `failFast` | Yes | Supports the boolean field; with `true`, pending tasks stop starting after a failure or error, while running tasks finish. |
 | Workflow arguments and template inputs | Subset | **Supported:** Workflow parameters, template input parameters, and input defaults; required values must be supplied.<br>**Unsupported:** Fixed values on template inputs (`inputs.parameters[].value`). |
 | `outputs.result` passed between tasks and steps | Yes | A Script task's stdout can be passed to dependent DAG tasks or later Steps groups. A task that runs a DAG or Steps template has no result. |
 | Nested DAG or Steps templates | Subset | **Supported:** DAG or Steps templates may call DAG or Steps templates.<br>**Unsupported:** Recursive templates. |
-| Nested DAG or Steps task `outputs.result` | No | Argo does not provide this result; output parameters are a Phase 3 candidate. |
+| Nested DAG or Steps task `outputs.result` | No | Argo does not provide this result. Graph-level output parameter forwarding is not supported locally. |
 | DAG Script task `when` | Subset | **Supported:** String `==` or `!=` comparisons against an earlier task result, DAG input, or declared workflow parameter; values may be quoted strings or unquoted tokens.<br>**Unsupported:** Regex comparisons such as `=~`, operators other than `==` and `!=`, and `when` on a task that calls a DAG or Steps template. |
 | Steps Script task `when` | Subset | **Supported:** String `==` or `!=` comparisons against a prior step result, Steps input, workflow parameter, or fan-out item; values may be quoted strings or unquoted tokens.<br>**Unsupported:** Regex comparisons such as `=~`, operators other than `==` and `!=`, and `when` on a step that calls a DAG or Steps template. |
 | Steps `withItems` | Subset | **Supported:** Explicit static lists of scalar values and objects with scalar fields.<br>**Unsupported:** Fan-out of DAG or Steps templates and nested arrays or objects. Dynamic lists belong in `withParam`; its supported sources are listed separately. |
@@ -42,7 +42,8 @@ This page describes the runner's local behavior, not proof that a workflow behav
 | Cancellation | Subset | **Supported:** `KeyboardInterrupt` calls `Executor.cancel()` and propagates; `run(..., cancel_event=event)` stops new tasks and retries, then raises `CancelledError`; `SubprocessExecutor` terminates active processes.<br>**Unsupported:** For `InProcessExecutor`, active Python code cannot be forcibly stopped, so cancellation waits for it to finish. |
 | Other Argo expressions and variables | No | Expression functions such as `asInt()`, regex `when` comparisons using `=~`, and workflow metadata references such as `workflow.name` are not implemented. The runner's Script-only `timeout` and `pendingTimeout` fields are not accepted on DAG or Steps templates. |
 | Local Script artifacts | Subset | **Supported:** File and directory snapshots passed between non-fan-out Python Script tasks in the same DAG or Steps scope. **Unsupported:** Graph artifact inputs and outputs, remote artifact locations, and cross-scope bindings. See [Pass files between tasks](usage.md#pass-files-between-tasks). |
-| Output parameters and volumes | No | Includes Hera annotated output parameters. |
+| Script output parameters | Subset | **Supported:** Named UTF-8 outputs from inline files or Hera runner annotations; direct references from DAG/Steps task arguments.<br>**Unsupported:** Global or graph-level outputs, fan-out aggregates, and named output references in expressions, conditions, or loop sources. |
+| Volumes | No | Kubernetes volumes are not reproduced locally. |
 | Container templates | No | Currently unsupported; a Phase 3 candidate. |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | No | These template types are not accepted. |
 | WorkflowTemplate, ClusterWorkflowTemplate, and CronWorkflow | No | Only `Workflow` resources are accepted. |
@@ -89,10 +90,11 @@ The phases refer to the feature phases in the [PRD](../../../design/prd.md).
 | `metadata` | `name`, `generateName`, `namespace`, `labels`, `annotations`; the runner does not use them |
 | `spec` | `entrypoint`, `arguments`, `templates`, `onExit`, `activeDeadlineSeconds` |
 | `spec.arguments.parameters[]` | `name`, `value`, `description` |
-| Template | `name`, `inputs`, and exactly one of `dag`, `steps`, or `script`; Script templates also accept `outputs.artifacts`, `activeDeadlineSeconds`, `timeout`, `pendingTimeout`, and `retryStrategy` |
+| Template | `name`, `inputs`, and exactly one of `dag`, `steps`, or `script`; Script templates also accept `outputs`, `activeDeadlineSeconds`, `timeout`, `pendingTimeout`, and `retryStrategy` |
 | `inputs.parameters[]` | `name`, `default`, `description` |
 | Script `inputs.artifacts[]`, `outputs.artifacts[]` | `name`, `path` |
-| `script` | `image`, `command` (`["python"]` or `["python3"]`), `source`, and `args` for runner-constructor scripts only |
+| Script `outputs.parameters[]` | `name`, `description`, `valueFrom.path` |
+| `script` | `image`, `command` (`["python"]` or `["python3"]`), `source`, and `args` for runner-constructor scripts only; `env` only for Hera's generated output directory |
 | `dag` | `tasks`, `failFast` |
 | DAG task | `name`, `template`, `arguments`, `depends`, `dependencies`, `when`, `withItems`, `withParam`, `withSequence`, `continueOn` |
 | Step | `name`, `template`, `arguments`, `when`, `withItems`, `withParam`, `withSequence`, `continueOn` |
@@ -113,6 +115,8 @@ Spaces inside the braces are allowed.
 | `{{workflow.parameters.<name>}}` | Script source, task arguments, or DAG/Steps `when` conditions | The workflow parameter value |
 | `{{tasks.<name>.outputs.result}}` | DAG task arguments, `withParam`, `withSequence` bounds, or a task-result `when` comparison | The stdout of an earlier task |
 | `{{steps.<name>.outputs.result}}` | Step arguments, `withParam`, `withSequence` bounds, or a Step `when` condition in a later Steps group | The stdout of an earlier step |
+| `{{tasks.<task>.outputs.parameters.<name>}}` | DAG task arguments | A named output of a Script ancestor in the same DAG |
+| `{{steps.<step>.outputs.parameters.<name>}}` | Step arguments | A named output of a Script in an earlier group of the same Steps template |
 | `{{item}}` or `{{item.<field>}}` | Arguments and `when` conditions in static DAG/Steps fan-outs, dynamic DAG `withParam`/`withSequence`, or dynamic Steps `withParam`/`withSequence` | The scalar item or its supported object field |
 
 The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `!= value` in DAG tasks, `{{steps.<name>.outputs.result}} == value` or `!= value` in Steps, and `{{workflow.parameters.<name>}}`, `{{inputs.parameters.<name>}}`, and fan-out item references using `==` or `!=` in `when`.
@@ -212,5 +216,5 @@ The task imports the function's module with the host Python.
 When you pass a Hera `Workflow` that you built in the same process, the module is already loaded, and the runner adds its import directory to the task's import path.
 Otherwise, the module must be importable from the host environment, for example as an installed package or through `PYTHONPATH`.
 
-Annotated outputs, such as a return type of `Annotated[int, Parameter(name="value")]`, are not supported yet.
-Hera writes `outputs` and `script.env` for them, and the runner reports both fields.
+For annotated parameter returns or a Hera `Output` model, the runner uses Hera's serialization and redirects its generated output directory into the task workspace.
+See [Pass named values between tasks](usage.md#pass-named-values-between-tasks).
