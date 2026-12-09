@@ -96,7 +96,6 @@ The phases are an implementation proposal, not delivery commitments. Each phase 
 | 4. Extended templates and adapters | Additional Argo/Hera features | Evaluate HTTP, Data, ContainerSet, and other Hera-supported template types one by one. Add local adapters only where their semantics are meaningful and safe. Any external side effect or cluster interaction requires an explicit adapter and opt-in. | Each added template has a feature-specific contract and tests; remaining unsupported features are listed rather than implied to work. |
 Phase 1 intentionally starts with Python-backed tasks, not every Argo container template. Its parallel scheduling covers independent DAG tasks and explicit parallel Steps groups, not loop-based fan-out. Running Python on the host differs from running it in the declared image. Phase 3 addresses container execution but still cannot reproduce Kubernetes networking, volumes, identity, scheduling, or policy by default.
 
-
 ### Initial compatibility boundaries
 
 | Argo/Hera feature area | Initial treatment | Notes |
@@ -218,7 +217,6 @@ Running Script templates inside images, using other OCI runtimes, forwarding gra
 Both distributions passed host Script and Docker artifact and named parameter smoke tests after non-editable installs in separate clean Python 3.12 environments.
 The PyPI `1.0.0` install passed the host smoke test and predates Docker support.
 The `1.1.0` candidate was not published as part of this closeout; its lockfile also needs synchronization before release (`uv lock --check` failed).
-
 
 ## Sources
 

@@ -20,11 +20,13 @@ Evidence comes from the published API and implementation documentation; no user 
 ## Goals and non-goals
 
 **Goals**
+
 - Keep Helm and Argo expression text distinguishable and preserve each dialect for its intended renderer.
 - Let authors compose both expression types with ordinary string content for use in Hera string fields.
 - Generate a UI-facing `WorkflowTemplate` and a `CronWorkflow` that references it from one composition.
 
 **Non-goals**
+
 - Implement Helm rendering or chart packaging.
 - Change Hera's built-in template rendering or local-runner behavior.
 - Provide a Kubernetes `CronWorkflowTemplate` resource or make the Argo UI parameterize a `CronWorkflow` directly.
@@ -56,11 +58,11 @@ Authors construct expression values and pass them into Hera fields that accept s
 ## Acceptance criteria
 
 1. Given a Helm expression `.Values.image`, generated chart source contains `{{ .Values.image }}` for Helm to evaluate.
-2. Given an Argo expression `workflow.parameters.message`, generated chart source protects it from Helm evaluation, and after Helm rendering its expression text is exactly `{{workflow.parameters.message}}`.
-3. Given Helm and Argo expressions in the same manifest, both retain their respective behavior; ordinary brace-containing text is not rewritten as a template expression.
-4. Given a named `CronWorkflowTemplate` with workflow inputs and a schedule, serialization yields exactly two YAML documents in order: a `WorkflowTemplate` and a `CronWorkflow`; their names match, the CronWorkflow references that template, and the template contains the supplied inputs.
-5. Given the generated WorkflowTemplate in the Argo UI, a user can submit it and set its parameters; the generated CronWorkflow provides the scheduled path using the same template.
-6. Given a `CronWorkflowTemplate` without a name, serialization fails with a clear error rather than emitting resources with an absent reference.
+1. Given an Argo expression `workflow.parameters.message`, generated chart source protects it from Helm evaluation, and after Helm rendering its expression text is exactly `{{workflow.parameters.message}}`.
+1. Given Helm and Argo expressions in the same manifest, both retain their respective behavior; ordinary brace-containing text is not rewritten as a template expression.
+1. Given a named `CronWorkflowTemplate` with workflow inputs and a schedule, serialization yields exactly two YAML documents in order: a `WorkflowTemplate` and a `CronWorkflow`; their names match, the CronWorkflow references that template, and the template contains the supplied inputs.
+1. Given the generated WorkflowTemplate in the Argo UI, a user can submit it and set its parameters; the generated CronWorkflow provides the scheduled path using the same template.
+1. Given a `CronWorkflowTemplate` without a name, serialization fails with a clear error rather than emitting resources with an absent reference.
 
 ## References
 

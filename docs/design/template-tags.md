@@ -19,11 +19,13 @@ References: [TemplateTag overview](../extensions/template-tags/index.md), [API](
 ## Goals and non-goals
 
 **Goals**
+
 - Provide a discoverable catalog of documented variable tags, including context-specific entries.
 - Preserve convenient string compatibility for fixed tags and support explicit formatting of parameterized tags.
 - Fail clearly when required format fields are absent or remain unresolved at rendering time.
 
 **Non-goals**
+
 - Validate Argo identifiers, whether a tag is valid in a particular field/template context, or whether the deployed Argo version supports it.
 - Parse/evaluate expression tags or validate workflow definitions and Argo interpolation behavior.
 - Guarantee interpolation for forms Argo does not support; the overview notes simple tags may fail when whitespace appears inside braces.
@@ -53,8 +55,8 @@ A caller selects a catalog member and either uses a fixed tag or supplies the ap
 ## Acceptance criteria
 
 1. A fixed tag can be used as a string and renders to its documented brace-delimited value.
-2. A parameterized tag formats with its documented key and renders the expected complete tag.
-3. Calling `.format()` without a required key raises `KeyError`.
-4. Rendering an unformatted parameterized tag, or a strict string with unresolved fields, raises `ValueError`.
-5. Formatting a fixed tag with no arguments remains renderable.
-6. The documentation makes clear that tag validity, context suitability, and Argo-version compatibility are caller concerns; it does not imply validation or expression-tag support.
+1. A parameterized tag formats with its documented key and renders the expected complete tag.
+1. Calling `.format()` without a required key raises `KeyError`.
+1. Rendering an unformatted parameterized tag, or a strict string with unresolved fields, raises `ValueError`.
+1. Formatting a fixed tag with no arguments remains renderable.
+1. The documentation makes clear that tag validity, context suitability, and Argo-version compatibility are caller concerns; it does not imply validation or expression-tag support.

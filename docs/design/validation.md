@@ -19,11 +19,13 @@ The local runner also performs mandatory checks for its own supported execution 
 ## Goals and non-goals
 
 **Goals**
+
 - Define the observable behavior and limits of the published standalone API.
 - Keep Argo findings distinguishable from Kubernetes metadata findings.
 - Avoid implying cluster acceptance or local-runner compatibility from a clean standalone result.
 
 **Non-goals**
+
 - Reproducing all checks of an Argo server, Kubernetes API server, CRD schema, admission chain, or controller.
 - Checking pod specs, cluster state, RBAC, quotas, installed resources, or runtime execution conditions.
 - Local-runner feature support checks; use the local-runner API for those.
@@ -58,10 +60,10 @@ An author supplies a manifest to `validate()` and inspects each returned issue's
 ## Acceptance criteria
 
 1. Given a manifest with an implemented Argo issue, `validate_argo()` returns an Argo finding with a check identifier and field location; it returns no Kubernetes finding.
-2. Given invalid common ObjectMeta and otherwise valid Argo content, `validate_kubernetes()` returns Kubernetes metadata findings only.
-3. Given `ValidationSettings` disabling a group, that group's findings are omitted while enabled groups still report their findings; a disabled group is not represented as a successful check.
-4. Given a manifest that has no findings in enabled implemented groups, documentation and API descriptions characterize the result as limited to those checks, not proof of server or cluster acceptance.
-5. Given a Workflow unsupported by the local runner, the standalone validator's clean result (if applicable) is not treated as runner approval; the local-runner API remains the distinct capability check, unaffected by these settings.
+1. Given invalid common ObjectMeta and otherwise valid Argo content, `validate_kubernetes()` returns Kubernetes metadata findings only.
+1. Given `ValidationSettings` disabling a group, that group's findings are omitted while enabled groups still report their findings; a disabled group is not represented as a successful check.
+1. Given a manifest that has no findings in enabled implemented groups, documentation and API descriptions characterize the result as limited to those checks, not proof of server or cluster acceptance.
+1. Given a Workflow unsupported by the local runner, the standalone validator's clean result (if applicable) is not treated as runner approval; the local-runner API remains the distinct capability check, unaffected by these settings.
 
 ## References
 

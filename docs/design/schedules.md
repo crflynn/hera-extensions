@@ -18,11 +18,13 @@ No user research, usage data, or evidence about the frequency or impact of inval
 ## Goals and non-goals
 
 **Goals**
+
 - Expose reusable named schedule strings and validated string-subclass constructors.
 - Reject invalid schedule input at construction with `ValueError`; reject non-string input with `TypeError`.
 - Preserve compatibility with Hera schedule fields and their YAML serialization.
 
 **Non-goals**
+
 - Schedule submission, execution, triggering, or monitoring.
 - Guaranteeing that a schedule will run at a desired real-world time beyond syntax and timezone validation.
 - Cron features outside the published parser contract, including `@reboot`.
