@@ -97,7 +97,7 @@ It uses `settings.level` and `settings.format` unless you pass an explicit numer
 ## Releases and repository automation
 
 Pull request commits must use Conventional Commit headers, such as `feat: add a feature` or `fix: correct a bug`.
-Release Please opens a release pull request from the default branch and updates `pyproject.toml` and `CHANGELOG.md`.
+Release Please opens a release pull request from the default branch and updates `CHANGELOG.md`, the version in `pyproject.toml`, and the matching project version in `uv.lock`.
 Merging that pull request creates a GitHub Release, builds the wheel and source distribution from the release commit, and publishes both to PyPI.
 Set the `RELEASE_PLEASE_TOKEN` repository Actions secret to a GitHub token scoped to this repository with `Contents`, `Issues`, and `Pull requests` write access.
 This token is for Release Please, not PyPI.
