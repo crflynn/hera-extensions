@@ -47,7 +47,7 @@ Pytest uses `--import-mode=importlib`, so test files in different directories ca
 
 ### Docker integration
 
-Run `just test-docker` with a local Linux Docker daemon to exercise the live cases in `tests/integration/local_runner/test_docker.py`.
+Run `just test-docker` with a local Linux Docker daemon to exercise the live Container and nested graph output cases.
 The tests may pull the BusyBox image if it is missing.
 The regular integration run leaves the live cases off by default; the dedicated `test-docker` job enables them on a GitHub-hosted Linux runner.
 

@@ -10,6 +10,8 @@ from pathlib import Path
 from threading import Event
 
 import pytest
+from fixtures.workflows import hera_pilot_artifact_passing
+from fixtures.workflows import hera_pilot_container_diamond
 from hera.workflows import Workflow
 
 from hera_extensions.local_runner import ArtifactLimits
@@ -22,6 +24,26 @@ from hera_extensions.local_runner import validate
 IMAGE = "busybox:1.37"
 LIMITS = ArtifactLimits(max_artifacts=4, max_artifact_bytes=64, max_total_bytes=256)
 requires_docker = pytest.mark.skipif(os.environ.get("HERA_EXTENSIONS_TEST_DOCKER") != "1", reason="opt-in Docker tests")
+
+
+@requires_docker
+def test_pilot_container_diamond_passes_the_branch_label_in_args():
+    result = run(hera_pilot_container_diamond.workflow, container_runtime="docker")
+
+    assert result.succeeded, result.failed_tasks
+    assert {name: task.result for name, task in result.tasks.items()} == {"A": "A", "B": "B", "C": "C", "D": "D"}
+
+
+@requires_docker
+def test_pilot_container_steps_pass_artifact_bytes_via_relative_paths():
+    result = run(
+        hera_pilot_artifact_passing.workflow,
+        container_runtime="docker",
+        artifact_limits=LIMITS,
+    )
+
+    assert result.succeeded, result.failed_tasks
+    assert result.tasks["generate-artifact"].stdout == result.tasks["consume-artifact"].stdout == "hello world\n"
 
 
 def container(command, **fields):

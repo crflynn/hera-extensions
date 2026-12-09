@@ -6,6 +6,7 @@ Phase 0 contract and execution-model spike is complete.
 Phase 1 implementation is complete based on the acceptance audit; representative Hera examples are exercised by the integration suite.
 Phase 2 implementation is complete for the [documented control-flow subset](#phase-2-implementation-closeout).
 Phase 3 is complete for the documented local data and Docker Container subset; see [Phase 3 closeout](#phase-3-implementation-closeout).
+Phase 4 adapter evaluation is paused while [targeted pilot fixes and reproducers](#current-checkout-pilot-follow-up) are tracked.
 Published Hera and Argo examples provide feature acceptance evidence; no private workflows are required for that acceptance.
 Package ownership and adoption targets remain open.
 
@@ -103,7 +104,7 @@ Phase 1 intentionally starts with Python-backed tasks, not every Argo container 
 | Workflow entrypoint, DAG, Steps | Phase 1 core | Respect dependencies and group ordering; parallel execution of independent tasks must have bounded concurrency. Static Steps `withItems` lists that mix supported scalar values or objects with supported scalar fields, including object-field mapping, literal-JSON `withParam` arrays, and `withSequence` ranges capped at 10,000 items with supported integer formatting, plus non-empty static DAG `withItems` lists, non-empty literal-JSON DAG `withParam` arrays, bounded dynamic DAG `withParam` references to prior task `outputs.result` JSON arrays of at most 10,000 supported values, static DAG `withSequence` ranges of supported values with dependent `.Succeeded` conditions using Argo task-group phase, dynamic DAG `withSequence` ranges with one `count`, `start`, or `end` field from a prior task result, bounded dynamic Steps `withParam` references to prior step `outputs.result` JSON arrays of at most 10,000 supported values, and bounded dynamic Steps `withSequence` ranges with one `count`, `start`, or `end` field from a prior step result are supported Phase 2 subsets; DAG fan-out `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` dependencies are also supported; other Argo loop constructs remain Phase 2. |
 | Script templates | Phase 1, constrained | Only source/constructor forms validated in Phase 0. Image, package, environment, and filesystem differences must be visible; other forms are rejected. |
 | Container templates | Phase 3, constrained | `container_runtime="docker"` runs supported templates on a local Docker daemon. There is no host-command fallback. |
-| Parameters and results | Script and Container parameter subset | Hera handles typed runner arguments and return serialization. Local execution supports named task output files and direct references from graph task arguments, not graph or global output forwarding. |
+| Parameters and results | Script and Container parameters; nested DAG and Steps output forwarding | Hera handles typed runner arguments and return serialization. A nested DAG or Steps template can forward a direct named child output with `valueFrom.parameter`. Graph outputs on the entrypoint or `onExit`, global outputs, and expression-valued output declarations are not supported. |
 | `when`, `depends`, expressions, loops | Phase 2 supported subset | Support string equality and inequality conditions, DAG status terms with boolean composition, and `continueOn` for failed or errored tasks and steps. Support static and bounded dynamic fan-out from declared parameters, inputs, or prior results. Support direct expression references and quoted string parameter comparisons in the documented fields. Reject forms outside the supported subset. |
 | Artifacts and volumes | Local Script and Container artifact subset; volumes unsupported | Local file and directory handoff uses task-relative paths and does not reproduce artifact repositories or Kubernetes volumes. |
 | Retries, timeouts, cancellation, exit handlers | Supported Script and Container subset | Bound retries, backoff, and pending timeout. The subprocess executor and Docker enforce task and workflow deadlines. Cancellation stops new tasks and retries, but the in-process executor cannot interrupt active Python code. |
@@ -297,6 +298,31 @@ scripts/script_runner_io spec.templates[writer].outputs.artifacts[0].path
 upstream/artifact_passing spec.templates[hello-world-to-file].outputs.artifacts[0].path
 FIXTURES
 )
+```
+
+#### Current checkout pilot follow-up
+
+These changes are separate from the published `1.1.0` results and reproducer above.
+Direct named parameter forwarding through nested DAG and Steps calls addresses `dag_input_output` without adding expression-valued outputs.
+Phase 4 adapter evaluation remains paused; the follow-up tests the pilot cases without relaxing artifact path or Docker restrictions.
+
+| Upstream case | Local adaptation |
+| --- | --- |
+| `dags/dag_diamond_with_container` | The [container diamond](../../tests/fixtures/workflows/hera_pilot_container_diamond.py) uses a literal `echo` command with the parameter in `args` and checks all four task labels on `busybox:1.37`. |
+| `upstream/artifact_passing` | The [artifact handoff](../../tests/fixtures/workflows/hera_pilot_artifact_passing.py) uses two `busybox:1.37` containers and updates both artifact declarations and commands to use task-relative paths. The consumer prints the same bytes as the producer. |
+| `dags/conditional_dag_parameter_output` | The [conditional DAG](../../tests/fixtures/workflows/hera_pilot_conditional_dag.py) drops the expression-valued output and makes the coin result configurable. The tests choose each branch in turn and read the selected leaf's result. |
+| `scripts/script_runner_io` | The [typed I/O example](../../tests/fixtures/workflows/hera_pilot_typed_io.py) binds parameters by their function argument names and reads and writes artifacts at explicitly declared relative paths. Hera parses a compact nested JSON parameter into a Pydantic model and returns the intended exit code `1`. Automatic typed-artifact I/O is still unsupported. |
+
+Run the host adaptations from the repository root:
+
+```bash
+uv run --group dev pytest tests/integration/local_runner/test_pilot_adaptations.py
+```
+
+Run the two live Container adaptations with a Docker CLI and a local Unix-socket Linux Docker daemon:
+
+```bash
+HERA_EXTENSIONS_TEST_DOCKER=1 uv run --group dev pytest tests/integration/local_runner/test_docker.py -k pilot
 ```
 
 ## Sources

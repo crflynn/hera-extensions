@@ -835,12 +835,28 @@ class _Run:
         phase = Phase.SUCCEEDED
         if failures:
             phase = Phase.ERROR if errors and scope.graph.kind != "steps" else Phase.FAILED
+        message = f"child tasks did not succeed: {', '.join(sorted(not_succeeded))}" if failures else None
+        output_parameters: dict[str, str] = {}
+        if phase is Phase.SUCCEEDED:
+            for output, (source, parameter) in scope.graph.output_parameters.items():
+                result = scope.results[source]
+                value = result.output_parameters.get(parameter)
+                if value is None:
+                    phase = Phase.ERROR
+                    message = (
+                        f"output parameter {output!r} is unavailable: "
+                        f"{source!r} did not publish {parameter!r} ({result.phase.value})"
+                    )
+                    output_parameters.clear()
+                    break
+                output_parameters[output] = value
         return TaskResult(
             name=".".join(scope.path),
             template=scope.graph.name,
             phase=phase,
             inputs=dict(scope.inputs),
-            message=f"child tasks did not succeed: {', '.join(sorted(not_succeeded))}" if failures else None,
+            output_parameters=output_parameters,
+            message=message,
             duration_seconds=time.monotonic() - scope.started,
         )
 

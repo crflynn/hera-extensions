@@ -19,7 +19,7 @@ This page describes the runner's local behavior, not proof that a workflow behav
 | `outputs.result` passed between tasks and steps | Yes | A Script or Container task's stdout can be passed to dependent DAG tasks or later Steps groups. A task that runs a DAG or Steps template has no result. |
 | DAG or Steps task `when` | Subset | **Supported:** String `==` or `!=` comparisons on supported references for Script and Container tasks.<br>**Unsupported:** Regex and other operators, and `when` on calls to DAG or Steps templates. |
 | Nested DAG or Steps templates | Subset | **Supported:** DAG or Steps templates may call DAG or Steps templates.<br>**Unsupported:** Recursive templates. |
-| Nested DAG or Steps task `outputs.result` | No | Argo does not provide this result. Graph-level output parameter forwarding is not supported locally. |
+| Nested DAG or Steps task `outputs.result` | No | Argo does not provide stdout for a graph call. Use an explicitly forwarded named output parameter instead. |
 | Steps `withItems` | Subset | **Supported:** Explicit static lists of scalar values and objects with scalar fields.<br>**Unsupported:** Fan-out of DAG or Steps templates and nested arrays or objects. Dynamic lists belong in `withParam`; its supported sources are listed separately. |
 | Steps `withSequence` | Subset | **Supported:** Static integer bounds or dynamic `count`, `start`, or `end` fields from prior step results, workflow parameters, or Steps inputs; exactly one of `count` or `end` and optional `start`; supported formats from those sources and static bounds; at most 10,000 items.<br>**Unsupported:** Fan-out of DAG or Steps templates, dynamic bounds or formats from other sources, format directives other than one `%d` or `%X` with optional width and zero-padding, and sequences over 10,000 items. |
 | DAG `withItems` | Subset | **Supported:** Explicit static lists of supported scalar values and objects with supported scalar fields; dependent `.Succeeded`, `.AnySucceeded`, `.AllFailed`, `.Failed`, and `.Errored` aggregate across items.<br>**Unsupported:** Fan-out of DAG or Steps templates and nested item structures, including nested arrays or objects. Dynamic lists belong in `withParam`; its supported sources are listed separately. |
@@ -41,7 +41,7 @@ This page describes the runner's local behavior, not proof that a workflow behav
 | Cancellation | Subset | **Supported:** `KeyboardInterrupt` and `cancel_event` stop new tasks and retries, terminate active subprocesses, and remove running task containers.<br>**Unsupported:** `InProcessExecutor` must wait for active Python code to finish. |
 | Other Argo expressions and variables | No | Expression functions such as `asInt()`, regex `when` comparisons using `=~`, and workflow metadata references such as `workflow.name` are not implemented. |
 | Local task artifacts | Subset | **Supported:** File and directory snapshots between non-fan-out Script and Container tasks in one DAG or Steps scope.<br>**Unsupported:** Graph artifact inputs and outputs, remote artifact locations, and cross-scope bindings. See [Pass files between tasks](usage.md#pass-files-between-tasks). |
-| Task output parameters | Subset | **Supported:** Named UTF-8 outputs from task files or Hera runner annotations, with direct references from DAG/Steps task arguments.<br>**Unsupported:** Global or graph-level outputs, fan-out aggregates, and named output references in expressions, conditions, or loop sources. |
+| Task output parameters | Subset | **Supported:** Named UTF-8 outputs from task files or Hera runner annotations, and direct forwarding from a named child output through a nested DAG or Steps call.<br>**Unsupported:** Entrypoint, exit handler, and global outputs; fan-out aggregates; expression-valued graph outputs; named output references in expressions, conditions, or loop sources. |
 | Volumes | No | Kubernetes volumes are not reproduced locally. |
 | Container templates | Subset | **Supported:** A literal image, explicit command, and supported arguments with `container_runtime="docker"`.<br>**Unsupported:** Environment overrides, custom working directories, extra mounts, and Kubernetes-specific container fields. See [Run container tasks with Docker](usage.md#run-container-tasks-with-docker). |
 | Resource, Suspend, HTTP, Data, ContainerSet, and plugin templates | No | These template types are not accepted. |
@@ -88,10 +88,11 @@ The phases refer to the feature phases in the [local runner PRD](../../../design
 | `metadata` | `name`, `generateName`, `namespace`, `labels`, `annotations`; the runner does not use them |
 | `spec` | `entrypoint`, `arguments`, `templates`, `onExit`, `activeDeadlineSeconds` |
 | `spec.arguments.parameters[]` | `name`, `value`, `description` |
-| Template | `name`, `inputs`, and exactly one of `dag`, `steps`, `script`, or `container`; Script and Container templates also accept `outputs`, `activeDeadlineSeconds`, `timeout`, `pendingTimeout`, and `retryStrategy` |
+| Template | `name`, `inputs`, `outputs`, and exactly one of `dag`, `steps`, `script`, or `container`; Script and Container templates also accept `activeDeadlineSeconds`, `timeout`, `pendingTimeout`, and `retryStrategy` |
 | `inputs.parameters[]` | `name`, `default`, `description` |
 | Script or Container `inputs.artifacts[]`, `outputs.artifacts[]` | `name`, `path` |
 | Script or Container `outputs.parameters[]` | `name`, `description`, `valueFrom.path` |
+| Nested DAG or Steps `outputs.parameters[]` | `name`, `description`, `valueFrom.parameter` with one direct reference to a named output of a local child |
 | `script` | `image`, `command` (`["python"]` or `["python3"]`), `source`, and `args` for runner-constructor scripts only; `env` only for Hera's generated output directory |
 | `container` | `image` and `command` (literal), optional `args` with simple input or workflow parameter substitution |
 | `dag` | `tasks`, `failFast` |
@@ -114,8 +115,8 @@ Spaces inside the braces are allowed.
 | `{{workflow.parameters.<name>}}` | Script source, Container arguments, DAG/Steps task arguments or `when` | The workflow parameter value |
 | `{{tasks.<name>.outputs.result}}` | DAG task arguments, `withParam`, `withSequence` bounds, or a task-result `when` comparison | The stdout of an earlier task |
 | `{{steps.<name>.outputs.result}}` | Step arguments, `withParam`, `withSequence` bounds, or a Step `when` condition in a later Steps group | The stdout of an earlier step |
-| `{{tasks.<task>.outputs.parameters.<name>}}` | DAG task arguments | A named output of a Script or Container ancestor in the same DAG |
-| `{{steps.<step>.outputs.parameters.<name>}}` | Step arguments | A named output of a Script or Container in an earlier group of the same Steps template |
+| `{{tasks.<task>.outputs.parameters.<name>}}` | DAG task arguments or nested DAG `outputs.parameters[].valueFrom.parameter` | A declared named output of a task in the same DAG; an argument requires an ancestor. |
+| `{{steps.<step>.outputs.parameters.<name>}}` | Step arguments or nested Steps `outputs.parameters[].valueFrom.parameter` | A declared named output of a step in the same Steps template; an argument requires an earlier group. |
 | `{{item}}` or `{{item.<field>}}` | Arguments and `when` conditions in static DAG/Steps fan-outs, dynamic DAG `withParam`/`withSequence`, or dynamic Steps `withParam`/`withSequence` | The scalar item or its supported object field |
 
 The runner supports exact string comparisons of the form `{{tasks.<name>.outputs.result}} == value` or `!= value` in DAG tasks, `{{steps.<name>.outputs.result}} == value` or `!= value` in Steps, and `{{workflow.parameters.<name>}}`, `{{inputs.parameters.<name>}}`, and fan-out item references using `==` or `!=` in `when`.
@@ -177,6 +178,9 @@ Names inside a nested template belong to that template.
 In `result.tasks`, the runner names a nested task after the path of calls that leads to it, joined with dots, like Argo node names.
 For example, if task `double` runs a DAG with task `first`, the result is `double.first`.
 The task `double` also has its own result: its `inputs` are the values that it passed, and its `template` is the DAG it ran.
+The graph can forward a named output parameter from one of its children, including another nested graph.
+The caller observes that value in the graph task's `output_parameters`, not in its stdout or `result`.
+If an otherwise successful graph cannot resolve a declared output, for example because the source was skipped, the graph call is `Error` and publishes no outputs.
 
 Each DAG applies its own `failFast` to its own tasks:
 

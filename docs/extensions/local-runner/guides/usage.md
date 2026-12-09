@@ -197,6 +197,25 @@ Each file must be UTF-8 and at most 256 KiB, and the runner removes exactly one 
 If collection fails, the task is `Error` and publishes no named parameters or artifacts.
 The values remain in the result after temporary workspace cleanup; `workdir` also retains the files.
 
+### Forward a named value out of a nested DAG or Steps template
+
+Declare a parameter on the nested template with `valueFrom.parameter` pointing to the output of a child in that template.
+For example, use this on a nested DAG whose `build` task produces a named `value`:
+
+```yaml
+outputs:
+  parameters:
+    - name: build-value
+      valueFrom:
+        parameter: "{{tasks.build.outputs.parameters.value}}"
+```
+
+For a nested Steps template, use `steps.build` instead of `tasks.build`.
+If a parent DAG calls the nested template as `build-graph`, its downstream task can use `{{tasks.build-graph.outputs.parameters.build-value}}` as an argument once `build-graph` is an ancestor.
+A parent Steps template uses `{{steps.build-graph.outputs.parameters.build-value}}` from a later group.
+This forwards named parameter text only, not stdout or artifacts.
+The source must not be a fan-out task, and a missing source value fails the graph call rather than substituting an empty string.
+
 ## Keep task files
 
 By default, the runner uses a temporary directory and deletes it after the run.
