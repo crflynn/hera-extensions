@@ -477,7 +477,7 @@ class _Checker:
                 finally:
                     self.allow_workflow_status = False
         executables = {name: executable for name, executable in self.executables.items() if executable is not None}
-        if not self.issues and any(isinstance(executable, ContainerTemplate) for executable in executables.values()):
+        if not self.issues:
             self.check_task_directories(root, reserve_on_exit=on_exit is not None)
             for graph in self.graphs.values():
                 if graph is not root:
@@ -500,10 +500,11 @@ class _Checker:
         for node in graph.nodes.values():
             name = node.name
             location = f"spec.templates[{graph.name}]"
+            base = name
             if graph.kind not in _EXECUTABLE_KINDS:
                 section = "dag.tasks" if graph.kind == "dag" else "steps"
                 location = f"{location}.{section}[{name}]"
-            base, _, _ = name.partition("[")
+                base = name.partition("[")[0]
             if not _TASK_NAME.fullmatch(base) or _artifact_path_parts(base) is None:
                 self.issue(f"{location}.name", "expected a portable task directory name")
                 continue
@@ -938,10 +939,6 @@ class _Checker:
 
     def check_unbound_executable(self, executable: ScriptTemplate | ContainerTemplate) -> None:
         name = executable.name
-        if (
-            isinstance(executable, ContainerTemplate) or executable.output_artifacts or executable.output_parameters
-        ) and (not _TASK_NAME.fullmatch(name) or _artifact_path_parts(name) is None):
-            self.issue(f"spec.templates[{name}].name", "expected a portable standalone task directory name")
         for item in executable.input_artifacts:
             self.issue(
                 f"spec.templates[{name}].inputs.artifacts[{item.name}]",

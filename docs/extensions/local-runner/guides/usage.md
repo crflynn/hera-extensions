@@ -229,6 +229,7 @@ print(result.run_dir)  # runs/main-k3j2x9a1
 Each run gets a new directory under `workdir`.
 It holds one directory per task, named after the task.
 The directories of a nested template's tasks are inside the directory of the task that called the template, for example `double/first`.
+The runner rejects task directory names that would collide on a case-insensitive filesystem.
 A Script task directory holds `script.py`, and a Docker task sees its directory as `/workspace`.
 Relative paths written by either kind of task stay in that task directory.
 For a runner-constructor script, the directory also holds `inputs.json`, the input parameters that the task received.

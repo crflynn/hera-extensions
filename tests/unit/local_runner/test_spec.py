@@ -1775,42 +1775,53 @@ def test_container_args_allow_only_declared_simple_parameter_references(args, su
     assert message in issue.message
 
 
-@pytest.mark.parametrize("name", ["/tmp/echo", "../echo", ".", "CON", "unsafe,bind"])
-@pytest.mark.parametrize("role", ["entrypoint", "onExit"])
-def test_standalone_container_requires_a_safe_directory_even_without_outputs(name, role):
+@pytest.fixture(params=["script", "container"])
+def workspace_manifest(request):
     manifest = _container_manifest()
+    allow_containers = request.param == "container"
+    if not allow_containers:
+        echo = template(manifest, "echo")
+        del echo["container"]
+        echo["script"] = {"source": "print('ok')"}
+    return manifest, allow_containers
+
+
+@pytest.mark.parametrize("name", ["/tmp/echo", "../echo", ".", "CON", "unsafe,bind", "echo[0]"])
+@pytest.mark.parametrize("role", ["entrypoint", "onExit"])
+def test_standalone_task_requires_a_safe_directory_even_without_outputs(workspace_manifest, name, role):
+    manifest, allow_containers = workspace_manifest
     template(manifest, "echo")["name"] = name
     manifest["spec"][role] = name
     if role == "onExit":
         manifest["spec"]["entrypoint"] = "main"
         manifest["spec"]["templates"].append({"name": "main", "script": {"source": "print('ok')"}})
 
-    plan, issues = build_plan(manifest, allow_containers=True)
+    plan, issues = build_plan(manifest, allow_containers=allow_containers)
 
     assert plan is None
     assert [issue.location for issue in issues] == [f"spec.templates[{name}].name"]
 
 
-def test_container_task_cannot_mount_the_on_exit_scope():
-    manifest = _container_manifest()
+def test_task_directory_cannot_alias_the_on_exit_scope(workspace_manifest):
+    manifest, allow_containers = workspace_manifest
     manifest["spec"]["entrypoint"] = "main"
     manifest["spec"]["onExit"] = "echo"
     manifest["spec"]["templates"].append({"name": "main", "dag": {"tasks": [{"name": "onEXIT", "template": "echo"}]}})
 
-    plan, issues = build_plan(manifest, allow_containers=True)
+    plan, issues = build_plan(manifest, allow_containers=allow_containers)
 
     assert plan is None
     assert [issue.location for issue in issues] == ["spec.templates[main].dag.tasks[onEXIT].name"]
 
 
-def test_container_task_directories_cannot_alias_a_sibling():
-    manifest = _container_manifest()
+def test_task_directories_cannot_alias_a_sibling(workspace_manifest):
+    manifest, allow_containers = workspace_manifest
     manifest["spec"]["entrypoint"] = "main"
     manifest["spec"]["templates"].append(
         {"name": "main", "steps": [[{"name": "echo", "template": "echo"}, {"name": "Echo", "template": "echo"}]]}
     )
 
-    plan, issues = build_plan(manifest, allow_containers=True)
+    plan, issues = build_plan(manifest, allow_containers=allow_containers)
 
     assert plan is None
     assert [issue.location for issue in issues] == ["spec.templates[main].steps[Echo].name"]
