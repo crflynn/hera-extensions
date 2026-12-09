@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal
-from decimal import InvalidOperation
 from zoneinfo import ZoneInfo
 from zoneinfo import ZoneInfoNotFoundError
 
@@ -16,17 +14,31 @@ from hera_extensions.schedules.constants import MONTHLY
 from hera_extensions.schedules.constants import WEEKLY
 from hera_extensions.schedules.constants import YEARLY
 
-_DURATION_PART = re.compile(r"(?P<value>(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))(?P<unit>ns|us|µs|ms|s|m|h)")
+_DURATION_PART = re.compile(r"([0-9]*)(?:\.([0-9]*))?(ns|us|µs|ms|s|m|h)")
 _DURATION_UNITS_NS = {
-    "ns": Decimal("1"),
-    "us": Decimal("1000"),
-    "µs": Decimal("1000"),
-    "ms": Decimal("1000000"),
-    "s": Decimal("1000000000"),
-    "m": Decimal("60000000000"),
-    "h": Decimal("3600000000000"),
+    "ns": 1,
+    "us": 1_000,
+    "µs": 1_000,
+    "ms": 1_000_000,
+    "s": 1_000_000_000,
+    "m": 60_000_000_000,
+    "h": 3_600_000_000_000,
 }
-_MAX_DURATION_NS = Decimal(2**63 - 1)
+_MAX_DURATION_NS = 2**63 - 1
+_MAX_DURATION_DIGITS = len(str(_MAX_DURATION_NS))
+
+
+def _fraction_ns(digits: str, unit: int) -> int:
+    # Go's time.ParseDuration bounds the fraction numerator, then scales it in float64.
+    numerator = 0
+    scale = 1.0
+    for digit in digits:
+        next_numerator = numerator * 10 + ord(digit) - ord("0")
+        if next_numerator > _MAX_DURATION_NS + 1:
+            break
+        numerator = next_numerator
+        scale *= 10
+    return int(numerator * (unit / scale))
 
 
 class Every(str):
@@ -36,19 +48,24 @@ class Every(str):
         if not isinstance(duration, str):
             raise TypeError("duration must be a string")
 
-        value = duration.removeprefix("+")
-        total_ns = Decimal(0)
-        position = 0
-        try:
-            for match in _DURATION_PART.finditer(value):
-                if match.start() != position:
-                    raise ValueError("duration must be a positive Go-style duration")
-                total_ns += Decimal(match.group("value")) * _DURATION_UNITS_NS[match.group("unit")]
-                position = match.end()
-        except InvalidOperation as error:
-            raise ValueError("duration must be a positive Go-style duration") from error
+        position = int(duration.startswith("+"))
+        total_ns = 0
+        while match := _DURATION_PART.match(duration, position):
+            whole, fraction, suffix = match.groups()
+            if not whole and not fraction:
+                break
+            whole = whole.lstrip("0")
+            if len(whole) > _MAX_DURATION_DIGITS:
+                break
+            unit = _DURATION_UNITS_NS[suffix]
+            total_ns += int(whole or "0") * unit
+            if fraction:
+                total_ns += _fraction_ns(fraction, unit)
+            if total_ns > _MAX_DURATION_NS:
+                break
+            position = match.end()
 
-        if position != len(value) or not 0 < total_ns <= _MAX_DURATION_NS:
+        if position != len(duration) or total_ns == 0:
             raise ValueError("duration must be a positive Go-style duration")
 
         return super().__new__(cls, f"@every {duration}")
