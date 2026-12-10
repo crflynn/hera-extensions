@@ -1,5 +1,27 @@
 # Changelog
 
+## [2.0.0](https://github.com/crflynn/hera-extensions/compare/v1.1.0...v2.0.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* Parameterized `TemplateTag` attributes are no longer strings or enum members and do not appear in enum iteration. Continue calling `.format(...)` before passing them to Hera. Fixed tags remain string enum members.
+
+### Features
+
+* **local-runner:** accept template and cron definitions directly ([#35](https://github.com/crflynn/hera-extensions/issues/35)) ([36b7861](https://github.com/crflynn/hera-extensions/commit/36b78616bbd1637b5259a5ff2b786482611e2268))
+* **local-runner:** forward named outputs from nested graphs ([#27](https://github.com/crflynn/hera-extensions/issues/27)) ([b44be5c](https://github.com/crflynn/hera-extensions/commit/b44be5cea3c23df4877a066e07edfd363c0e8ff7))
+* **local-runner:** ignore lifecycle hooks by default ([#37](https://github.com/crflynn/hera-extensions/issues/37)) ([580ea11](https://github.com/crflynn/hera-extensions/commit/580ea113bfad0b8d1fde054225187ead0f824b5c))
+* **local-runner:** support absolute Docker file artifact paths ([#28](https://github.com/crflynn/hera-extensions/issues/28)) ([c91eb97](https://github.com/crflynn/hera-extensions/commit/c91eb97cf98974a64a53a98e3da2d2156782e2fb))
+
+
+### Bug Fixes
+
+* correct workflow preflight, retries, and template rendering ([#33](https://github.com/crflynn/hera-extensions/issues/33)) ([10b4aba](https://github.com/crflynn/hera-extensions/commit/10b4abaefa623c0e16265508ec1216e7ce45cc0c))
+* correct workflow validation, scheduling, and Helm rendering ([#29](https://github.com/crflynn/hera-extensions/issues/29)) ([c6e6c79](https://github.com/crflynn/hera-extensions/commit/c6e6c79a05c33d00fc37a1f6f8d8f92a6a15c688))
+* **schedules:** validate intervals after nanosecond truncation ([#30](https://github.com/crflynn/hera-extensions/issues/30)) ([e08e6c5](https://github.com/crflynn/hera-extensions/commit/e08e6c50121f2e793abd963f0b8a519edc7fb649))
+* **validation:** accept compact nested JSON parameters ([#25](https://github.com/crflynn/hera-extensions/issues/25)) ([ec75d5d](https://github.com/crflynn/hera-extensions/commit/ec75d5d7a5c3da8fb1b3dea339e8b9f60c66f29d))
+
 ## [1.1.0](https://github.com/crflynn/hera-extensions/compare/v1.0.0...v1.1.0) (2026-12-09)
 
 
