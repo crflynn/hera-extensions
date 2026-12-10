@@ -1,7 +1,7 @@
 """Load an Argo workflow spec, check it against the supported subset, and build an execution plan.
 
 The checks use allowlists of Argo field names.
-A field that is not listed is reported as unsupported rather than ignored, so local runs never skip behavior silently.
+Lifecycle hooks are accepted but not executed by the local runner.
 Only the entrypoint and the templates it references, directly or through DAG and Steps templates, are checked;
 unused templates are ignored.
 """
@@ -29,7 +29,7 @@ from hera_extensions.validation import Issue
 
 _WORKFLOW_KEYS = {"apiVersion", "kind", "metadata", "spec"}
 _METADATA_KEYS = {"name", "generateName", "namespace", "labels", "annotations"}
-_SPEC_KEYS = {"entrypoint", "arguments", "templates", "onExit", "activeDeadlineSeconds"}
+_SPEC_KEYS = {"entrypoint", "arguments", "templates", "onExit", "activeDeadlineSeconds", "hooks"}
 _TEMPLATE_TYPES = {
     "container",
     "containerSet",
@@ -89,8 +89,19 @@ _TASK_KEYS = {
     "withItems",
     "withParam",
     "withSequence",
+    "hooks",
 }
-_STEP_KEYS = {"name", "template", "arguments", "when", "withItems", "withParam", "withSequence", "continueOn"}
+_STEP_KEYS = {
+    "name",
+    "template",
+    "arguments",
+    "when",
+    "withItems",
+    "withParam",
+    "withSequence",
+    "continueOn",
+    "hooks",
+}
 _ARGUMENTS_KEYS = {"parameters"}
 _OUTPUT_PARAMETER_KEYS = {"name", "valueFrom", "description"}
 _ARTIFACT_DECLARATION_KEYS = {"name", "path"}

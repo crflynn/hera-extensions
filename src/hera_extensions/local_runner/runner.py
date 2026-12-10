@@ -169,6 +169,8 @@ def _plan_workflow(
     except DefinitionError as error:
         return None, [error.issue]
     plan, local_issues = build_plan(manifest, allow_containers=_allow_containers(container_runtime))
+    if _has_lifecycle_hooks(manifest):
+        logger.warning("workflow lifecycle hooks are ignored by the local runner")
     return plan, _combine_issues(local_issues, validate_static(manifest, validation))
 
 
@@ -181,6 +183,14 @@ def _combine_issues(local_issues: list[Issue], validation_issues: list[Issue]) -
             issues.append(issue)
             seen.add(key)
     return issues
+
+
+def _has_lifecycle_hooks(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        return "hooks" in value or any(_has_lifecycle_hooks(child) for child in value.values())
+    if isinstance(value, list):
+        return any(_has_lifecycle_hooks(child) for child in value)
+    return False
 
 
 def _allow_containers(runtime: Literal["docker"] | None) -> bool:
