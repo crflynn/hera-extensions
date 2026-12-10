@@ -1004,6 +1004,16 @@ def test_validate_returns_issues_without_running():
     assert validate(inline_script_return.workflow)
 
 
+def test_run_ignores_lifecycle_hooks_by_default(caplog):
+    manifest = dag_task_results.workflow.to_dict()
+    manifest["spec"]["hooks"] = {"exit": {"template": "main"}}
+    result = run(manifest, executor="in-process")
+
+    assert result.phase is Phase.SUCCEEDED
+    assert set(result.tasks) == {"first", "second", "third"}
+    assert "lifecycle hooks are ignored" in caplog.text
+
+
 def test_max_parallel_must_be_positive():
     with pytest.raises(ValueError, match="max_parallel"):
         run(dag_task_results.workflow, max_parallel=0)

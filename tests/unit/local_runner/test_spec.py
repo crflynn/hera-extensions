@@ -91,6 +91,16 @@ def test_docker_workflows_require_runtime_opt_in(fixture):
     assert validate(manifest, container_runtime="docker") == []
 
 
+def test_lifecycle_hooks_are_accepted_by_default():
+    manifest = load_spec(dag_task_results.workflow)
+    manifest["spec"]["hooks"] = {"exit": {"template": "main"}}
+    main = next(template for template in manifest["spec"]["templates"] if template["name"] == "main")
+    task = main["dag"]["tasks"][0]
+    task["hooks"] = {"exit": {"template": "main"}}
+
+    assert validate(manifest) == []
+
+
 def test_script_active_deadline_seconds_is_in_plan():
     plan, issues = build_plan(load_spec(argo_template_timeout.workflow))
 
