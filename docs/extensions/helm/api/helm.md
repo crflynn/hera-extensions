@@ -35,6 +35,9 @@ combined_source = cron_template.to_yaml()
 Helm emits that Argo expression as the literal `{{workflow.parameters.message}}`.
 Argo expressions that use backtick literals also pass through Helm without changing those literals.
 
+Use `ArgoExpression.from_tag(tag)` when a value already includes Argo delimiters, such as `TemplateTag.WORKFLOW_NAME`.
+Format parameterized tags before passing them; unformatted, empty, or multiple tags raise `ValueError`.
+
 ## Why `CronWorkflowTemplate` exists
 
 The Argo UI lets users submit a WorkflowTemplate and set its parameters, but it does not let users set CronWorkflow parameters in the same way.

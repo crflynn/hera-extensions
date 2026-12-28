@@ -14,6 +14,7 @@ from hera.workflows import WorkflowTemplate
 from hera_extensions.helm import ArgoExpression
 from hera_extensions.helm import CronWorkflowTemplate
 from hera_extensions.helm import HelmExpression
+from hera_extensions.template_tags import TemplateTag
 
 
 def render_chart(tmp_path: Path, manifest: str) -> list[dict]:
@@ -65,6 +66,34 @@ def test_helm_resolves_helm_expression_and_preserves_argo_expression(tmp_path, a
         "helm-image": "example/image:1.0",
         "argo-image": "{{workflow.parameters.image}}",
         "argo-literal": "{{" + argo_literal + "}}",
+    }
+
+
+def test_helm_renders_fixed_and_formatted_template_tags(tmp_path):
+    workflow_template = WorkflowTemplate(
+        name="expression-check",
+        arguments=[
+            Parameter(
+                name="fixed-tag",
+                value=ArgoExpression.from_tag(TemplateTag.WORKFLOW_NAME),
+            ),
+            Parameter(
+                name="formatted-tag",
+                value=ArgoExpression.from_tag(TemplateTag.WORKFLOW_INPUT_PARAMETER.format(name="customer")),
+            ),
+            Parameter(
+                name="map-tag",
+                value=ArgoExpression.from_tag("{{= {a: 1} }}"),
+            ),
+        ],
+    )
+
+    rendered = render_chart(tmp_path, workflow_template.to_yaml())
+
+    assert parameter_values(rendered[0]) == {
+        "fixed-tag": "{{workflow.name}}",
+        "formatted-tag": "{{workflow.parameters.customer}}",
+        "map-tag": "{{= {a: 1} }}",
     }
 
 

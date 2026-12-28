@@ -9,6 +9,7 @@ from hera_extensions.helm import ArgoExpression
 from hera_extensions.helm import CronWorkflowTemplate
 from hera_extensions.helm import HelmExpression
 from hera_extensions.schedules import CronStr
+from hera_extensions.template_tags import TemplateTag
 
 
 def test_helm_expression_is_padded_with_one_inner_space():
@@ -21,6 +22,29 @@ def test_argo_expression_is_escaped_for_helm():
     expression = ArgoExpression(" workflow.parameters.image ")
 
     assert str(expression) == "{{ `{{workflow.parameters.image}}` }}"
+
+
+def test_argo_expression_from_tag_rejects_unformatted_template_tags():
+    with pytest.raises(ValueError, match="Unformatted template string"):
+        ArgoExpression.from_tag(TemplateTag.INPUT_PARAMETER)  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize("tag", ["{{}}", "{{   }}"])
+def test_argo_expression_from_tag_rejects_empty_tags(tag):
+    with pytest.raises(ValueError, match="non-empty expression"):
+        ArgoExpression.from_tag(tag)
+
+
+@pytest.mark.parametrize("tag", ["{{workflow.name}}-{{}}", "{{= {a: 1}}}"])
+def test_argo_expression_from_tag_rejects_multiple_template_tags(tag):
+    with pytest.raises(ValueError, match="exactly one template tag"):
+        ArgoExpression.from_tag(tag)
+
+
+def test_argo_expression_from_tag_accepts_open_delimiters_inside_expression():
+    tag = "{{= len('{{') }}"
+
+    assert str(ArgoExpression.from_tag(tag)) == "{{ `{{= len('{{') }}` }}"
 
 
 def test_helm_workflow_template_renders_escaped_argo_and_helm_expressions():

@@ -28,8 +28,25 @@ class ArgoExpression(Expression):
     """An Argo expression escaped from Helm evaluation."""
 
     def __new__(cls, expression: str) -> ArgoExpression:
-        body = expression.strip()
+        return cls._from_body(expression.strip())
+
+    @classmethod
+    def _from_body(cls, body: str) -> ArgoExpression:
         if "`" in body:
             # Join raw string pieces with a quoted backtick between them.
             return super().__new__(cls, "{{ print `{{" + body.replace("`", '` "`" `') + "}}` }}")
         return super().__new__(cls, "{{ `" + "{{" + body + "}}" + "` }}")
+
+    @classmethod
+    def from_tag(cls, tag: str) -> ArgoExpression:
+        """Create a Helm-safe expression from one complete, nonempty Argo template tag."""
+        value = str(tag).strip()
+        if not value.startswith("{{") or not value.endswith("}}"):
+            raise ValueError("Argo tag must start with '{{' and end with '}}'")
+        closing_delimiter = value.find("}}", 2)
+        if closing_delimiter != len(value) - 2:
+            raise ValueError("Argo tag must contain exactly one template tag")
+        body = value[2:closing_delimiter]
+        if not body.strip():
+            raise ValueError("Argo tag must contain a non-empty expression")
+        return cls._from_body(body)
